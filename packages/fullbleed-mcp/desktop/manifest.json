@@ -1,0 +1,65 @@
+{
+  "manifest_version": "0.4",
+  "name": "fullbleed-pdf",
+  "display_name": "Fullbleed PDF Engine",
+  "version": "0.2.0",
+  "description": "Create PDFs and page previews locally, then retrieve their files through MCP.",
+  "long_description": "Turn structured content and HTML/CSS into invoices, reports, letters, and other print documents. Choose a document folder during setup. Fullbleed renders locally and returns PDF and PNG resources through MCP; your client provides the file-saving or attachment interface. Initial setup downloads a managed Python runtime and the locked public packages.",
+  "author": {
+    "name": "Fullbleed Contributors",
+    "url": "https://github.com/fullbleed-engine"
+  },
+  "homepage": "https://docs.fullbleed.dev/guides/ai-agents/",
+  "documentation": "https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-mcp/desktop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fullbleed-engine/fullbleed-official"
+  },
+  "support": "https://github.com/fullbleed-engine/fullbleed-official/issues",
+  "icon": "fullbleed-print-mark.png",
+  "server": {
+    "type": "uv",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--locked",
+        "--no-build",
+        "--no-dev",
+        "--managed-python",
+        "--python",
+        "3.12",
+        "--directory",
+        "${__dirname}",
+        "python",
+        "-I",
+        "${__dirname}/server.py",
+        "--root",
+        "${user_config.workspace}"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1"
+      }
+    }
+  },
+  "user_config": {
+    "workspace": {
+      "type": "directory",
+      "title": "Document folder",
+      "description": "Choose an existing folder for document inputs, assets, generated PDFs, and previews.",
+      "required": true,
+      "multiple": false
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"],
+    "runtimes": {
+      "python": ">=3.12.0 <3.13.0"
+    }
+  },
+  "keywords": ["pdf", "documents", "invoices", "reports", "local", "fullbleed"],
+  "license": "MIT"
+}

@@ -18,6 +18,11 @@ on:
         required: true
         type: boolean
         default: false
+      validate_desktop_bundle:
+        description: "Also qualify the optional desktop bundle with released runtime packages"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +32,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  desktop-bundle:
+    name: Qualify optional desktop bundle
+    if: inputs.validate_desktop_bundle
+    uses: ./.github/workflows/mcp-bundle.yml
+    with:
+      release_ref: ${{ inputs.release_ref }}
+
   validate:
     name: Validate MCP distribution and registry metadata
     runs-on: ubuntu-latest

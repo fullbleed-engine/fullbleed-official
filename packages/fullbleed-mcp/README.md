@@ -25,6 +25,12 @@ versions; initialization reports the adapter version, while
 
 The initial transport is newline-delimited JSON-RPC over stdio. User-supplied document paths are confined to `--root`. The server does not require credentials, network access, a browser, system fonts, or a system PDF runtime.
 
+For clients implementing MCPB 0.4's `uv` runtime, the optional
+[desktop bundle preview](desktop/README.md) provides a document-folder picker
+and locked, managed Python dependencies. Its release checks cover the unpacked
+launcher and MCP file retrieval; desktop-app installation and attachment UIs
+remain unverified.
+
 The adapter delegates rendering, tool definitions, and engine discovery to the installed `fullbleed` distribution. It adds artifact resources for delivering generated files. Start with `fullbleed_capabilities` or `fullbleed_agent_contract` and trust their runtime-reported values.
 
 Use this server for structured reports, invoices, statements, letters, forms, certificates, accessible/print-ready documents, template overlays, and VDP. Use a browser tool when the requested artifact is a screenshot or interactive state of an arbitrary live website.
