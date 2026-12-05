@@ -1,0 +1,53 @@
+version = 1
+revision = 3
+requires-python = "==3.12.*"
+
+[[package]]
+name = "fullbleed"
+version = "2.5.52"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/0a/1f6ca72b1e2cc75977b46d43c833088692b19035e549ec19cee513f4a35f/fullbleed-2.5.52.tar.gz", hash = "sha256:c1c01bcf1da4bc095f49372a5a10b726fd29efa1ea02676e1bc9bfd1a3b056a8", size = 4872566, upload-time = "2026-11-08T18:27:59.31Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/45/1e/4ec7b36c1d13ef2418f395e16b427ec55fcfe9e8cbf8fd9aa23e7d44dcde/fullbleed-2.5.52-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0961c2177d7bd64dee222466b1665e1f2937601646967bde5245aae232b546d5", size = 7623744, upload-time = "2026-11-08T18:27:27.534Z" },
+    { url = "https://files.pythonhosted.org/packages/41/1e/4cb8eb29190ec303d7ecf18d01fdead90e324e781c6ae8d6c33039b0b92a/fullbleed-2.5.52-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:0245bd24987b5a2c7acc2dba997ae0171ffc648f725035e7b15de92223c3267a", size = 7223520, upload-time = "2026-11-08T18:27:29.935Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/47/038f0991d5a2971e913c4ed9e436c67c2b48ff645e443fa25de505b8d7cc/fullbleed-2.5.52-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:7d28959e270118a7ff6740078d3b576229b1cce9f555e7577d45f49379e558cb", size = 7367918, upload-time = "2026-11-08T18:27:31.835Z" },
+    { url = "https://files.pythonhosted.org/packages/05/29/c13481d07daab69d715aca5e7b320bb2a8854a8dcbda5cfafe13e941173f/fullbleed-2.5.52-cp310-abi3-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:6bf6a0a467983f0c5cbeb44c5b80cf010ed1f8e277d1172f72496f37e08a051b", size = 9173119, upload-time = "2026-11-08T18:27:33.686Z" },
+    { url = "https://files.pythonhosted.org/packages/62/ad/567a6563d1f9f76ac6c59cd2262af3ac272a5d91887a5a95c63c15957333/fullbleed-2.5.52-cp310-abi3-manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:0785615b8aaf8846f4dd107ae52c034499078eef1dc2a04a58869320183303e9", size = 9897679, upload-time = "2026-11-08T18:27:35.867Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/6d/49f97c35b33ce95efc9d76aff68bf08ef21a1df1901c6ca5fc2993c239c2/fullbleed-2.5.52-cp310-abi3-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:425297320ceaada6b0988ac2b2e755c506a4e9519e0daab98c015b593464697a", size = 8129850, upload-time = "2026-11-08T18:27:38.164Z" },
+    { url = "https://files.pythonhosted.org/packages/07/d2/7e37c1550502b149d0b38ca878f57ebb81161ca087c93fe8ae4c88cf4671/fullbleed-2.5.52-cp310-abi3-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:93b4766e486c6c02748a4a75c8510420385265ad57f75cc6fe3ef2e4dfaf9c54", size = 8187651, upload-time = "2026-11-08T18:27:40.368Z" },
+    { url = "https://files.pythonhosted.org/packages/26/80/2d65da567b861414c583508f348c54799bd9e848a2a6296a575ee4824db0/fullbleed-2.5.52-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:1e3770bc0f02f86eece02b3305b473017629b76d8d3964068ec3cfcda73ec13d", size = 7782916, upload-time = "2026-11-08T18:27:42.166Z" },
+    { url = "https://files.pythonhosted.org/packages/99/eb/30a40d1d7d7a0bb20903c13a2da913720df4d62364bfc83a4e6cb9059493/fullbleed-2.5.52-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:f98fef31cefcd375a287414e7fc7085248d00c8de0984405175b76428e01b4f8", size = 7338103, upload-time = "2026-11-08T18:27:44.129Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/83/fba6f4dd63b5013ec3405ed56e6eed3fab64429f9e09b741e4bcc69ffc9b/fullbleed-2.5.52-cp310-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:44a253f7c3e6a32075725f127889886e243bf3372ce4fe4d176148aecf643096", size = 9224565, upload-time = "2026-11-08T18:27:46.218Z" },
+    { url = "https://files.pythonhosted.org/packages/11/bb/5c52f692c8b3051c30dafd8e6955f741b4fa93068a6a15798e68a3e19a3e/fullbleed-2.5.52-cp310-abi3-musllinux_1_2_i686.whl", hash = "sha256:259dbe3f50c4ccd1aa3bcd52ff5a24dd275fa847f6e9f4998ee0eefa1484c5b0", size = 9876627, upload-time = "2026-11-08T18:27:48.402Z" },
+    { url = "https://files.pythonhosted.org/packages/26/cf/c0e8990a8f5003d130c83953231c6c08bf6c3463b2e943871dbeaf283a5a/fullbleed-2.5.52-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:eb389563923b595421ca1bb3545e10bfd7f76557420a69344e877c059c1c554a", size = 7775243, upload-time = "2026-11-08T18:27:50.781Z" },
+    { url = "https://files.pythonhosted.org/packages/57/11/909be9bce5616c4f244cd70911902b80377db06bab49250e88c6eaf25e25/fullbleed-2.5.52-cp310-abi3-win32.whl", hash = "sha256:a131f62cea1e64b5963ed985b39c0f1730e8702f9e57ed574020914c3093b064", size = 9112855, upload-time = "2026-11-08T18:27:52.58Z" },
+    { url = "https://files.pythonhosted.org/packages/15/14/6a0f735c3d468c7a5d4773ad60070c6b0895c5c21fa7692969e410275da4/fullbleed-2.5.52-cp310-abi3-win_amd64.whl", hash = "sha256:cc42775ca024747f596ea09fb0e9d5dec60aa4f08c6dba7e3edb285ae7b90862", size = 7951826, upload-time = "2026-11-08T18:27:54.872Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/83/d5a37571a6385e422ba95a20fbcdf0c9b8b20f1cbb0fde06289be0886ae4/fullbleed-2.5.52-cp310-abi3-win_arm64.whl", hash = "sha256:40d5a0a958b53aebc861195caa7889787eb9ac8fdd0dc3773b98ca66dc085690", size = 7472014, upload-time = "2026-11-08T18:27:57.414Z" },
+]
+
+[[package]]
+name = "fullbleed-mcp"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fullbleed" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/47/61/183dbf27803a8ac4363192c06a251f7e7693945e8fd94762042d71c4aaca/fullbleed_mcp-0.2.0.tar.gz", hash = "sha256:6efd3d748b556792c5cb1c4a282f4490450dfdb4ca8adc0381d6a9c60227a7a3", size = 14829, upload-time = "2026-12-05T10:24:25.855Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ef/24/9838173876916f4c4eda785439222830e561322a7bd85a1b4b9604385f11/fullbleed_mcp-0.2.0-py3-none-any.whl", hash = "sha256:33950407fa4298a0ca14c821aa9ad706fa33f57b80c6cb40acd84360069578a8", size = 9696, upload-time = "2026-12-05T10:24:24.987Z" },
+]
+
+[[package]]
+name = "fullbleed-mcp-desktop"
+version = "0.2.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "fullbleed" },
+    { name = "fullbleed-mcp" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fullbleed", specifier = "==2.5.52" },
+    { name = "fullbleed-mcp", specifier = "==0.2.0" },
+]

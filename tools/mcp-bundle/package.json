@@ -1,0 +1,10 @@
+{
+  "name": "fullbleed-mcp-bundle-verification",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
+    "@modelcontextprotocol/sdk": "1.31.0"
+  }
+}

@@ -1,0 +1,91 @@
+name: MCP desktop bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_ref:
+        description: "Source ref for the optional desktop bundle"
+        type: string
+        required: true
+        default: "master"
+  workflow_call:
+    inputs:
+      release_ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-desktop-bundle-${{ inputs.release_ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Package the optional desktop bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install locked packaging tools
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/mcp-bundle
+      - name: Validate and pack the allowlisted source
+        run: python tools/build_mcp_bundle.py --output-dir target/mcp-desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fullbleed-mcp-desktop-bundle
+          path: |
+            target/mcp-desktop/*.mcpb
+            target/mcp-desktop/bundle-build.json
+          if-no-files-found: error
+
+  verify:
+    name: Verify the packed bundle on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v8
+        with:
+          name: fullbleed-mcp-desktop-bundle
+          path: target/mcp-desktop
+      - name: Install public verification tools
+        run: |
+          python -m pip install --only-binary=:all: uv==0.12.8 pypdf==6.1.1
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/mcp-bundle
+      - name: Launch the exact unpacked bundle with managed Python
+        run: python tools/verify_mcp_bundle.py --bundle-dir target/mcp-desktop --output-dir target/mcp-desktop-verification
+      - name: Retain small verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fullbleed-mcp-desktop-check-${{ matrix.os }}
+          path: |
+            target/mcp-desktop-verification/verification.json
+            target/mcp-desktop-verification/*.log
+            target/mcp-desktop-verification/sdk/verification.json
+            target/mcp-desktop-verification/sdk/*-launch.log
+            target/mcp-desktop-verification/sdk/received/*
+          if-no-files-found: warn

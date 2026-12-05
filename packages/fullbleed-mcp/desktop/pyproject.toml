@@ -1,0 +1,13 @@
+[project]
+name = "fullbleed-mcp-desktop"
+version = "0.2.0"
+description = "Locked runtime for the optional Fullbleed MCP desktop bundle"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fullbleed==2.5.52",
+    "fullbleed-mcp==0.2.0",
+]
+
+[tool.uv]
+package = false
+no-build = true
