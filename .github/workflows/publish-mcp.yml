@@ -7,7 +7,7 @@ on:
         description: "Git ref containing the MCP package metadata"
         required: true
         type: string
-        default: "mcp-v0.1.1"
+        default: "mcp-v0.2.0"
       publish_pypi:
         description: "Publish fullbleed-mcp to PyPI after validation"
         required: true
@@ -47,13 +47,13 @@ jobs:
       - name: Install validation tools and public Fullbleed runtime
         run: |
           python -m pip install --upgrade pip
-          python -m pip install build jsonschema twine "fullbleed>=2.5.1,<3"
+          python -m pip install --only-binary=:all: build jsonschema twine pytest "fullbleed==2.5.52"
 
       - name: Resolve package metadata
         id: metadata
         shell: bash
         run: |
-          version="$(python -c 'import tomllib; print(tomllib.load(open("packages/fullbleed-mcp/pyproject.toml", "rb"))["project"]["version"])')"
+          version="$(jq -er '.version' packages/fullbleed-mcp/server.json)"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Check generated metadata and official server schema
@@ -81,6 +81,7 @@ jobs:
           python -m twine check dist/*
           python -m pip install --no-deps --force-reinstall dist/fullbleed_mcp-*.whl
           python -m pip check
+          python -I -m pytest packages/fullbleed-mcp/tests -q --junitxml=dist/resource-tests.xml
           python tools/smoke_mcp_stdio.py --json
 
       - name: Setup Node for official MCP client validation
@@ -97,13 +98,68 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: fullbleed-mcp-dists
-          path: dist/*
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
           if-no-files-found: error
+
+      - name: Retain resource test evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fullbleed-mcp-resource-tests-linux
+          path: dist/resource-tests.xml
+          if-no-files-found: warn
+
+  compatibility:
+    name: Installed adapter on ${{ matrix.os }} with engine ${{ matrix.engine }}
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.10"
+            engine: "2.5.2"
+          - os: windows-latest
+            python: "3.12"
+            engine: "2.5.52"
+          - os: macos-latest
+            python: "3.12"
+            engine: "2.5.52"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: fullbleed-mcp-dists
+          path: dist
+      - name: Install public engine and tested adapter wheel
+        shell: bash
+        run: |
+          python -m pip install --only-binary=:all: pytest "fullbleed==${{ matrix.engine }}"
+          python -m pip install --no-deps dist/*.whl
+          python -m pip check
+      - name: Verify installed resource delivery and boundaries
+        run: python -I -m pytest packages/fullbleed-mcp/tests -q --junitxml=resource-tests.xml
+      - name: Retain resource test evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fullbleed-mcp-resource-tests-${{ matrix.os }}-${{ matrix.engine }}
+          path: resource-tests.xml
+          if-no-files-found: warn
 
   publish-pypi:
     name: Publish fullbleed-mcp to PyPI
     if: inputs.publish_pypi
-    needs: validate
+    needs: [validate, compatibility]
     runs-on: ubuntu-latest
     environment: "pypi-mcp"
     permissions:
@@ -126,10 +182,12 @@ jobs:
         inputs.publish_registry &&
         always() &&
         needs.validate.result == 'success' &&
+        needs.compatibility.result == 'success' &&
         (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
       }}
     needs:
       - validate
+      - compatibility
       - publish-pypi
     runs-on: ubuntu-latest
     permissions:

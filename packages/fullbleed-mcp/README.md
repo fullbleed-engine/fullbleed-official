@@ -11,33 +11,80 @@ python -m pip install fullbleed-mcp
 fullbleed-mcp --root .
 ```
 
-Fullbleed MCP 0.1.1 requires Fullbleed 2.5.1 or newer. This includes the tool
-schema correction needed by strict MCP clients. To update an existing install,
-upgrade both the engine and the adapter:
+Fullbleed MCP 0.2.0 requires Fullbleed 2.5.2 or newer. To update an existing
+install, upgrade both the engine and the adapter:
 
 ```text
 python -m pip install --upgrade fullbleed fullbleed-mcp
 ```
 
 Naming both packages matters: upgrading only `fullbleed-mcp` can leave an older
-compatible engine installed.
+compatible engine installed. The adapter and rendering engine have separate
+versions; initialization reports the adapter version, while
+`fullbleed_capabilities` reports the installed engine.
 
 The initial transport is newline-delimited JSON-RPC over stdio. User-supplied document paths are confined to `--root`. The server does not require credentials, network access, a browser, system fonts, or a system PDF runtime.
 
-The adapter delegates rendering and discovery to the installed `fullbleed` distribution. It does not maintain a second renderer or capability database. Start with `fullbleed_capabilities` or `fullbleed_agent_contract` and trust their runtime-reported values.
+The adapter delegates rendering, tool definitions, and engine discovery to the installed `fullbleed` distribution. It adds artifact resources for delivering generated files. Start with `fullbleed_capabilities` or `fullbleed_agent_contract` and trust their runtime-reported values.
 
 Use this server for structured reports, invoices, statements, letters, forms, certificates, accessible/print-ready documents, template overlays, and VDP. Use a browser tool when the requested artifact is a screenshot or interactive state of an arbitrary live website.
 
+## Retrieve generated PDFs and previews
+
+The adapter exposes generated PDF and PNG files through MCP resources. A client
+can retrieve their bytes through the same stdio connection without reading the
+server's filesystem. This also works when that connection reaches a container
+or another machine; it does not start an HTTP server or publish a download URL.
+
+After `fullbleed_render_preview` succeeds, its `content` includes a
+`resource_link` for the PDF and each available PNG preview. Pass the returned
+URI unchanged to `resources/read`. The response contains a base64 `blob` and
+`mimeType`. For example, using an already connected official TypeScript MCP
+client:
+
+```javascript
+const result = await client.callTool({
+  name: 'fullbleed_render_preview',
+  arguments: { html: '<h1>Hello PDF</h1>', output_dir: 'preview' },
+});
+if (result.isError) throw new Error('Rendering failed');
+const pdf = result.content.find(item =>
+  item.type === 'resource_link' && item.mimeType === 'application/pdf');
+if (!pdf) throw new Error('PDF is not available as a resource');
+const { contents } = await client.readResource({ uri: pdf.uri });
+const bytes = Buffer.from(contents[0].blob, 'base64');
+// Save or attach these bytes using your application's file-delivery feature.
+```
+
+The original text JSON and `structuredContent` output paths are preserved.
+`resources/list` also exposes the generated artifacts, with cursor pagination.
+Clients using MCP 2025-06-18 or newer receive resource links; older negotiated
+protocols receive a text hint and can use `resources/list` and `resources/read`.
+A host still needs a UI or attachment feature to present the retrieved file.
+
+Resources are limited to **16 MiB per file** and **128 artifacts per server
+session**. Only generated PDF/PNG outputs are registered, never an arbitrary
+workspace listing. The oldest entries are evicted at the limit. URIs expire
+when the server exits; reads reject deleted, changed, or out-of-workspace files.
+If an output cannot be exposed as a resource, rendering still succeeds and the
+original local path remains available. A tool error does not register outputs.
+
+The adapter's `fullbleed_agent_contract` response includes the enforced resource
+policy under `tool_adapter.artifact_resources`. File retrieval is separate from
+PDF validation or accessibility/conformance assessment.
+
 ## Direct core entrypoint
 
-Fullbleed also exposes the same dependency-free adapter directly. Use version
-2.5.1 or newer for compatibility with strict MCP clients:
+Fullbleed also exposes the engine tools directly. Use version 2.5.2 or newer
+for corrected tool guidance:
 
 ```text
 fullbleed mcp --root .
 ```
 
-The separate `fullbleed-mcp` distribution exists for package and MCP Registry discovery and keeps optional agent-integration installation separate from `pip install fullbleed`.
+The direct entrypoint in Fullbleed 2.5.52 returns local paths and does not
+implement artifact resources. Use `fullbleed-mcp` for resource delivery. The
+optional distribution keeps this integration separate from `pip install fullbleed`.
 
 ## Run with Docker
 
