@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fullbleed_cli.mcp import FullbleedMcpServer, main, serve_stdio
+from .server import FullbleedMcpServer, main, serve_stdio
 
 
 __all__ = ["FullbleedMcpServer", "main", "serve_stdio"]
