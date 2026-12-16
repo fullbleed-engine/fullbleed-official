@@ -1387,7 +1387,7 @@ impl CompiledDocument {
         Ok(out)
     }
 
-    /// Render fixed bindings and report each row's page range and registered-font coverage.
+    /// Render fixed bindings and report each row's page range and character coverage.
     ///
     /// Coverage uses the final bound text and the fixed template's selected fonts,
     /// including static and generated text. It does not reflow or switch fonts.
@@ -1511,7 +1511,8 @@ impl CompiledDocument {
                 .enumerate()
                 .map(|(index, name)| (name.clone(), index))
                 .collect();
-            let mut coverage = compiled_report::FontCoverage::new(&self.font_registry);
+            let mut coverage =
+                compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options);
             for row in 0..record_count {
                 if cancellation.is_some_and(AuthoringCancellationToken::is_cancelled) {
                     return Err(FullBleedError::Cancelled);
@@ -1638,7 +1639,7 @@ impl CompiledDocument {
         Ok(out)
     }
 
-    /// Render reflow bindings with ordered page ranges and final registered-font coverage.
+    /// Render reflow bindings with ordered page ranges and final character coverage.
     ///
     /// Diagnostics inspect the selected text and fonts after layout and cached
     /// substitutions; they do not perform a second layout or change PDF bytes.
@@ -1837,7 +1838,8 @@ impl CompiledDocument {
                         Ok(document)
                     })
             };
-        let mut coverage = compiled_report::FontCoverage::new(&self.font_registry);
+        let mut coverage =
+            compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options);
         let mut link_record = |row, document: CompiledFlowBoundRecord| {
             if let Some(report) = report.as_deref_mut() {
                 let plan = document
@@ -7737,6 +7739,10 @@ impl FullBleed {
                     ],
                 );
             }
+            if let Some(report) = report {
+                compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options)
+                    .record_standard_text(&built, report);
+            }
             return Ok((built, planned.page_data));
         }
 
@@ -7762,6 +7768,10 @@ impl FullBleed {
                     ("template_bindings", template_binding_count as u64),
                 ],
             );
+        }
+        if let Some(report) = report {
+            compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options)
+                .record_standard_text(&built, report);
         }
         Ok((built, planned.page_data.or(page_data_override)))
     }
@@ -8222,7 +8232,10 @@ impl FullBleed {
         Ok((bytes, page_data, template_bindings, report))
     }
 
-    /// Render a PDF and report characters missing from the selected font fallbacks.
+    /// Render a PDF and report missing glyphs, including standard-font substitutions.
+    ///
+    /// For WinAnsi text this includes characters replaced by a question mark
+    /// or transliterated to ASCII. Characters mapped directly are preserved.
     ///
     /// Rendering can succeed with a nonempty report. Check
     /// [`GlyphCoverageReport::is_empty`] before accepting the output if your
@@ -9223,6 +9236,28 @@ impl FullBleedBuilder {
     // PDF XObject resource. Turning this off can be useful for debugging or compatibility.
     pub fn reuse_xobjects(mut self, enabled: bool) -> Self {
         self.pdf_options.reuse_xobjects = enabled;
+        self
+    }
+
+    /// Skip JPEG entropy validation when embedding uncropped, prevalidated JPEGs.
+    ///
+    /// Off by default. Enable only when **all** JPEG inputs to this engine have
+    /// already been validated. Frame, table, scan header, restart marker and size
+    /// checks still apply, but damaged compressed pixels can pass through to the
+    /// PDF reader. Cropping and raster output still require decoded pixels.
+    pub fn trusted_jpeg_passthrough(mut self, enabled: bool) -> Self {
+        self.pdf_options.trusted_jpeg_passthrough = enabled;
+        self
+    }
+
+    /// Reuse validated PNG image streams for uncropped, opaque, non-interlaced
+    /// 8-bit RGB images. Other PNGs use the regular pixel pipeline.
+    ///
+    /// Off by default. This changes PDF bytes and can change the file size.
+    /// The engine still checks chunk CRCs, inflates the stream with a size limit
+    /// and checks the length and filter of every row.
+    pub fn reuse_png_streams(mut self, enabled: bool) -> Self {
+        self.pdf_options.reuse_png_streams = enabled;
         self
     }
 
@@ -15627,6 +15662,25 @@ mod tests {
         assert_eq!(bindings[0].source, BindingSource::Feature);
         assert_eq!(bindings[1].template_id, "tpl-green");
         assert_eq!(bindings[1].source, BindingSource::Feature);
+    }
+
+    #[test]
+    fn winansi_substitutions_are_reported_on_final_runs() {
+        let engine = FullBleed::builder().build().unwrap();
+        let html = "<p>Recipient 中中 € “Café” — … ≤ ≥ ? \u{10ffff}</p>";
+        let css = "p { font-family: Helvetica; }";
+        let (bytes, report) = engine.render_with_glyph_report(html, css).unwrap();
+        assert_eq!(bytes, engine.render_to_buffer(html, css).unwrap());
+        let missing = report.missing();
+        assert_eq!(
+            missing.iter().map(|m| (m.ch, m.count)).collect::<Vec<_>>(),
+            vec![('≤', 1), ('≥', 1), ('中', 2), ('\u{10ffff}', 1)]
+        );
+        assert!(missing.iter().all(|m| !m.fonts_tried.is_empty()));
+        let (_, supported) = engine
+            .render_with_glyph_report("<p>€ “Café” — … ™ • ?</p>", css)
+            .unwrap();
+        assert!(supported.is_empty());
     }
 
     #[test]

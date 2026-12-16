@@ -1,6 +1,6 @@
-FROM rust:1.97-bookworm AS rust-toolchain
+FROM mirror.gcr.io/library/rust:1.97-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97 AS rust-toolchain
 
-FROM ubuntu:24.04
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/venv/bin:/usr/local/cargo/bin:${PATH} \
@@ -10,8 +10,21 @@ ENV DEBIAN_FRONTEND=noninteractive \
 COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
 COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
 
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends \
+# Fetch the index and its packages from one signed Ubuntu snapshot. A live
+# mirror may rotate Python between the metadata fetch and the .deb download.
+# The minimal Ubuntu image needs a CA bundle to reach the HTTPS snapshot.
+COPY --from=rust-toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG UBUNTU_SNAPSHOT=20261215T000000Z
+# Ubuntu's --snapshot also refreshes the moving indexes. Use one Deb822
+# source so an inconsistent live mirror cannot invalidate this build.
+RUN printf '%s\n' 'Types: deb' \
+        "URIs: https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT/" \
+        'Suites: noble noble-updates noble-security noble-backports' \
+        'Components: main restricted universe multiverse' \
+        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+        > /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
+    && apt-get -o Acquire::Retries=3 install --yes --no-install-recommends \
         build-essential \
         ca-certificates \
         curl \
@@ -41,7 +54,7 @@ RUN apt-get update \
         af3d09ab4a363949efba54e3a589888c032c7a1616a6039453f65e99e03f358e \
         "$poppler_dir/poppler-utils.deb" \
         | sha256sum --check --strict \
-    && apt-get install --yes --no-install-recommends \
+    && apt-get -o Acquire::Retries=3 install --yes --no-install-recommends \
         "$poppler_dir/liblcms2-2.deb" \
         "$poppler_dir/libpoppler140.deb" \
         "$poppler_dir/poppler-utils.deb" \

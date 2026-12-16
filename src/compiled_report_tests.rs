@@ -87,6 +87,43 @@ fn compiled_report_fixed_checks_bound_text_without_changing_bytes() {
 }
 
 #[test]
+fn compiled_report_replays_standard_font_substitutions_without_panicking() {
+    let engine = FullBleed::builder().build().unwrap();
+    let template = engine
+        .compile_document("<p>{{name}}</p>", &CSS.replace("Latin", "Helvetica"))
+        .unwrap();
+    // Replay a warm program, including a run with multiple lossy characters.
+    for values in [&["東京東", "≤", "€", "?"], &["中", "≥", "…", "A"]] {
+        let bindings = columns(values);
+        let plain = template
+            .render_reflow_bindings_to_buffer(&bindings)
+            .unwrap();
+        let (diagnosed, report) = template
+            .render_reflow_bindings_to_buffer_with_report(&bindings)
+            .unwrap();
+        assert!(plain == diagnosed);
+        let first = if values[0] == "中" {
+            vec!['中']
+        } else {
+            vec!['京', '東']
+        };
+        assert_eq!(
+            missing(&report),
+            vec![
+                first,
+                vec![values[1].chars().next().unwrap()],
+                vec![],
+                vec![]
+            ]
+        );
+        let (_, fixed) = template
+            .render_bindings_to_buffer_with_report(&bindings)
+            .unwrap();
+        assert_eq!(missing(&fixed), missing(&report));
+    }
+}
+
+#[test]
 fn compiled_report_fixed_cannot_borrow_coverage_from_an_unselected_fallback() {
     let engine = engine(true);
     let template = engine.compile_document("<p>{{name}}</p>", CSS).unwrap();

@@ -3,6 +3,8 @@ from io import BytesIO
 
 import fullbleed
 from fontTools.fontBuilder import FontBuilder
+from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.cffLib import FDArrayIndex, FDSelect, FontDict
@@ -135,6 +137,58 @@ def test_registered_family_selects_numeric_weight(tmp_path, mode, weight, expect
     names = [str(ref.get_object()["/BaseFont"]) for ref in fonts.values()]
     assert len(names) == 1 and f"FeedbackSans-W{expected}" in names[0], names
     assert _inspect(data)[0].strip() == "HH"
+
+
+def _weight_axis(path):
+    # Start at Thin and vary both the right edge and the advance. Only touch
+    # two opposite corners so the other two require contour interpolation.
+    builder = FontBuilder(font=TTFont(_font(path, weight=100)))
+    builder.setupFvar([("wght", 100, 100, 900, "Weight")], [])
+    delta = TupleVariation({"wght": (0, 1, 1)}, [
+        (0, 0), None, (200, 0), None, (0, 0), (80, 0), None, None,
+    ])
+    builder.setupGvar({"H": [delta]})
+    avar = builder.font["avar"] = newTable("avar")
+    avar.segments = {"wght": {-1.0: -1.0, 0.0: 0.0, 0.5: 0.25, 1.0: 1.0}}
+    builder.save(path)
+    return path
+
+
+@pytest.mark.parametrize("mode", ["direct", "compiled"])
+def test_thin_variable_font_uses_requested_weights(tmp_path, mode):
+    source = _weight_axis(tmp_path / "variable.ttf")
+    engine = fullbleed.PdfEngine(font_files=[str(source)])
+    html = "".join(f'<p style="font-weight:{w}">HH</p>' for w in [400, 500, 600, 700])
+    css = '@page {size:A4; margin:20pt} body {font:24pt "Feedback Sans"}'
+    data = _render(engine, html, css, mode)
+    assert data == _render(engine, html, css, mode)
+    fonts = PdfReader(BytesIO(data)).pages[0]["/Resources"]["/Font"]
+    actual = {}
+    for ref in fonts.values():
+        font = ref.get_object()
+        cid = font["/DescendantFonts"][0].get_object()
+        program = cid["/FontDescriptor"]["/FontFile2"].get_data()
+        with TTFont(BytesIO(program)) as face:
+            weight = face["OS/2"].usWeightClass
+            assert "gvar" not in face and "fvar" not in face
+            assert face["name"].getDebugName(6) == f"FeedbackSans-w{weight}"
+            glyph = face.getBestCmap()[ord("H")]
+            shape = face["glyf"][glyph]
+            actual[weight] = (shape.xMax, face["hmtx"][glyph][0])
+            assert shape.coordinates[1][0] == shape.coordinates[2][0] == shape.xMax
+    assert actual == {400: (463, 815), 500: (475, 820), 600: (513, 835), 700: (550, 850)}
+    assert _inspect(data)[0].split() == ["HH"] * 4
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_registered_static_weight_wins_over_variable(tmp_path, reverse):
+    variable = _weight_axis(tmp_path / "variable.ttf")
+    regular = _font(tmp_path / "regular.ttf", weight=400)
+    paths = [str(variable), str(regular)]
+    engine = fullbleed.PdfEngine(font_files=paths[::-1] if reverse else paths)
+    css = 'body {font:24pt "Feedback Sans"}'
+    pdf = bytes(engine.render_pdf("<p>HH</p>", css))
+    assert b"FeedbackSans-W400" in pdf and b"FeedbackSans-w400" not in pdf
 
 
 @pytest.mark.parametrize("mode", ["direct", "compiled"])

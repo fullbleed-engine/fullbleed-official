@@ -1,3 +1,30 @@
+# Fullbleed Release Notes - 2.5.53
+
+**Photographs.** The default PDF writer can validate and embed a JPEG without
+reconstructing every pixel. It keeps the original compressed stream. Crops
+that require pixels and raster previews still decode the image.
+
+Two optional Rust builder methods are off by default. Use
+`trusted_jpeg_passthrough(true)` only when every JPEG has already been validated
+upstream. It skips entropy validation. Use `reuse_png_streams(true)` to reuse
+the compressed data of eligible opaque, non-interlaced 8-bit RGB PNGs. PNG
+reuse can change PDF bytes and file size.
+
+**Fonts.** Register a single-axis TrueType weight font such as Noto Sans KR
+once and select 400, 500, 600 or 700 by family name in CSS. See the
+[supported outlines and weight steps](docs/font-registration.md#numeric-weights-and-variable-fonts).
+
+**Text coverage.** Standard PDF font substitutions now appear in ordinary
+and compiled missing-glyph reports. Applications can detect a substituted
+character and retry with a font that covers it. A literal question mark and
+supported punctuation remain valid.
+
+These changes address [#167](https://github.com/fullbleed-engine/fullbleed-official/issues/167),
+[#159](https://github.com/fullbleed-engine/fullbleed-official/issues/159) and
+[#163](https://github.com/fullbleed-engine/fullbleed-official/issues/163).
+Component authoring retains its existing alpha status.
+See the [verification runbook](docs/release/2.5.53-runbook.md).
+
 # Fullbleed Release Notes - 2.5.52
 
 Grid items spanning multiple columns now receive their full resolved width,

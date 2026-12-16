@@ -35,10 +35,10 @@ pub(crate) trait OutlineBuilder {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Point {
-    x: f32,
-    y: f32,
-    on_curve: bool,
+pub(crate) struct Point {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) on_curve: bool,
 }
 
 impl Point {
@@ -147,7 +147,7 @@ fn glyph_data<'a>(face: &'a Face<'a>, glyph: GlyphId) -> Option<&'a [u8]> {
     checked_slice(glyf, start, end.checked_sub(start)?)
 }
 
-fn parse_simple_glyph(data: &[u8], contour_count: usize) -> Option<Vec<Contour>> {
+pub(crate) fn parse_simple_glyph(data: &[u8], contour_count: usize) -> Option<Vec<Contour>> {
     if contour_count == 0 {
         return Some(Vec::new());
     }

@@ -142,11 +142,28 @@ def test_compiled_report_invalid_columns_and_hash_recovery(tmp_path, mode):
 
 
 @pytest.mark.parametrize("mode", ["fixed", "reflow"])
-def test_compiled_report_documents_base14_coverage_limit(tmp_path, mode):
+def test_compiled_report_tracks_base14_substitutions_by_row(tmp_path, mode):
     template = fullbleed.PdfEngine().compile_pdf("<p>{{name}}</p>", CSS.replace("Latin", "Helvetica"))
     ordinary, diagnosed = methods(template, mode)
-    bindings = {"name": ["ASCII", "東京"]}
+    bindings = {"name": ["€ “Café” — … ?", "東京東", "≤", "ASCII"]}
     pdf, report = diagnosed(bindings)
     assert pdf == ordinary(bindings)
-    assert all(not row["missing_glyphs"] for row in report["records"])
-    inspect(pdf, report, tmp_path, "base14")
+    assert [{g["char"]: g["count"] for g in row["missing_glyphs"]} for row in report["records"]] == [
+        {}, {"東": 2, "京": 1}, {"≤": 1}, {},
+    ]
+    pages = inspect(pdf, report, tmp_path, "base14")
+    assert "???" in pages[1]["text"] and "<=" in pages[2]["text"]
+
+
+def test_standard_font_report_matches_the_substituted_pdf(tmp_path):
+    engine = fullbleed.PdfEngine()
+    html = "<p>PRIVATE_FIXTURE_RECIPIENT_1042 中</p><p hidden>水</p>"
+    css = "@page { size: A4; margin: 20mm; } [hidden] { display:none; }"
+    data, missing = engine.render_pdf_with_glyph_report(html, css)
+    assert data == engine.render_pdf(html, css)
+    assert [(g["codepoint"], g["char"], g["count"]) for g in missing] == [(0x4E2D, "中", 1)]
+    assert missing[0]["fonts_tried"]
+    assert "1042 ?" in PdfReader(BytesIO(data)).pages[0].extract_text()
+    assert engine.render_pdf_with_glyph_report("<p>€ • “Café” ?</p>", css)[1] == []
+    generated = engine.render_pdf_with_glyph_report("<p>Title</p>", 'p::before { content: "水"; }')[1]
+    assert [g["char"] for g in generated] == ["水"]

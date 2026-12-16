@@ -15,6 +15,21 @@ pub(crate) enum JpegColor {
     Cmyk,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct JpegInfo {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) color: JpegColor,
+    pub(crate) adobe_transform: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DecodeMode {
+    Pixels,
+    Validate,
+    Trusted,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct JpegDecoded {
     pub(crate) width: u32,
@@ -146,6 +161,26 @@ struct Frame {
     components: Vec<Component>,
 }
 
+impl Frame {
+    fn color(&self) -> JpegColor {
+        match self.components.len() {
+            1 => JpegColor::Gray,
+            3 => JpegColor::Rgb,
+            4 => JpegColor::Cmyk,
+            _ => unreachable!("validated JPEG component count"),
+        }
+    }
+
+    fn output_length(&self) -> Result<usize, JpegError> {
+        self.width
+            .checked_mul(self.height)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .filter(|bytes| *bytes <= MAX_WORK_BYTES)
+            .ok_or_else(|| JpegError::new(0, "JPEG output exceeds the image limit"))
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ScanComponent {
     component_index: usize,
@@ -189,7 +224,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    fn decode(mut self) -> Result<JpegDecoded, JpegError> {
+    fn parse(&mut self, mode: DecodeMode) -> Result<(), JpegError> {
         if !self.data.starts_with(&[0xff, 0xd8]) {
             return Err(JpegError::new(0, "missing SOI marker"));
         }
@@ -212,7 +247,7 @@ impl<'a> Decoder<'a> {
                             "duplicate or misplaced frame",
                         ));
                     }
-                    self.frame = Some(parse_frame(payload, marker == 0xc2, marker_offset)?);
+                    self.frame = Some(parse_frame(payload, marker == 0xc2, marker_offset, mode)?);
                     offset = next;
                 }
                 marker if is_unsupported_frame(marker) => {
@@ -270,7 +305,11 @@ impl<'a> Decoder<'a> {
                     })?;
                     let scan = parse_scan(payload, frame, marker_offset)?;
                     self.validate_scan(&scan, marker_offset)?;
-                    offset = self.decode_scan(scan, entropy_offset)?;
+                    offset = if mode == DecodeMode::Trusted {
+                        self.skip_scan(&scan, entropy_offset)?
+                    } else {
+                        self.decode_scan(scan, entropy_offset)?
+                    };
                     self.saw_scan = true;
                 }
                 0x01 | 0xd0..=0xd7 => {
@@ -297,7 +336,27 @@ impl<'a> Decoder<'a> {
         if offset != self.data.len() {
             return Err(JpegError::new(offset, "trailing bytes after JPEG EOI"));
         }
-        self.finish_image()
+        let frame = self
+            .frame
+            .as_ref()
+            .ok_or_else(|| JpegError::new(0, "missing JPEG frame"))?;
+        frame.output_length()?;
+        for component in &frame.components {
+            if frame.progressive {
+                if component.successive_low[0] < 0 {
+                    return Err(JpegError::new(0, "progressive component omits its DC scan"));
+                }
+            } else if !component.sequential_seen {
+                return Err(JpegError::new(0, "sequential component omits its scan"));
+            }
+            if self.quantization_tables[component.quantization_table].is_none() {
+                return Err(JpegError::new(
+                    0,
+                    "component references an undefined quantization table",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn validate_scan(&mut self, scan: &Scan, offset: usize) -> Result<(), JpegError> {
@@ -375,21 +434,89 @@ impl<'a> Decoder<'a> {
         Ok(())
     }
 
-    fn decode_scan(&mut self, scan: Scan, entropy_offset: usize) -> Result<usize, JpegError> {
-        let frame = self.frame.as_mut().expect("frame validated before scan");
-        let interleaved = scan.components.len() > 1;
-        let unit_count = if interleaved {
+    fn scan_units(&self, scan: &Scan, entropy_offset: usize) -> Result<usize, JpegError> {
+        let frame = self.frame.as_ref().expect("frame validated before scan");
+        if scan.components.len() > 1 {
             frame
                 .mcu_columns
                 .checked_mul(frame.mcu_rows)
-                .ok_or_else(|| JpegError::new(entropy_offset, "JPEG MCU count overflow"))?
+                .ok_or_else(|| JpegError::new(entropy_offset, "JPEG MCU count overflow"))
         } else {
             let component = &frame.components[scan.components[0].component_index];
             component
                 .block_width
                 .checked_mul(component.block_height)
-                .ok_or_else(|| JpegError::new(entropy_offset, "JPEG block count overflow"))?
-        };
+                .ok_or_else(|| JpegError::new(entropy_offset, "JPEG block count overflow"))
+        }
+    }
+
+    // Only for inputs validated upstream. Walk to the next real marker, retaining
+    // later scans and APP14 segments. This does not validate entropy symbols.
+    fn skip_scan(&self, scan: &Scan, start: usize) -> Result<usize, JpegError> {
+        for component in &scan.components {
+            if scan.spectral_start == 0
+                && scan.successive_high == 0
+                && self.dc_tables[component.dc_table].is_none()
+            {
+                return Err(JpegError::new(
+                    start,
+                    "scan references an undefined DC table",
+                ));
+            }
+            if scan.spectral_end != 0 && self.ac_tables[component.ac_table].is_none() {
+                return Err(JpegError::new(
+                    start,
+                    "scan references an undefined AC table",
+                ));
+            }
+        }
+        let expected = (self.scan_units(scan, start)? - 1)
+            .checked_div(self.restart_interval)
+            .unwrap_or(0);
+        let mut restarts = 0;
+        let mut offset = start;
+        let mut run_start = start;
+        loop {
+            let prefix = self.data[offset..]
+                .iter()
+                .position(|&byte| byte == 0xff)
+                .map(|index| offset + index)
+                .ok_or_else(|| JpegError::new(offset, "unterminated JPEG scan"))?;
+            offset = prefix + 1;
+            while self.data.get(offset) == Some(&0xff) {
+                offset += 1;
+            }
+            if self.data.get(offset) == Some(&0) {
+                offset += 1;
+                continue;
+            }
+            if prefix == run_start {
+                return Err(JpegError::new(prefix, "empty JPEG entropy segment"));
+            }
+            let (marker, _, next) = read_marker(self.data, prefix)?;
+            if !(0xd0..=0xd7).contains(&marker) {
+                if restarts != expected {
+                    return Err(JpegError::new(prefix, "missing JPEG restart marker"));
+                }
+                return Ok(prefix);
+            }
+            if restarts >= expected || marker != 0xd0 + (restarts % 8) as u8 {
+                return Err(JpegError::new(
+                    prefix,
+                    "out-of-sequence JPEG restart marker",
+                ));
+            }
+            restarts += 1;
+            offset = next;
+            run_start = next;
+        }
+    }
+
+    fn decode_scan(&mut self, scan: Scan, entropy_offset: usize) -> Result<usize, JpegError> {
+        let unit_count = self.scan_units(&scan, entropy_offset)?;
+        let frame = self.frame.as_mut().expect("frame validated before scan");
+        let interleaved = scan.components.len() > 1;
+        let mut scratch = [0i32; 64];
 
         let mut reader = EntropyReader::new(self.data, entropy_offset);
         let mut dc_predictors = vec![0i32; frame.components.len()];
@@ -431,12 +558,18 @@ impl<'a> Decoder<'a> {
                             .ok_or_else(|| {
                                 JpegError::new(reader.offset, "JPEG coefficient offset overflow")
                             })?;
-                        let block = component
-                            .coefficients
-                            .get_mut(coefficient_offset..coefficient_offset + 64)
-                            .ok_or_else(|| {
-                                JpegError::new(reader.offset, "JPEG block lies outside frame")
-                            })?;
+                        // Sequential scans never read a previous block. Validation
+                        // can discard it immediately, keeping only DC predictors.
+                        let block = if component.coefficients.is_empty() && !frame.progressive {
+                            &mut scratch[..]
+                        } else {
+                            component
+                                .coefficients
+                                .get_mut(coefficient_offset..coefficient_offset + 64)
+                                .ok_or_else(|| {
+                                    JpegError::new(reader.offset, "JPEG block lies outside frame")
+                                })?
+                        };
 
                         if frame.progressive {
                             decode_progressive_block(
@@ -482,16 +615,6 @@ impl<'a> Decoder<'a> {
         let frame = self
             .frame
             .ok_or_else(|| JpegError::new(0, "missing JPEG frame"))?;
-        for component in &frame.components {
-            if frame.progressive {
-                if component.successive_low[0] < 0 {
-                    return Err(JpegError::new(0, "progressive component omits its DC scan"));
-                }
-            } else if !component.sequential_seen {
-                return Err(JpegError::new(0, "sequential component omits its scan"));
-            }
-        }
-
         let mut planes = Vec::with_capacity(frame.components.len());
         for component in &frame.components {
             let quantization = self.quantization_tables[component.quantization_table]
@@ -506,7 +629,25 @@ impl<'a> Decoder<'a> {
 }
 
 pub(crate) fn decode(data: &[u8]) -> Result<JpegDecoded, JpegError> {
-    Decoder::new(data).decode()
+    let mut decoder = Decoder::new(data);
+    decoder.parse(DecodeMode::Pixels)?;
+    decoder.finish_image()
+}
+
+pub(crate) fn embedding_info(data: &[u8], trusted: bool) -> Result<JpegInfo, JpegError> {
+    let mut decoder = Decoder::new(data);
+    decoder.parse(if trusted {
+        DecodeMode::Trusted
+    } else {
+        DecodeMode::Validate
+    })?;
+    let frame = decoder.frame.as_ref().expect("validated JPEG frame");
+    Ok(JpegInfo {
+        width: frame.width,
+        height: frame.height,
+        color: frame.color(),
+        adobe_transform: decoder.adobe_transform,
+    })
 }
 
 fn segment<'a>(
@@ -550,7 +691,12 @@ fn read_marker(data: &[u8], mut offset: usize) -> Result<(u8, usize, usize), Jpe
     Ok((marker, marker_offset, offset + 1))
 }
 
-fn parse_frame(payload: &[u8], progressive: bool, offset: usize) -> Result<Frame, JpegError> {
+fn parse_frame(
+    payload: &[u8],
+    progressive: bool,
+    offset: usize,
+    mode: DecodeMode,
+) -> Result<Frame, JpegError> {
     if payload.len() < 6 {
         return Err(JpegError::new(offset, "truncated JPEG frame header"));
     }
@@ -651,7 +797,13 @@ fn parse_frame(payload: &[u8], progressive: bool, offset: usize) -> Result<Frame
             block_height,
             padded_block_width,
             padded_block_height,
-            coefficients: vec![0; coefficient_count],
+            coefficients: if mode == DecodeMode::Pixels
+                || (mode == DecodeMode::Validate && progressive)
+            {
+                vec![0; coefficient_count]
+            } else {
+                Vec::new()
+            },
             successive_low: [-1; 64],
             sequential_seen: false,
         });
@@ -1245,13 +1397,7 @@ fn compose_pixels(
     adobe_transform: Option<u8>,
     jfif: bool,
 ) -> Result<JpegDecoded, JpegError> {
-    let output_length = frame
-        .width
-        .checked_mul(frame.height)
-        .and_then(|pixels| pixels.checked_mul(4))
-        .and_then(|bytes| usize::try_from(bytes).ok())
-        .filter(|bytes| *bytes <= MAX_WORK_BYTES)
-        .ok_or_else(|| JpegError::new(0, "JPEG output exceeds the image limit"))?;
+    let output_length = frame.output_length()?;
     let mut rgba = Vec::with_capacity(output_length);
     let component_ids: Vec<u8> = frame
         .components
@@ -1295,17 +1441,11 @@ fn compose_pixels(
             rgba.extend_from_slice(&[red, green, blue, 255]);
         }
     }
-    let color = match frame.components.len() {
-        1 => JpegColor::Gray,
-        3 => JpegColor::Rgb,
-        4 => JpegColor::Cmyk,
-        _ => unreachable!(),
-    };
     Ok(JpegDecoded {
         width: frame.width,
         height: frame.height,
         rgba,
-        color,
+        color: frame.color(),
         adobe_transform,
     })
 }
@@ -1361,6 +1501,14 @@ fn is_unsupported_frame(marker: u8) -> bool {
     )
 }
 
+// A constant 8x8 grayscale block with one-symbol DC and AC Huffman tables.
+#[cfg(test)]
+pub(crate) fn gray_test_jpeg() -> Vec<u8> {
+    crate::base64::decode_standard(
+        "/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAAIAAgBAREA/8QAJgABAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAPwA//9k=",
+    ).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1411,16 +1559,84 @@ mod tests {
         width: u32,
         height: u32,
     ) -> JpegDecoded {
-        let decoded = decode(&decode_hex(input)).expect("decode independent JPEG fixture");
+        let bytes = decode_hex(input);
+        let decoded = decode(&bytes).expect("decode independent JPEG fixture");
         assert_eq!(decoded.width, width);
         assert_eq!(decoded.height, height);
         assert_eq!(decoded.color, color);
+        // Exercise both PDF paths with the same independent baseline, progressive,
+        // restart, grayscale and Adobe CMYK fixtures as the pixel decoder.
+        for trusted in [false, true] {
+            let info = embedding_info(&bytes, trusted).unwrap();
+            assert_eq!(
+                (info.width, info.height, info.color),
+                (width, height, color)
+            );
+            assert_eq!(info.adobe_transform, decoded.adobe_transform);
+            assert!(embedding_info(&bytes[..bytes.len() - 2], trusted).is_err());
+            let mut trailing = bytes.clone();
+            trailing.push(0);
+            assert!(embedding_info(&trailing, trusted).is_err());
+        }
+        for mode in [DecodeMode::Validate, DecodeMode::Trusted] {
+            let mut decoder = Decoder::new(&bytes);
+            decoder.parse(mode).unwrap();
+            let frame = decoder.frame.unwrap();
+            for component in &frame.components {
+                assert_eq!(
+                    !component.coefficients.is_empty(),
+                    frame.progressive && mode == DecodeMode::Validate
+                );
+            }
+        }
         let digest = fullbleed_audit_contract::sha256::Sha256::digest(&decoded.rgba)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         assert_eq!(digest, expected_digest);
         decoded
+    }
+
+    #[test]
+    fn embedding_preserves_marker_and_resource_limits_in_both_modes() {
+        let bytes = gray_test_jpeg();
+        let frame = bytes.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        let scan = bytes.windows(2).position(|w| w == [0xff, 0xda]).unwrap();
+        for trusted in [false, true] {
+            for end in 0..bytes.len() {
+                assert!(embedding_info(&bytes[..end], trusted).is_err());
+            }
+            for (position, value) in [
+                (frame + 1, 0xc3),
+                (frame + 4, 12),
+                (frame + 6, 0),
+                (frame + 11, 0),
+                (scan + 6, 0x11),
+            ] {
+                let mut damaged = bytes.clone();
+                damaged[position] = value;
+                assert!(embedding_info(&damaged, trusted).is_err());
+            }
+            let mut oversized = bytes.clone();
+            oversized[frame + 5..frame + 9].fill(0xff);
+            assert!(embedding_info(&oversized, trusted).is_err());
+            let mut bad_restart = bytes.clone();
+            bad_restart.splice(bytes.len() - 2..bytes.len() - 2, [0xff, 0xd0, 0x3f]);
+            assert!(embedding_info(&bad_restart, trusted).is_err());
+        }
+        let mut late_adobe = bytes.clone();
+        late_adobe.splice(
+            bytes.len() - 2..bytes.len() - 2,
+            *b"\xff\xee\0\x0eAdobe\0d\0\0\0\0\x01",
+        );
+        assert_eq!(
+            embedding_info(&late_adobe, true).unwrap().adobe_transform,
+            Some(1)
+        );
+        assert_eq!(
+            embedding_info(&late_adobe, true),
+            embedding_info(&late_adobe, false)
+        );
     }
 
     #[test]

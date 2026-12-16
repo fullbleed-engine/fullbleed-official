@@ -23,6 +23,8 @@ pub(crate) struct PdfOptions {
     // When true, identical image bytes (even if referenced via different paths/data URIs)
     // are embedded once and reused via a single XObject resource.
     pub reuse_xobjects: bool,
+    pub trusted_jpeg_passthrough: bool,
+    pub reuse_png_streams: bool,
     // When false, force WinAnsi fonts (no CID/Unicode) for maximum speed.
     pub unicode_support: bool,
     // When false, skip shaping; use direct codepoint->gid mapping for Identity-H fonts.
@@ -49,6 +51,8 @@ impl Default for PdfOptions {
     fn default() -> Self {
         Self {
             reuse_xobjects: true,
+            trusted_jpeg_passthrough: false,
+            reuse_png_streams: false,
             unicode_support: true,
             shape_text: true,
             pdf_version: PdfVersion::Pdf17,
@@ -614,6 +618,61 @@ enum StreamFontKind {
     Type1,
     TrueTypeWinAnsi,
     TrueTypeIdentityH,
+}
+
+// Use the writer’s encoding selection for the standard font coverage report.
+fn stream_font_selection<'a>(
+    registry: Option<&'a FontRegistry>,
+    options: &PdfOptions,
+    logical_name: &str,
+) -> io::Result<(StreamFontKind, FontEncoding, Option<&'a [u8]>)> {
+    if options.pdf_profile.requires_embedded_fonts() {
+        let Some(registry) = registry else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} requires a font registry for embedded font resolution",
+                    options.pdf_profile.as_str(),
+                ),
+            ));
+        };
+        let Some(font) = registry.resolve(logical_name) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} requires embedded fonts; unresolved font '{}'. register an embeddable font asset.",
+                    options.pdf_profile.as_str(),
+                    logical_name,
+                ),
+            ));
+        };
+        return Ok(if options.unicode_support {
+            (
+                StreamFontKind::TrueTypeIdentityH,
+                FontEncoding::IdentityH,
+                Some(font.data.as_slice()),
+            )
+        } else {
+            (StreamFontKind::TrueTypeWinAnsi, FontEncoding::WinAnsi, None)
+        });
+    }
+    if !is_base14_font(logical_name) && options.unicode_support {
+        if let Some(font) = registry.and_then(|registry| registry.resolve(logical_name)) {
+            return Ok((
+                StreamFontKind::TrueTypeIdentityH,
+                FontEncoding::IdentityH,
+                Some(font.data.as_slice()),
+            ));
+        }
+    }
+    Ok((StreamFontKind::Type1, FontEncoding::WinAnsi, None))
+}
+
+pub(crate) fn uses_win_ansi(registry: &FontRegistry, options: &PdfOptions, name: &str) -> bool {
+    matches!(
+        stream_font_selection(Some(registry), options, name),
+        Ok((_, FontEncoding::WinAnsi, _))
+    )
 }
 
 struct StreamFont<'a> {
@@ -1490,9 +1549,10 @@ fn instantiate_parallel_compiled_flow_page_program(
                 }
             }
             FontEncoding::WinAnsi => {
+                // A cached layout can be rebound to text outside WinAnsi.
+                // Encode it just like a fresh page. The record's coverage
+                // report checks these final overrides, including substitutions.
                 let encoded = encode_winansi_pdf_string(bound.text.as_ref());
-                debug_assert_eq!(encoded.replaced, 0);
-                debug_assert_eq!(encoded.fallbacks, 0);
                 raw.push('(');
                 raw.push_str(&encoded.text);
                 raw.push_str(") Tj\n");
@@ -4988,13 +5048,21 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             .decode
             .map(|value| format!(" /Decode {value}"))
             .unwrap_or_default();
+        let predictor = if image.png_predictor {
+            format!(
+                " /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns {} >>",
+                image.width
+            )
+        } else {
+            String::new()
+        };
         let intent = if self.options.pdf_profile == PdfProfile::PdfVt1 && smask_id.is_none() {
             " /Intent /RelativeColorimetric"
         } else {
             ""
         };
         let dict = format!(
-            "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} /BitsPerComponent {} /Interpolate false /Filter {}{}{}{}",
+            "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} /BitsPerComponent {} /Interpolate false /Filter {}{predictor}{}{}{}",
             image.width,
             image.height,
             image.color_space,
@@ -5108,51 +5176,8 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let resource = format!("F{}", self.next_font_resource);
         self.next_font_resource += 1;
 
-        let mut kind = StreamFontKind::Type1;
-        let mut encoding = FontEncoding::WinAnsi;
-        let mut font_data = None;
-
-        if self.options.pdf_profile.requires_embedded_fonts() {
-            let Some(registry) = self.registry else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "{} requires a font registry for embedded font resolution",
-                        self.options.pdf_profile.as_str()
-                    ),
-                ));
-            };
-            let Some(font) = registry.resolve(&logical_name) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "{} requires embedded fonts; unresolved font '{}'. register an embeddable font asset.",
-                        self.options.pdf_profile.as_str(),
-                        logical_name,
-                    ),
-                ));
-            };
-            if self.options.unicode_support {
-                kind = StreamFontKind::TrueTypeIdentityH;
-                encoding = FontEncoding::IdentityH;
-                font_data = Some(font.data.as_slice());
-            } else {
-                kind = StreamFontKind::TrueTypeWinAnsi;
-                encoding = FontEncoding::WinAnsi;
-            }
-        } else {
-            // Default to base14 fonts when possible for speed and portability.
-            let base14 = is_base14_font(&logical_name);
-            if !base14 && self.options.unicode_support {
-                if let Some(registry) = self.registry {
-                    if let Some(font) = registry.resolve(&logical_name) {
-                        kind = StreamFontKind::TrueTypeIdentityH;
-                        encoding = FontEncoding::IdentityH;
-                        font_data = Some(font.data.as_slice());
-                    }
-                }
-            }
-        }
+        let (kind, encoding, font_data) =
+            stream_font_selection(self.registry, &self.options, &logical_name)?;
 
         let start_id = self.alloc_ids(match kind {
             StreamFontKind::Type1 => 1,
@@ -5380,7 +5405,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             return Ok(Some(name.clone()));
         }
         let t_decode = std::time::Instant::now();
-        let image = load_image(source);
+        let image = load_image(source, &self.options);
         if let Some(perf) = self.perf.as_deref() {
             let ms = t_decode.elapsed().as_secs_f64() * 1000.0;
             perf.log_span_ms("image.decode", None, ms);
@@ -5744,6 +5769,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             color_space: "/DeviceGray",
             bits_per_component: 8,
             filter: "/FlateDecode",
+            png_predictor: false,
             decode: None,
             data: flate_compress(&raster.coverage),
             alpha: None,
@@ -7255,6 +7281,7 @@ struct ImageData {
     color_space: &'static str,
     bits_per_component: u8,
     filter: &'static str,
+    png_predictor: bool,
     decode: Option<&'static str>,
     data: Vec<u8>,
     alpha: Option<AlphaData>,
@@ -7273,14 +7300,14 @@ struct ImageVariantData {
     crop: Option<ResolvedImageSourceCrop>,
 }
 
-fn load_image(source: &str) -> Option<ImageData> {
+fn load_image(source: &str, options: &PdfOptions) -> Option<ImageData> {
     if let Some((mime, data)) = parse_data_uri(source) {
-        return decode_image_bytes(&data, Some(&mime));
+        return decode_image_bytes(data, Some(&mime), options);
     }
 
     let path = Path::new(source);
     let bytes = crate::assets::read_asset_path(path).ok()?;
-    decode_image_bytes(&bytes, None)
+    decode_image_bytes(bytes, None, options)
 }
 
 fn load_image_variant(
@@ -7340,6 +7367,7 @@ fn image_data_from_premultiplied_rgba(
         color_space: "/DeviceRGB",
         bits_per_component: 8,
         filter: "/FlateDecode",
+        png_predictor: false,
         decode: None,
         data: flate_compress(&rgb),
         alpha: has_alpha.then(|| AlphaData {
@@ -7352,8 +7380,11 @@ fn image_data_from_premultiplied_rgba(
     })
 }
 
-fn decode_image_bytes(data: &[u8], mime: Option<&str>) -> Option<ImageData> {
-    let format = if let Some(mime) = mime {
+fn source_image_format(
+    data: &[u8],
+    mime: Option<&str>,
+) -> Option<crate::image_native::ImageFormat> {
+    if let Some(mime) = mime {
         if mime.contains("png") {
             Some(crate::image_native::ImageFormat::Png)
         } else if mime.contains("jpeg") || mime.contains("jpg") {
@@ -7363,34 +7394,79 @@ fn decode_image_bytes(data: &[u8], mime: Option<&str>) -> Option<ImageData> {
         }
     } else {
         crate::image_native::guess_format(data).ok()
-    };
-
-    let decoded = crate::image_native::load_from_memory(data).ok()?;
-    let (width, height) = decoded.dimensions();
-
-    if matches!(format, Some(crate::image_native::ImageFormat::Jpeg)) {
-        let color_space = match decoded.color() {
-            crate::image_native::ImageColor::Gray | crate::image_native::ImageColor::GrayAlpha => {
-                "/DeviceGray"
-            }
-            crate::image_native::ImageColor::Cmyk => "/DeviceCMYK",
-            _ => "/DeviceRGB",
-        };
-        return Some(ImageData {
-            width,
-            height,
-            color_space,
-            bits_per_component: 8,
-            filter: "/DCTDecode",
-            decode: (matches!(decoded.color(), crate::image_native::ImageColor::Cmyk)
-                && decoded.jpeg_adobe_transform().is_some())
-            .then_some("[1 0 1 0 1 0 1 0]"),
-            data: data.to_vec(),
-            alpha: None,
-        });
     }
+}
 
-    let rgba = decoded.to_rgba8();
+fn jpeg_image(
+    data: Vec<u8>,
+    width: u32,
+    height: u32,
+    color: crate::image_native::ImageColor,
+    adobe_transform: Option<u8>,
+) -> ImageData {
+    use crate::image_native::ImageColor;
+    ImageData {
+        width,
+        height,
+        color_space: match color {
+            ImageColor::Gray | ImageColor::GrayAlpha => "/DeviceGray",
+            ImageColor::Cmyk => "/DeviceCMYK",
+            _ => "/DeviceRGB",
+        },
+        bits_per_component: 8,
+        filter: "/DCTDecode",
+        png_predictor: false,
+        decode: (color == ImageColor::Cmyk && adobe_transform.is_some())
+            .then_some("[1 0 1 0 1 0 1 0]"),
+        data,
+        alpha: None,
+    }
+}
+
+fn decode_image_bytes(
+    data: Vec<u8>,
+    mime: Option<&str>,
+    options: &PdfOptions,
+) -> Option<ImageData> {
+    use crate::image_native::{ImageFormat, PngOutput};
+    let format = source_image_format(&data, mime);
+    if format == Some(ImageFormat::Jpeg) {
+        let info =
+            crate::jpeg_native::embedding_info(&data, options.trusted_jpeg_passthrough).ok()?;
+        return Some(jpeg_image(
+            data,
+            info.width,
+            info.height,
+            info.color.into(),
+            info.adobe_transform,
+        ));
+    }
+    if options.reuse_png_streams && format == Some(ImageFormat::Png) {
+        return match crate::image_native::decode_png_with_options(&data, true).ok()? {
+            PngOutput::Pixels(image) => image_from_pixels(image),
+            PngOutput::RgbStream {
+                width,
+                height,
+                compressed,
+            } => Some(ImageData {
+                width,
+                height,
+                color_space: "/DeviceRGB",
+                bits_per_component: 8,
+                filter: "/FlateDecode",
+                png_predictor: true,
+                decode: None,
+                data: compressed,
+                alpha: None,
+            }),
+        };
+    }
+    image_from_pixels(crate::image_native::load_from_memory(&data).ok()?)
+}
+
+fn image_from_pixels(decoded: crate::image_native::DecodedImage) -> Option<ImageData> {
+    let (width, height) = decoded.dimensions();
+    let rgba = decoded.into_rgba8();
     let mut rgb = Vec::with_capacity((width * height * 3) as usize);
     let mut alpha = Vec::with_capacity((width * height) as usize);
     let mut has_alpha = false;
@@ -7421,6 +7497,7 @@ fn decode_image_bytes(data: &[u8], mime: Option<&str>) -> Option<ImageData> {
         color_space: "/DeviceRGB",
         bits_per_component: 8,
         filter: "/FlateDecode",
+        png_predictor: false,
         decode: None,
         data: compressed,
         alpha,
@@ -7434,17 +7511,7 @@ fn decode_image_bytes_variant(
     target_width: Pt,
     target_height: Pt,
 ) -> Option<ImageVariantData> {
-    let format = if let Some(mime) = mime {
-        if mime.contains("png") {
-            Some(crate::image_native::ImageFormat::Png)
-        } else if mime.contains("jpeg") || mime.contains("jpg") {
-            Some(crate::image_native::ImageFormat::Jpeg)
-        } else {
-            None
-        }
-    } else {
-        crate::image_native::guess_format(data).ok()
-    };
+    let format = source_image_format(data, mime);
     let decoded = if let Some(format) = format {
         crate::image_native::load_from_memory_with_format(data, format).ok()?
     } else {
@@ -7453,10 +7520,22 @@ fn decode_image_bytes_variant(
     let (source_width, source_height) = decoded.dimensions();
     let crop = source_clip.resolve(target_width, target_height, source_width, source_height);
     let Some(crop) = crop else {
-        return decode_image_bytes(data, mime).map(|image| ImageVariantData { image, crop: None });
+        // This path already decoded the source for cropping. Do not decode it again.
+        let image = if format == Some(crate::image_native::ImageFormat::Jpeg) {
+            jpeg_image(
+                data.to_vec(),
+                source_width,
+                source_height,
+                decoded.color(),
+                decoded.jpeg_adobe_transform(),
+            )
+        } else {
+            image_from_pixels(decoded)?
+        };
+        return Some(ImageVariantData { image, crop: None });
     };
 
-    let rgba = decoded.to_rgba8();
+    let rgba = decoded.into_rgba8();
     let source = rgba.as_raw();
     let pixel_count = crop.width.checked_mul(crop.height)? as usize;
     let mut rgb = Vec::with_capacity(pixel_count.checked_mul(3)?);
@@ -7490,6 +7569,7 @@ fn decode_image_bytes_variant(
             color_space: "/DeviceRGB",
             bits_per_component: 8,
             filter: "/FlateDecode",
+            png_predictor: false,
             decode: None,
             data: flate_compress(&rgb),
             alpha,
@@ -7545,6 +7625,7 @@ fn hash_image(image: &ImageData) -> u64 {
     image.color_space.hash(&mut hasher);
     image.bits_per_component.hash(&mut hasher);
     image.filter.hash(&mut hasher);
+    image.png_predictor.hash(&mut hasher);
     image.decode.hash(&mut hasher);
     image.data.hash(&mut hasher);
     if let Some(alpha) = &image.alpha {
@@ -12053,6 +12134,92 @@ mod tests {
         let bytes = document_to_pdf_with_metrics_and_registry(&doc, None, None, &options)
             .expect("pdf bytes");
         assert!(first_page_content_filter(&bytes).is_none());
+    }
+
+    #[test]
+    fn jpeg_embedding_keeps_bytes_and_validates_entropy_unless_explicitly_trusted() {
+        let jpeg = crate::jpeg_native::gray_test_jpeg();
+        let default = PdfOptions::default();
+        let trusted = PdfOptions {
+            trusted_jpeg_passthrough: true,
+            ..Default::default()
+        };
+        let html = format!(
+            "<img src=\"data:image/jpeg;base64,{}\">",
+            crate::base64::encode_standard(&jpeg)
+        );
+        let render = |enabled| {
+            crate::FullBleed::builder()
+                .trusted_jpeg_passthrough(enabled)
+                .build()
+                .unwrap()
+                .render_to_buffer(&html, "img { width: 48pt; height: 48pt; }")
+                .unwrap()
+        };
+        let pdf = render(false);
+        assert_eq!(pdf, render(true));
+        assert_eq!(count_token(&pdf, b"/DCTDecode"), 1);
+        assert_eq!(count_token(&pdf, b"/ColorSpace /DeviceGray"), 1);
+        assert_eq!(count_token(&pdf, &jpeg), 1);
+        let mut corrupt = jpeg;
+        let entropy = corrupt.len() - 3;
+        corrupt[entropy] = 0x80; // The DC code starts with an undefined one bit.
+        assert!(decode_image_bytes(corrupt.clone(), None, &default).is_none());
+        assert!(decode_image_bytes(corrupt.clone(), None, &trusted).is_some());
+        // Even trusted input must not bypass pixel decoding in a source crop.
+        assert!(
+            decode_image_bytes_variant(
+                &corrupt,
+                None,
+                ImageSourceClip {
+                    left: Pt::ZERO,
+                    top: Pt::ZERO,
+                    right: Pt::from_f32(4.0),
+                    bottom: Pt::from_f32(8.0),
+                    snap_target_origin_to_css_pixel: false,
+                },
+                Pt::from_f32(8.0),
+                Pt::from_f32(8.0)
+            )
+            .is_none()
+        );
+        corrupt.pop();
+        assert!(decode_image_bytes(corrupt, Some("image/jpeg"), &trusted).is_none());
+    }
+
+    #[test]
+    fn png_stream_roundtrips_split_idat_and_all_rgb_pixels_through_pdf() {
+        // Four distinct pixels, two IDATs, and Sub and Up row predictors.
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAABUlEQVR4nGP8z4v7qDIAAAARSURBVMDA+J+BiZHh/3+G/wAeHAUBDGZOCQAAAABJRU5ErkJggg==";
+        let expected = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+        let compressed =
+            crate::base64::decode_standard("eJxj/M/AwPifgYmR4f9/hv8AHhwFAQ==").unwrap();
+        let html = format!("<img src=\"data:image/png;base64,{png}\">");
+        for enabled in [false, true] {
+            let pdf = crate::FullBleed::builder()
+                .reuse_png_streams(enabled)
+                .build()
+                .unwrap()
+                .render_to_buffer(&html, "img { width: 48pt; height: 48pt; }")
+                .unwrap();
+            let parsed = LoDocument::load_mem(&pdf).unwrap();
+            let stream = parsed
+                .objects
+                .values()
+                .filter_map(|obj| obj.as_stream().ok())
+                .find(|stream| {
+                    matches!(
+                        stream.dict.get(b"Subtype"),
+                        Ok(LoObject::Name(name)) if name.as_slice() == b"Image"
+                    )
+                })
+                .expect("embedded PNG image");
+            assert_eq!(stream.dict.get(b"DecodeParms").is_ok(), enabled);
+            assert_eq!(stream.get_plain_content().unwrap(), expected);
+            if enabled {
+                assert_eq!(stream.content, compressed);
+            }
+        }
     }
 
     #[test]
