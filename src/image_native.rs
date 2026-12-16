@@ -20,6 +20,16 @@ pub(crate) enum ImageColor {
     Cmyk,
 }
 
+impl From<crate::jpeg_native::JpegColor> for ImageColor {
+    fn from(color: crate::jpeg_native::JpegColor) -> Self {
+        match color {
+            crate::jpeg_native::JpegColor::Gray => Self::Gray,
+            crate::jpeg_native::JpegColor::Rgb => Self::Rgb,
+            crate::jpeg_native::JpegColor::Cmyk => Self::Cmyk,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ImageError {
     offset: usize,
@@ -219,7 +229,6 @@ impl DecodedImage {
         self.pixels.clone()
     }
 
-    #[cfg(any(feature = "python", test))]
     pub(crate) fn into_rgba8(self) -> RgbaImage {
         self.pixels
     }
@@ -274,11 +283,7 @@ pub(crate) fn load_from_memory_with_format(
         ImageFormat::Jpeg => {
             let decoded = crate::jpeg_native::decode(data)
                 .map_err(|error| ImageError::new(error.offset, error.to_string()))?;
-            let source_color = match decoded.color {
-                crate::jpeg_native::JpegColor::Gray => ImageColor::Gray,
-                crate::jpeg_native::JpegColor::Rgb => ImageColor::Rgb,
-                crate::jpeg_native::JpegColor::Cmyk => ImageColor::Cmyk,
-            };
+            let source_color = decoded.color.into();
             Ok(DecodedImage {
                 pixels: RgbaImage::from_raw(decoded.width, decoded.height, decoded.rgba)
                     .ok_or_else(|| ImageError::new(0, "invalid decoded JPEG buffer length"))?,
@@ -420,7 +425,26 @@ struct PngAuxiliary {
     transparent_rgb: Option<[u16; 3]>,
 }
 
+pub(crate) enum PngOutput {
+    Pixels(DecodedImage),
+    RgbStream {
+        width: u32,
+        height: u32,
+        compressed: Vec<u8>,
+    },
+}
+
 fn decode_png(data: &[u8]) -> Result<DecodedImage, ImageError> {
+    match decode_png_with_options(data, false)? {
+        PngOutput::Pixels(image) => Ok(image),
+        PngOutput::RgbStream { .. } => unreachable!("stream reuse disabled"),
+    }
+}
+
+pub(crate) fn decode_png_with_options(
+    data: &[u8],
+    reuse_stream: bool,
+) -> Result<PngOutput, ImageError> {
     let header = parse_png_header(data)?;
     let mut auxiliary = PngAuxiliary::default();
     let mut compressed = Vec::new();
@@ -596,6 +620,28 @@ fn decode_png(data: &[u8]) -> Result<DecodedImage, ImageError> {
         ));
     }
 
+    // PNG's IDAT stream is already a Flate stream with a filter byte on
+    // each row. For plain RGB all sample values are valid. Keep checking
+    // the row framing before handing the stream to PDF predictor 15.
+    if reuse_stream
+        && header.color_type == 2
+        && header.bit_depth == 8
+        && header.interlace == 0
+        && auxiliary.transparent_rgb.is_none()
+    {
+        let stride = png_row_bytes(header, header.width)? + 1;
+        for (row, bytes) in filtered.chunks_exact(stride).enumerate() {
+            if bytes[0] > 4 {
+                return Err(ImageError::new(row * stride, "invalid PNG row filter"));
+            }
+        }
+        return Ok(PngOutput::RgbStream {
+            width: header.width,
+            height: header.height,
+            compressed,
+        });
+    }
+
     let mut rgba = vec![0u8; image_buffer_len(header.width, header.height, 4).unwrap()];
     if header.interlace == 0 {
         decode_png_pass(
@@ -633,7 +679,7 @@ fn decode_png(data: &[u8]) -> Result<DecodedImage, ImageError> {
         debug_assert_eq!(source_offset, filtered.len());
     }
 
-    Ok(DecodedImage {
+    Ok(PngOutput::Pixels(DecodedImage {
         pixels: RgbaImage {
             width: header.width,
             height: header.height,
@@ -641,7 +687,7 @@ fn decode_png(data: &[u8]) -> Result<DecodedImage, ImageError> {
         },
         source_color: header.source_color(),
         jpeg_adobe_transform: None,
-    })
+    }))
 }
 
 const ADAM7_PASSES: [(u32, u32, u32, u32); 7] = [
@@ -1653,6 +1699,44 @@ mod tests {
         write_png_chunk(&mut png, *b"IDAT", &compressed).unwrap();
         write_png_chunk(&mut png, *b"IEND", &[]).unwrap();
         png
+    }
+
+    #[test]
+    fn png_stream_reuse_validates_idat_and_keeps_transparency_on_the_pixel_path() {
+        let filtered = [0, 10, 20, 30];
+        let rgb = make_png(1, 1, 8, 2, 0, None, None, &filtered);
+        assert!(matches!(
+            decode_png_with_options(&rgb, false),
+            Ok(PngOutput::Pixels(_))
+        ));
+        let PngOutput::RgbStream { compressed, .. } = decode_png_with_options(&rgb, true).unwrap()
+        else {
+            panic!("opaque RGB image should reuse IDAT");
+        };
+        assert_eq!(zlib_inflate(&compressed, 4).unwrap(), filtered);
+        let keyed = make_png(1, 1, 8, 2, 0, None, Some(&[0, 10, 0, 20, 0, 30]), &filtered);
+        let PngOutput::Pixels(keyed) = decode_png_with_options(&keyed, true).unwrap() else {
+            panic!("tRNS must survive");
+        };
+        assert_eq!(keyed.into_rgba8().as_bytes(), &[10, 20, 30, 0]);
+        for png in [
+            make_png(1, 1, 8, 6, 0, None, None, &[0, 10, 20, 30, 90]),
+            make_png(1, 1, 8, 2, 1, None, None, &filtered),
+            make_png(1, 1, 16, 2, 0, None, None, &[0, 0, 10, 0, 20, 0, 30]),
+            make_png(1, 1, 8, 3, 0, Some(&[10, 20, 30]), None, &[0, 0]),
+        ] {
+            assert!(matches!(
+                decode_png_with_options(&png, true),
+                Ok(PngOutput::Pixels(_))
+            ));
+        }
+        for invalid in [&[5, 10, 20, 30][..], &[0, 10, 20], &[0, 10, 20, 30, 40]] {
+            let png = make_png(1, 1, 8, 2, 0, None, None, invalid);
+            assert!(decode_png_with_options(&png, true).is_err());
+        }
+        let mut bad_crc = rgb;
+        bad_crc[41] ^= 1;
+        assert!(decode_png_with_options(&bad_crc, true).is_err());
     }
 
     #[test]

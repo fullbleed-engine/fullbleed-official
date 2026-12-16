@@ -9269,6 +9269,28 @@ impl FullBleedBuilder {
         self
     }
 
+    /// Skip JPEG entropy validation when embedding uncropped, prevalidated JPEGs.
+    ///
+    /// Off by default. Enable only when **all** JPEG inputs to this engine have
+    /// already been validated. Frame, table, scan header, restart marker and size
+    /// checks still apply, but damaged compressed pixels can pass through to the
+    /// PDF reader. Cropping and raster output still require decoded pixels.
+    pub fn trusted_jpeg_passthrough(mut self, enabled: bool) -> Self {
+        self.pdf_options.trusted_jpeg_passthrough = enabled;
+        self
+    }
+
+    /// Reuse validated PNG image streams for uncropped, opaque, non-interlaced
+    /// 8-bit RGB images. Other PNGs use the regular pixel pipeline.
+    ///
+    /// Off by default. This changes PDF bytes and can change the file size.
+    /// The engine still checks chunk CRCs, inflates the stream with a size limit
+    /// and checks the length and filter of every row.
+    pub fn reuse_png_streams(mut self, enabled: bool) -> Self {
+        self.pdf_options.reuse_png_streams = enabled;
+        self
+    }
+
     // Toggle Unicode text support in PDF output (CID/Identity-H + ToUnicode).
     // When disabled, fonts are emitted as WinAnsi for maximum speed.
     pub fn unicode_support(mut self, enabled: bool) -> Self {

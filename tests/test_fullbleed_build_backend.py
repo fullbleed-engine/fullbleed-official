@@ -253,7 +253,7 @@ def test_cyclonedx_sbom_is_deterministic_and_covers_optional_build_graph(
         "pkg:cargo/subsetter@0.2.6",
         "pkg:cargo/unicode-bidi@0.3.18",
     }
-    assert dependencies["pkg:cargo/subsetter@0.2.6"] == {"pkg:cargo/rustc-hash@2.1.3"}
+    assert dependencies["pkg:cargo/subsetter@0.2.6"] == {"pkg:cargo/rustc-hash@2.1.5"}
 
 
 def test_api_compatibility_extra_has_no_third_party_requirements(backend) -> None:
