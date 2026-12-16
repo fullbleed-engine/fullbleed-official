@@ -1,6 +1,6 @@
-FROM rust:1.97-bookworm AS rust-toolchain
+FROM mirror.gcr.io/library/rust:1.97-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97 AS rust-toolchain
 
-FROM ubuntu:24.04
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/venv/bin:/usr/local/cargo/bin:${PATH} \
