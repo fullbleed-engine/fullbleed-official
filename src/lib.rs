@@ -1434,7 +1434,7 @@ impl CompiledDocument {
         Ok(out)
     }
 
-    /// Render fixed bindings and report each row's page range and registered-font coverage.
+    /// Render fixed bindings and report each row's page range and character coverage.
     ///
     /// Coverage uses the final bound text and the fixed template's selected fonts,
     /// including static and generated text. It does not reflow or switch fonts.
@@ -1686,7 +1686,7 @@ impl CompiledDocument {
         Ok(out)
     }
 
-    /// Render reflow bindings with ordered page ranges and final registered-font coverage.
+    /// Render reflow bindings with ordered page ranges and final character coverage.
     ///
     /// Diagnostics inspect the selected text and fonts after layout and cached
     /// substitutions; they do not perform a second layout or change PDF bytes.
