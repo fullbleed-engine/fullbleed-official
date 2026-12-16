@@ -10,8 +10,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
 COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
 
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends \
+# Fetch the index and its packages from one signed Ubuntu snapshot. A live
+# mirror may rotate Python between the metadata fetch and the .deb download.
+# The minimal Ubuntu image needs a CA bundle to reach the HTTPS snapshot.
+COPY --from=rust-toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ARG UBUNTU_SNAPSHOT=20261215T000000Z
+RUN apt-get -o Acquire::Retries=3 --snapshot "$UBUNTU_SNAPSHOT" update \
+    && apt-get -o Acquire::Retries=3 --snapshot "$UBUNTU_SNAPSHOT" install --yes --no-install-recommends \
         build-essential \
         ca-certificates \
         curl \
@@ -41,7 +46,7 @@ RUN apt-get update \
         af3d09ab4a363949efba54e3a589888c032c7a1616a6039453f65e99e03f358e \
         "$poppler_dir/poppler-utils.deb" \
         | sha256sum --check --strict \
-    && apt-get install --yes --no-install-recommends \
+    && apt-get -o Acquire::Retries=3 --snapshot "$UBUNTU_SNAPSHOT" install --yes --no-install-recommends \
         "$poppler_dir/liblcms2-2.deb" \
         "$poppler_dir/libpoppler140.deb" \
         "$poppler_dir/poppler-utils.deb" \
