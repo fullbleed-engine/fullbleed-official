@@ -1558,7 +1558,8 @@ impl CompiledDocument {
                 .enumerate()
                 .map(|(index, name)| (name.clone(), index))
                 .collect();
-            let mut coverage = compiled_report::FontCoverage::new(&self.font_registry);
+            let mut coverage =
+                compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options);
             for row in 0..record_count {
                 if cancellation.is_some_and(AuthoringCancellationToken::is_cancelled) {
                     return Err(FullBleedError::Cancelled);
@@ -1884,7 +1885,8 @@ impl CompiledDocument {
                         Ok(document)
                     })
             };
-        let mut coverage = compiled_report::FontCoverage::new(&self.font_registry);
+        let mut coverage =
+            compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options);
         let mut link_record = |row, document: CompiledFlowBoundRecord| {
             if let Some(report) = report.as_deref_mut() {
                 let plan = document
@@ -7780,6 +7782,10 @@ impl FullBleed {
                     ],
                 );
             }
+            if let Some(report) = report {
+                compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options)
+                    .record_standard_text(&built, report);
+            }
             return Ok((built, planned.page_data));
         }
 
@@ -7805,6 +7811,10 @@ impl FullBleed {
                     ("template_bindings", template_binding_count as u64),
                 ],
             );
+        }
+        if let Some(report) = report {
+            compiled_report::FontCoverage::new(&self.font_registry, &self.pdf_options)
+                .record_standard_text(&built, report);
         }
         Ok((built, planned.page_data.or(page_data_override)))
     }
@@ -8265,7 +8275,10 @@ impl FullBleed {
         Ok((bytes, page_data, template_bindings, report))
     }
 
-    /// Render a PDF and report characters missing from the selected font fallbacks.
+    /// Render a PDF and report missing glyphs, including standard-font substitutions.
+    ///
+    /// For WinAnsi text this includes characters replaced by a question mark
+    /// or transliterated to ASCII. Characters mapped directly are preserved.
     ///
     /// Rendering can succeed with a nonempty report. Check
     /// [`GlyphCoverageReport::is_empty`] before accepting the output if your
@@ -16187,6 +16200,25 @@ mod tests {
         assert_eq!(bindings[0].source, BindingSource::Feature);
         assert_eq!(bindings[1].template_id, "tpl-green");
         assert_eq!(bindings[1].source, BindingSource::Feature);
+    }
+
+    #[test]
+    fn winansi_substitutions_are_reported_on_final_runs() {
+        let engine = FullBleed::builder().build().unwrap();
+        let html = "<p>Recipient 中中 € “Café” — … ≤ ≥ ? \u{10ffff}</p>";
+        let css = "p { font-family: Helvetica; }";
+        let (bytes, report) = engine.render_with_glyph_report(html, css).unwrap();
+        assert_eq!(bytes, engine.render_to_buffer(html, css).unwrap());
+        let missing = report.missing();
+        assert_eq!(
+            missing.iter().map(|m| (m.ch, m.count)).collect::<Vec<_>>(),
+            vec![('≤', 1), ('≥', 1), ('中', 2), ('\u{10ffff}', 1)]
+        );
+        assert!(missing.iter().all(|m| !m.fonts_tried.is_empty()));
+        let (_, supported) = engine
+            .render_with_glyph_report("<p>€ “Café” — … ™ • ?</p>", css)
+            .unwrap();
+        assert!(supported.is_empty());
     }
 
     #[test]

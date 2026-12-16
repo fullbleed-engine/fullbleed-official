@@ -252,11 +252,11 @@ class CompiledDocument(metaclass=_NativeFacadeType):
         ``report`` has ``page_count`` and ordered ``records``. Each record has
         zero-based ``record_index`` and ``page_offset``, ``page_count``, and a
         ``missing_glyphs`` list using the ordinary glyph report's entry format.
-        Coverage checks the registered fonts actually selected for bound,
-        static, and generated text; fixed bindings do not switch fonts.
-        Base-14 fonts and text inside images are not validated. This does not
-        verify shaping, layout, accessibility, or conformance. PDF bytes are
-        unchanged; a nonempty report does not raise an exception.
+        Coverage checks registered glyphs and WinAnsi substitutions in
+        bound, static, and generated text. Fixed bindings keep their fonts.
+        The check excludes text inside images and does not verify shaping,
+        layout, accessibility, or conformance. PDF bytes are unchanged.
+        A nonempty report does not raise an exception.
         """
         return _call(
             self._handle,

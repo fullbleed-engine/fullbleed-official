@@ -786,6 +786,13 @@ fn stream_font_selection<'a>(
     Ok((StreamFontKind::Type1, FontEncoding::WinAnsi, None))
 }
 
+pub(crate) fn uses_win_ansi(registry: &FontRegistry, options: &PdfOptions, name: &str) -> bool {
+    matches!(
+        stream_font_selection(Some(registry), options, name),
+        Ok((_, FontEncoding::WinAnsi, _))
+    )
+}
+
 struct StreamFont<'a> {
     logical_name: String,
     resource: String,
