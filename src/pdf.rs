@@ -790,6 +790,13 @@ fn stream_font_selection<'a>(
     Ok((StreamFontKind::Type1, FontEncoding::WinAnsi, None))
 }
 
+pub(crate) fn uses_win_ansi(registry: &FontRegistry, options: &PdfOptions, name: &str) -> bool {
+    matches!(
+        stream_font_selection(Some(registry), options, name),
+        Ok((_, FontEncoding::WinAnsi, _))
+    )
+}
+
 struct StreamFont<'a> {
     logical_name: String,
     resource: String,
@@ -1684,9 +1691,10 @@ fn instantiate_parallel_compiled_flow_page_program(
                 }
             }
             FontEncoding::WinAnsi => {
+                // A cached layout can be rebound to text outside WinAnsi.
+                // Encode it just like a fresh page. The record's coverage
+                // report checks these final overrides, including substitutions.
                 let encoded = encode_winansi_pdf_string(bound.text.as_ref());
-                debug_assert_eq!(encoded.replaced, 0);
-                debug_assert_eq!(encoded.fallbacks, 0);
                 raw.push('(');
                 raw.push_str(&encoded.text);
                 raw.push_str(") Tj\n");

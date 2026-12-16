@@ -1,4 +1,4 @@
-//! Coverage of the final text selected by a compiled program, without another layout pass.
+//! Inspect final text and selected fonts without running layout again.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,11 +13,12 @@ pub struct CompiledRecordReport {
     /// Zero-based position of this record's first page in the combined PDF.
     pub page_offset: usize,
     pub page_count: usize,
-    /// Characters absent from the registered fonts selected for the final text.
+    /// Missing registered glyphs and substitutions in WinAnsi text.
     ///
     /// Fixed bindings keep their compiled fonts; another registered font does
     /// not cover a character unless the output actually selects that font.
-    /// Base-14 fonts and text already converted to images are not validated.
+    /// Standard fonts use the writer's encoding map. Text converted to images
+    /// is outside the scope of this check.
     /// This is character coverage, not a shaping, layout, or conformance check.
     pub glyph_report: GlyphCoverageReport,
 }
@@ -56,16 +57,34 @@ pub(crate) struct CoveragePlan {
 impl CoveragePlan {
     pub(crate) fn new(document: &Document) -> Self {
         let mut plan = Self::default();
-        let mut forms = HashMap::new();
-        let mut active_forms = HashSet::new();
-        for (page, source) in document.pages.iter().enumerate() {
-            plan.commands(&source.commands, Some(page), &mut forms, &mut active_forms);
-        }
+        Self::visit(document, &mut |font, text, location| {
+            plan.runs.push(TextRun {
+                font: font.clone(),
+                text: Arc::from(text),
+                location,
+            });
+        });
         plan
     }
 
+    // A single render can check final text without keeping another copy of it.
+    // Compiled batches keep the same traversal as a reusable binding plan.
+    fn visit(document: &Document, visit: &mut impl FnMut(&Arc<str>, &str, Option<(usize, usize)>)) {
+        let mut forms = HashMap::new();
+        let mut active_forms = HashSet::new();
+        for (page, source) in document.pages.iter().enumerate() {
+            Self::commands(
+                visit,
+                &source.commands,
+                Some(page),
+                &mut forms,
+                &mut active_forms,
+            );
+        }
+    }
+
     fn commands<'a>(
-        &mut self,
+        visit: &mut impl FnMut(&Arc<str>, &str, Option<(usize, usize)>),
         commands: &'a [Command],
         page: Option<usize>,
         forms: &mut HashMap<&'a str, &'a [Command]>,
@@ -84,11 +103,7 @@ impl CoveragePlan {
                 }
                 Command::SetFontName(name) => font = Arc::from(name.as_str()),
                 Command::DrawString { text, .. } | Command::DrawStringTransformed { text, .. } => {
-                    self.runs.push(TextRun {
-                        font: font.clone(),
-                        text: Arc::from(text.as_str()),
-                        location: page.map(|page| (page, index)),
-                    });
+                    visit(&font, text.as_str(), page.map(|page| (page, index)));
                 }
                 Command::DefineForm {
                     resource_id,
@@ -104,16 +119,16 @@ impl CoveragePlan {
                 }
                 Command::DrawForm { resource_id, .. }
                 | Command::DrawFilteredForm { resource_id, .. } => {
-                    self.form(resource_id, forms, active_forms);
+                    Self::form(visit, resource_id, forms, active_forms);
                 }
                 Command::DrawMaskedForm {
                     resource_id,
                     layers,
                     ..
                 } => {
-                    self.form(resource_id, forms, active_forms);
+                    Self::form(visit, resource_id, forms, active_forms);
                     for layer in layers {
-                        self.form(&layer.resource_id, forms, active_forms);
+                        Self::form(visit, &layer.resource_id, forms, active_forms);
                     }
                 }
                 _ => {}
@@ -122,7 +137,7 @@ impl CoveragePlan {
     }
 
     fn form<'a>(
-        &mut self,
+        visit: &mut impl FnMut(&Arc<str>, &str, Option<(usize, usize)>),
         name: &'a str,
         forms: &mut HashMap<&'a str, &'a [Command]>,
         active_forms: &mut HashSet<&'a str>,
@@ -130,7 +145,7 @@ impl CoveragePlan {
         if let Some(commands) = forms.get(name).copied() {
             // A recursive Form does not introduce another encodable text run.
             if active_forms.insert(name) {
-                self.commands(commands, None, forms, active_forms);
+                Self::commands(visit, commands, None, forms, active_forms);
                 active_forms.remove(name);
             }
         }
@@ -177,27 +192,49 @@ impl CoveragePlan {
 pub(crate) struct FontCoverage<'a> {
     registry: &'a FontRegistry,
     supported: HashMap<(Arc<str>, char), bool>,
-    registered: HashMap<Arc<str>, bool>,
+    options: &'a pdf::PdfOptions,
+    win_ansi: HashMap<Arc<str>, bool>,
 }
 
 impl<'a> FontCoverage<'a> {
-    pub(crate) fn new(registry: &'a FontRegistry) -> Self {
+    pub(crate) fn new(registry: &'a FontRegistry, options: &'a pdf::PdfOptions) -> Self {
         Self {
             registry,
             supported: HashMap::new(),
-            registered: HashMap::new(),
+            options,
+            win_ansi: HashMap::new(),
         }
     }
 
-    fn record(&mut self, font: &Arc<str>, text: &str, report: &mut GlyphCoverageReport) {
-        if !*self
-            .registered
+    pub(crate) fn record_standard_text(
+        &mut self,
+        document: &Document,
+        report: &mut GlyphCoverageReport,
+    ) {
+        // Registered font fallback is already checked during ordinary layout.
+        // Wait for final paint commands to check encoding so generated content,
+        // page bands and rendered forms use their actual selected fonts.
+        CoveragePlan::visit(document, &mut |font, encoded, _| {
+            if !encoded.is_ascii() && self.uses_win_ansi(font) {
+                let (_, text) = text_shape::decode_shape_options(encoded);
+                record_win_ansi(font, text, report);
+            }
+        });
+    }
+
+    fn uses_win_ansi(&mut self, font: &Arc<str>) -> bool {
+        *self
+            .win_ansi
             .entry(font.clone())
-            .or_insert_with(|| self.registry.resolve(font).is_some())
-        {
+            .or_insert_with(|| pdf::uses_win_ansi(self.registry, self.options, font))
+    }
+
+    fn record(&mut self, font: &Arc<str>, text: &str, report: &mut GlyphCoverageReport) {
+        let (_, text) = text_shape::decode_shape_options(text);
+        if self.uses_win_ansi(font) {
+            record_win_ansi(font, text, report);
             return;
         }
-        let (_, text) = text_shape::decode_shape_options(text);
         for ch in text.chars().filter(|ch| !ch.is_ascii_control()) {
             let supported = self
                 .supported
@@ -205,6 +242,19 @@ impl<'a> FontCoverage<'a> {
                 .or_insert_with(|| self.registry.map_glyph_id_for_char(font, ch) != 0);
             if !*supported {
                 report.record_missing(ch, vec![font.to_string()]);
+            }
+        }
+    }
+}
+
+fn record_win_ansi(font: &str, text: &str, report: &mut GlyphCoverageReport) {
+    use crate::pdf_encodings::{WinAnsiChar, encode_win_ansi_char};
+
+    for ch in text.chars().filter(|ch| !ch.is_ascii()) {
+        match encode_win_ansi_char(ch) {
+            WinAnsiChar::Byte(_) => {}
+            WinAnsiChar::Replacement | WinAnsiChar::AsciiFallback(_) => {
+                report.record_missing(ch, vec![font.to_owned()]);
             }
         }
     }
