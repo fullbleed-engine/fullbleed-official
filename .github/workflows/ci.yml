@@ -1134,11 +1134,17 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          docker pull python:3.15-slim
-          docker image inspect python:3.15-slim --format '{{json .RepoDigests}}' > target/python315-published/container-image.json
+          # Shared runners can be rate-limited by Docker Hub. Keep the
+          # public-wheel smoke test running on the same Python release image.
+          image=python:3.15-slim
+          if ! docker pull "$image"; then
+            image=mirror.gcr.io/library/python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+            docker pull "$image"
+          fi
+          docker image inspect "$image" --format '{{json .RepoDigests}}' > target/python315-published/container-image.json
           docker run --rm --pull=never --network none \
             -e FULLBLEED_VERSION="${PUBLISHED_VERSION}" \
-            -v "${PWD}:/io:ro" -w /tmp python:3.15-slim \
+            -v "${PWD}:/io:ro" -w /tmp "$image" \
             sh -euxc '
               python --version
               python -m pip install --disable-pip-version-check \
