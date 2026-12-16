@@ -57,24 +57,43 @@ matching conformance.
 
 ## Numeric weights and variable fonts
 
-The current source selects registered static faces by the requested numeric
-`font-weight`, including 500 and 600, using CSS fallback ordering when an exact
-weight is unavailable. This addresses the static-weight portion of
-[issue #159](https://github.com/fullbleed-engine/fullbleed-official/issues/159);
-the published 2.5.51 package can still select the regular face for those weights.
-On that release, use explicit `@font-face` mappings to the registered PostScript
-names, as in the example above, with a separate mapping for each weight.
+Fullbleed 2.5.52 and later select registered static faces by numeric
+`font-weight`, including 500 and 600. When an exact weight is unavailable,
+the engine uses CSS fallback ordering. On 2.5.51 use explicit `@font-face`
+mappings to the registered PostScript names for each weight.
 
 Register every static face you need. For example, with Pretendard Regular,
 Medium, SemiBold, and Bold registered, source builds select those faces for
 `font-family: Pretendard` with weights 400, 500, 600, and 700 respectively.
 An explicit PostScript name selects that particular face instead of the family.
 
-A variable font file is different: Fullbleed currently uses its default-axis
-outlines. Setting `font-weight` does **not** instantiate its `wght` axis.
-Use the font publisher's static files, or prepare static instances before
-registering them. FontTools is an optional asset-preparation tool; it is not a
-Fullbleed runtime dependency:
+### Single-axis TrueType weights in source builds
+
+The source fix for [#159](https://github.com/fullbleed-engine/fullbleed-official/issues/159)
+lets you register `NotoSansKR[wght].ttf` once and select a weight by family.
+The first use of each weight creates a static face. Reuse the engine to share
+those faces across documents.
+
+```python
+import fullbleed
+
+engine = fullbleed.PdfEngine(font_files=["NotoSansKR[wght].ttf"])
+html = "".join(f'<p style="font-weight:{w}">한글 {w}</p>' for w in (400, 500, 600, 700))
+pdf = engine.render_pdf(html, 'body { font-family: "Noto Sans KR"; }')
+```
+
+This path covers 100 through 900 in steps of 100 within the font's range.
+It requires a single `wght` axis and simple TrueType outlines with `gvar` data.
+An exact static face of the requested style takes priority. Explicit face
+names still select that face. Fonts with composite glyphs, multiple axes or
+CFF2 outlines and requests outside those steps keep the previous face-selection
+behavior. Check the embedded faces when using a new font.
+
+### Preparing static files
+
+For 2.5.52 or a font outside the supported range, use the publisher's static
+files or prepare the instances with FontTools. Only this preparation step
+requires FontTools.
 
 ```python
 from fontTools.ttLib import TTFont

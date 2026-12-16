@@ -164,7 +164,8 @@ impl TextWidthCache {
 
 #[derive(Debug)]
 pub(crate) struct FontRegistry {
-    fonts: Vec<RegisteredFont>,
+    fonts: Vec<FontSlot>,
+    weight_slots: HashMap<(usize, u16), usize>,
     lookup: HashMap<String, usize>,
     family_aliases: BTreeSet<String>,
     family_faces: HashMap<String, Vec<usize>>,
@@ -270,6 +271,28 @@ pub(crate) struct RegisteredFontSourceInfo {
     pub(crate) identifier: String,
 }
 
+// Keep stable indices for compiled runs and width caches. Variable instances
+// share their source, and have no outline allocation until a family selects one.
+#[derive(Debug)]
+enum FontSlot {
+    Original(Box<RegisteredFont>),
+    Weight {
+        source: usize,
+        name: String,
+        weight: u16,
+        instance: OnceLock<Option<Box<RegisteredFont>>>,
+    },
+}
+
+impl FontSlot {
+    fn original(&self) -> Option<&RegisteredFont> {
+        match self {
+            Self::Original(face) => Some(face),
+            Self::Weight { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct RegisteredFont {
     pub(crate) name: String,
@@ -346,6 +369,7 @@ impl FontRegistry {
     pub(crate) fn new() -> Self {
         Self {
             fonts: Vec::new(),
+            weight_slots: HashMap::new(),
             lookup: HashMap::new(),
             family_aliases: BTreeSet::new(),
             family_faces: HashMap::new(),
@@ -416,7 +440,7 @@ impl FontRegistry {
             } else {
                 path.to_string_lossy().to_string()
             };
-            self.fonts.push(RegisteredFont {
+            self.fonts.push(FontSlot::Original(Box::new(RegisteredFont {
                 name: names.primary.clone(),
                 fingerprint: sfnt_cache_fingerprint(&face_data),
                 family_default_rank,
@@ -427,9 +451,10 @@ impl FontRegistry {
                     kind: source_kind,
                     identifier,
                 },
-            });
+            })));
 
             self.register_names(index, names);
+            self.register_weights(index);
         }
     }
 
@@ -480,7 +505,7 @@ impl FontRegistry {
         let (metrics, program_kind) = FontMetrics::from_face(&face);
         let family_default_rank = family_default_rank(&face);
         let index = self.fonts.len();
-        self.fonts.push(RegisteredFont {
+        self.fonts.push(FontSlot::Original(Box::new(RegisteredFont {
             name: name.clone(),
             fingerprint: sfnt_cache_fingerprint(&data),
             family_default_rank,
@@ -493,11 +518,25 @@ impl FontRegistry {
                     .map(|index| format!("{source}#{index}"))
                     .unwrap_or_else(|| source.to_string()),
             },
-        });
+        })));
 
         self.register_names(index, names);
+        self.register_weights(index);
 
         Ok(name)
+    }
+
+    // A generated instance must never shadow a real PostScript name or a
+    // caller's explicit alias, even when the variable font is registered first.
+    fn reserve_original_name(&mut self, key: &str) {
+        if let Some(FontSlot::Weight { source, weight, .. }) = self
+            .lookup
+            .get(key)
+            .and_then(|&index| self.fonts.get(index))
+        {
+            self.weight_slots.remove(&(*source, *weight));
+            self.lookup.remove(key);
+        }
     }
 
     fn register_names(&mut self, index: usize, names: FontNames) {
@@ -514,6 +553,7 @@ impl FontRegistry {
             if key.is_empty() || families.contains(&key) {
                 continue;
             }
+            self.reserve_original_name(&key);
             if self.family_aliases.remove(&key) {
                 self.lookup.insert(key, index);
             } else {
@@ -524,14 +564,17 @@ impl FontRegistry {
         // not let directory order or an italic-first bundle choose that face.
         // Equal-rank duplicates retain the caller's registration priority.
         for key in families {
+            self.reserve_original_name(&key);
             self.family_faces
                 .entry(key.clone())
                 .or_default()
                 .push(index);
             if let Some(&previous) = self.lookup.get(&key) {
                 if !self.family_aliases.contains(&key)
-                    || self.fonts[previous].family_default_rank
-                        <= self.fonts[index].family_default_rank
+                    || self.fonts[previous]
+                        .original()
+                        .map(|f| f.family_default_rank)
+                        <= self.fonts[index].original().map(|f| f.family_default_rank)
                 {
                     continue;
                 }
@@ -541,11 +584,84 @@ impl FontRegistry {
         }
     }
 
+    fn register_weights(&mut self, source: usize) {
+        let Some(face) = self.fonts[source].original() else {
+            return;
+        };
+        let Some(axis) = crate::font_subset::weight::axis(&face.data) else {
+            return;
+        };
+        let prefix: String = face
+            .name
+            .split_once('-')
+            .map_or(face.name.as_str(), |(p, _)| p)
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(48)
+            .collect();
+        if prefix.is_empty() {
+            return;
+        }
+        let italic = if face.family_default_rank.0 {
+            "Italic"
+        } else {
+            ""
+        };
+        for weight in (100..=900).step_by(100) {
+            if weight == axis.default || !(axis.min..=axis.max).contains(&weight) {
+                continue;
+            }
+            let name = format!("{prefix}-{italic}w{weight}");
+            let key = normalize_name(&name);
+            if self.lookup.contains_key(&key) {
+                continue;
+            }
+            let index = self.fonts.len();
+            self.lookup.insert(key, index);
+            self.weight_slots.insert((source, weight), index);
+            self.fonts.push(FontSlot::Weight {
+                source,
+                name,
+                weight,
+                instance: OnceLock::new(),
+            });
+        }
+    }
+
+    fn font_at(&self, index: usize) -> Option<&RegisteredFont> {
+        match self.fonts.get(index)? {
+            FontSlot::Original(face) => Some(face),
+            FontSlot::Weight {
+                source,
+                name,
+                weight,
+                instance,
+            } => {
+                let original = self.fonts.get(*source)?.original()?;
+                instance
+                    .get_or_init(|| {
+                        let data =
+                            crate::font_subset::weight::instantiate(&original.data, *weight, name)?;
+                        let face = SfntFace::parse(&data, 0).ok()?;
+                        let (metrics, program_kind) = FontMetrics::from_face(&face);
+                        Some(Box::new(RegisteredFont {
+                            name: name.clone(),
+                            fingerprint: sfnt_cache_fingerprint(&data),
+                            family_default_rank: family_default_rank(&face),
+                            metrics,
+                            program_kind,
+                            source: original.source.clone(),
+                            data,
+                        }))
+                    })
+                    .as_deref()
+            }
+        }
+    }
+
     pub(crate) fn resolve(&self, name: &str) -> Option<&RegisteredFont> {
         let key = normalize_name(name);
-        self.lookup
-            .get(&key)
-            .and_then(|index| self.fonts.get(*index))
+        self.lookup.get(&key).and_then(|index| self.font_at(*index))
     }
 
     pub(crate) fn resolve_family_variant(
@@ -560,16 +676,36 @@ impl FontRegistry {
         if !self.family_aliases.contains(&key) {
             return None;
         }
-        self.family_faces
-            .get(&key)?
+        let candidates = self.family_faces.get(&key)?;
+        let nearest = candidates
             .iter()
-            .map(|&index| &self.fonts[index])
+            .filter_map(|&i| self.fonts[i].original())
             .min_by_key(|font| {
                 (
                     font.family_default_rank.0 != italic,
                     css_font_weight_rank(font.metrics.weight_class, weight),
                 )
-            })
+            })?;
+        let style_matches = nearest.family_default_rank.0 == italic;
+        if style_matches && nearest.metrics.weight_class == weight {
+            return Some(nearest);
+        }
+        // An exact registered static face wins. Only build a variable instance
+        // for the winning style and weight, never during fallback enumeration.
+        for &index in candidates {
+            let source = self.fonts[index].original()?;
+            if (source.family_default_rank.0 == italic) != style_matches {
+                continue;
+            }
+            if let Some(instance) = self
+                .weight_slots
+                .get(&(index, weight))
+                .and_then(|&slot| self.font_at(slot))
+            {
+                return Some(instance);
+            }
+        }
+        Some(nearest)
     }
 
     pub(crate) fn compiled_font_index(&self, name: &str) -> Option<usize> {
@@ -584,7 +720,7 @@ impl FontRegistry {
     ) -> Option<Arc<CachedTrueTypeSubset>> {
         let normalized = normalize_name(name);
         let font_index = *self.lookup.get(&normalized)?;
-        let font = self.fonts.get(font_index)?;
+        let font = self.font_at(font_index)?;
         if !matches!(font.program_kind, FontProgramKind::TrueType) {
             return None;
         }
@@ -643,7 +779,7 @@ impl FontRegistry {
     ) -> Option<Arc<CachedCffSubset>> {
         let normalized = normalize_name(name);
         let font_index = *self.lookup.get(&normalized)?;
-        let font = self.fonts.get(font_index)?;
+        let font = self.font_at(font_index)?;
         if !matches!(font.program_kind, FontProgramKind::OpenTypeCff) {
             return None;
         }
@@ -857,7 +993,7 @@ impl FontRegistry {
             if let Some(font) = self
                 .lookup
                 .get(&key)
-                .and_then(|index| self.fonts.get(*index))
+                .and_then(|index| self.font_at(*index))
                 .filter(|font| font.metrics.is_within_basic_latin(clean_text))
             {
                 return font.metrics.measure_text_width(font_size, clean_text);
@@ -873,7 +1009,7 @@ impl FontRegistry {
         text: &str,
     ) -> Option<Pt> {
         let (shape_options, clean_text) = text_shape::decode_shape_options(text);
-        let font = self.fonts.get(font_index)?;
+        let font = self.font_at(font_index)?;
         (shape_options == text_shape::ShapeOptions::default()
             && font.metrics.is_within_basic_latin(clean_text))
         .then(|| font.metrics.measure_text_width(font_size, clean_text))
@@ -918,7 +1054,9 @@ impl FontRegistry {
                 return value;
             }
         }
-        let font = &self.fonts[index];
+        let Some(font) = self.font_at(index) else {
+            return self.measure_text_width_with_shape_options(name, font_size, text, options);
+        };
         let value = measure_text_width_full(font, font_size, &encoded)
             .unwrap_or_else(|| font.metrics.measure_text_width(font_size, text));
         if let Ok(mut cache) = self.text_width_cache.lock() {
@@ -944,7 +1082,7 @@ impl FontRegistry {
                 return value;
             }
         }
-        let Some(font) = self.fonts.get(index) else {
+        let Some(font) = self.font_at(index) else {
             return measure_unregistered_text_width(name, font_size, clean_text);
         };
         if !self.use_full_unicode_metrics && shape_options == text_shape::ShapeOptions::default() {
@@ -1109,7 +1247,7 @@ impl FontRegistry {
     ) -> bool {
         let (_, text) = text_shape::decode_shape_options(text);
         let Some(font) = font_index
-            .and_then(|index| self.fonts.get(index))
+            .and_then(|index| self.font_at(index))
             .or_else(|| self.resolve(name))
         else {
             return text.chars().all(|ch| base14_font_supports_char(name, ch));
@@ -1194,7 +1332,10 @@ impl FontRegistry {
                 // missing the scalar, walk registered assets in deterministic
                 // registration order so bundle-provided CJK/symbol coverage is
                 // usable as a real fallback instead of viewer-side tofu.
-                for (font_index, font) in self.fonts.iter().enumerate() {
+                for (font_index, slot) in self.fonts.iter().enumerate() {
+                    let Some(font) = slot.original() else {
+                        continue;
+                    };
                     let cache_index = stack.len() + font_index;
                     let supported = support_cache
                         .entry((cache_index, ch))
@@ -1353,7 +1494,10 @@ impl FontRegistry {
                 }
             }
             if !supported {
-                for (font_index, font) in self.fonts.iter().enumerate() {
+                for (font_index, slot) in self.fonts.iter().enumerate() {
+                    let Some(font) = slot.original() else {
+                        continue;
+                    };
                     let cache_index = resolved.len() + font_index;
                     let ok = support_cache
                         .entry((cache_index, ch))
