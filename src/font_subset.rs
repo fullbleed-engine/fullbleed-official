@@ -7,6 +7,7 @@
 //! PostScript glyph names are omitted because PDF text selects glyphs by ID or character map.
 
 mod cmap;
+pub(crate) mod weight;
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -409,6 +410,10 @@ fn rebuild_sfnt(
         }
         tables.push((record.tag, data));
     }
+    assemble_sfnt(signature, tables)
+}
+
+fn assemble_sfnt(signature: [u8; 4], mut tables: Vec<([u8; 4], Vec<u8>)>) -> Option<Vec<u8>> {
     tables.sort_unstable_by_key(|(tag, _)| *tag);
 
     let table_count = u16::try_from(tables.len()).ok()?;
