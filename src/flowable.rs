@@ -35809,6 +35809,7 @@ impl ContainerFlowable {
         origin: BackgroundBox,
         clip: BackgroundClipBox,
         scroll_content_height: Pt,
+        fragment_y: Option<(Pt, Pt)>,
     ) {
         if matches!(paint, BackgroundPaint::None) {
             return;
@@ -35906,6 +35907,18 @@ impl ContainerFlowable {
             }
             _ => None,
         };
+        // A sliced box positions a single image against the unbroken box.
+        // Avoid copying its paths into every page behind the fragment clip.
+        // Use the actual path extent so a straddling image survives on both.
+        if repeat.x == BackgroundRepeatMode::NoRepeat && repeat.y == BackgroundRepeatMode::NoRepeat
+        {
+            if let (Some((top, bottom)), Some(items)) = (fragment_y, compiled_svg.as_deref()) {
+                let tile_y = origin_y + Pt::from_f32(tile_y_positions[0]);
+                if svg::paths_outside_vertical_slice(items, top - tile_y, bottom - tile_y) {
+                    return;
+                }
+            }
+        }
 
         // Chromium virtualizes `space`/`round` backgrounds into a 72-DPI tiling
         // surface before emitting its PDF. Do the same once for the complete
@@ -38585,6 +38598,7 @@ impl Flowable for ContainerFlowable {
                         origin,
                         clip,
                         content_height,
+                        None,
                     );
                     let commands = mask_canvas
                         .finish()
@@ -39053,6 +39067,7 @@ impl Flowable for ContainerFlowable {
                 origin,
                 clip,
                 cache.flow_content_height,
+                slice_decoration.map(|_| (border_box_y, border_box_y + border_box_height)),
             );
             if slice_decoration.is_some() {
                 canvas.restore_state();
