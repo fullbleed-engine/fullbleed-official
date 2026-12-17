@@ -35527,9 +35527,15 @@ impl ContainerFlowable {
         // second antialiased edge there multiplies coverage in a filter mask.
         // Clip only the block-axis slice, keeping the full horizontal extent
         // even for a box that starts or ends outside the page.
-        let left = x.min(Pt::ZERO);
-        let right = (x + width).max(canvas.page_size().width);
-        Self::clip_sliced_decoration_fragment(canvas, left, y, right - left, height);
+        // Ordinary PDF paths retain their exact vector viewport.
+        let (x, width) = if canvas.is_filter_source() {
+            let left = x.min(Pt::ZERO);
+            let right = (x + width).max(canvas.page_size().width);
+            (left, right - left)
+        } else {
+            (x, width)
+        };
+        Self::clip_sliced_decoration_fragment(canvas, x, y, width, height);
     }
 
     fn clip_sliced_decoration_fragment(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
@@ -38274,7 +38280,7 @@ impl Flowable for ContainerFlowable {
                     )
                 })
                 .unwrap_or((page_size, x, y));
-            let mut temp = Canvas::new(filter_form_size);
+            let mut temp = Canvas::new_filter_source(filter_form_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, source_x, source_y, avail_width, avail_height);
             let doc = temp.finish();
@@ -44617,6 +44623,29 @@ mod grid_and_transform_regression_tests {
             .filter(|command| matches!(command, Command::CurveTo { .. }))
             .count();
         assert!(curves >= 2, "both retained top corners should be curved");
+    }
+
+    #[test]
+    fn sliced_fill_only_relaxes_inline_clipping_inside_a_filter_source() {
+        let size = Size {
+            width: Pt::from_i32(90),
+            height: Pt::from_i32(60),
+        };
+        let x = Pt::from_f32(11.25);
+        let width = Pt::from_f32(65.25);
+        for (mut canvas, left, span) in [
+            (Canvas::new(size), x, width),
+            (Canvas::new_filter_source(size), Pt::ZERO, size.width),
+        ] {
+            let y = Pt::from_i32(8);
+            let height = Pt::from_i32(40);
+            ContainerFlowable::clip_sliced_decoration_band(&mut canvas, x, y, width, height);
+            assert!(matches!(
+                canvas.finish().pages[0].commands.as_slice(),
+                [Command::ClipRect { x: a, y: b, width: w, height: h }]
+                    if (*a, *b, *w, *h) == (left, y, span, height)
+            ));
+        }
     }
 
     #[test]

@@ -640,6 +640,7 @@ pub struct Canvas {
     // keeping the layer inside the container's clip/opacity/transform state.
     compositor_scopes: Vec<CompositorScope>,
     fragmentainer_stack: Vec<Rect>,
+    filter_source: bool,
     inline_text_paint_origin: Option<Pt>,
     navigation_active: bool,
     destination_active: bool,
@@ -749,6 +750,7 @@ impl Canvas {
             abs_containing_block_stack: Vec::new(),
             compositor_scopes: Vec::new(),
             fragmentainer_stack: Vec::new(),
+            filter_source: false,
             inline_text_paint_origin: None,
             navigation_active: false,
             destination_active: false,
@@ -760,6 +762,17 @@ impl Canvas {
             html_scrollable_bottom_clip_depth: 0,
             html_scrollable_top_clip_depth: 0,
         }
+    }
+
+    pub(crate) fn new_filter_source(page_size: Size) -> Self {
+        Self {
+            filter_source: true,
+            ..Self::new(page_size)
+        }
+    }
+
+    pub(crate) fn is_filter_source(&self) -> bool {
+        self.filter_source
     }
 
     pub fn page_size(&self) -> Size {
