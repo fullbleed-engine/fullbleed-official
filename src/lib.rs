@@ -3015,6 +3015,31 @@ fn apply_html_page_shrink_to_fit(doc: &mut Document) {
         .filter(|scale| scale.is_finite() && *scale > 0.0)
         .fold(1.0_f32, f32::min);
     let should_scale = (0.0..1.0).contains(&scale);
+    // Fit already clips the entire content layer in physical page space.
+    // A second, pre-fit clip would cut off shadows that fit after scaling.
+    // At natural size only clip the shadow, leaving ordinary overflow and
+    // the template's margin boxes alone.
+    if !should_scale {
+        for (page, fit) in doc.pages.iter_mut().zip(&page_fits) {
+            for command in &mut page.commands[fit.content_start..] {
+                if matches!(command, Command::Meta { key, .. } if key == canvas::META_HTML_SHADOW_CLIP_KEY)
+                {
+                    let Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    } = fit.page_area;
+                    *command = Command::ClipRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    };
+                }
+            }
+        }
+    }
     let has_previous_fragment_overflow = page_fits.iter().skip(1).any(|fit| {
         fit.min_top_milli
             .is_some_and(|top| top < fit.page_area.y.to_milli_i64())

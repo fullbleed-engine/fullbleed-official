@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub const META_FLOWABLE_BBOX_KEY: &str = "__fb_bbox";
 pub const META_HTML_CANVAS_BACKGROUND_KEY: &str = "__fb_html_canvas_background";
 pub const META_HTML_PAGE_AREA_KEY: &str = "__fb_html_page_area";
+pub(crate) const META_HTML_SHADOW_CLIP_KEY: &str = "__fb_html_shadow_clip";
 pub const META_HTML_SCROLLABLE_BOTTOM_KEY: &str = "__fb_html_scrollable_bottom";
 pub const META_HTML_SCROLLABLE_RIGHT_KEY: &str = "__fb_html_scrollable_right";
 pub const META_HTML_SCROLLABLE_TOP_KEY: &str = "__fb_html_scrollable_top";
@@ -614,6 +615,7 @@ struct GraphicsState {
     font_size: Pt,
     font_name: String,
     text_rendering_mode: u8,
+    transformed: bool,
     projective_transform: Option<ProjectiveTransform>,
 }
 
@@ -740,6 +742,7 @@ impl Canvas {
                 font_size: Pt::from_f32(12.0),
                 font_name: "Helvetica".to_string(),
                 text_rendering_mode: 0,
+                transformed: false,
                 projective_transform: None,
             },
             current_mcid: 0,
@@ -804,6 +807,7 @@ impl Canvas {
             font_size: Pt::from_f32(12.0),
             font_name: "Helvetica".to_string(),
             text_rendering_mode: 0,
+            transformed: false,
             projective_transform: None,
         };
         self.current_mcid = 0;
@@ -827,6 +831,30 @@ impl Canvas {
 
     pub(crate) fn current_fragmentainer(&self) -> Option<Rect> {
         self.fragmentainer_stack.last().copied()
+    }
+
+    /// Scope the clip to the finished outer shadow. The page area is in
+    /// page coordinates, so it cannot be applied inside a local transform.
+    pub(crate) fn paint_outer_shadow(&mut self, ink: Rect, paint: impl FnOnce(&mut Self)) {
+        let clip = !self.current_state.transformed
+            && self.current_state.projective_transform.is_none()
+            && self.current_fragmentainer().is_some_and(|area| {
+                (area.x > Pt::ZERO && ink.x < area.x)
+                    || (area.y > Pt::ZERO && ink.y < area.y)
+                    || (area.x + area.width < self.page_size.width
+                        && ink.x + ink.width > area.x + area.width)
+                    || (area.y + area.height < self.page_size.height
+                        && ink.y + ink.height > area.y + area.height)
+            });
+        if clip {
+            self.save_state();
+            // Only the document fit pass knows whether the page will shrink.
+            self.meta(META_HTML_SHADOW_CLIP_KEY, "");
+        }
+        paint(self);
+        if clip {
+            self.restore_state();
+        }
     }
 
     pub(crate) fn inline_text_paint_origin(&self) -> Option<Pt> {
@@ -1033,6 +1061,7 @@ impl Canvas {
             *transform = transform.multiply(ProjectiveTransform::translation(x, y, Pt::ZERO));
             return;
         }
+        self.current_state.transformed |= x != Pt::ZERO || y != Pt::ZERO;
         self.current.commands.push(Command::Translate(x, y));
     }
 
@@ -1046,6 +1075,7 @@ impl Canvas {
             ));
             return;
         }
+        self.current_state.transformed = true;
         self.current
             .commands
             .push(Command::CssTransformOrigin { x, y, inverse });
@@ -1056,6 +1086,7 @@ impl Canvas {
             *transform = transform.multiply(ProjectiveTransform::scale(x, y, 1.0));
             return;
         }
+        self.current_state.transformed = true;
         self.current.commands.push(Command::Scale(x, y));
     }
 
@@ -1069,6 +1100,7 @@ impl Canvas {
             ));
             return;
         }
+        self.current_state.transformed = true;
         self.current.commands.push(Command::Rotate(angle_radians));
     }
 
@@ -1085,6 +1117,7 @@ impl Canvas {
             *transform = transform.multiply(affine);
             return;
         }
+        self.current_state.transformed = true;
         self.current
             .commands
             .push(Command::ConcatMatrix { a, b, c, d, e, f });
@@ -1839,6 +1872,7 @@ impl Canvas {
             font_size: Pt::from_f32(12.0),
             font_name: "Helvetica".to_string(),
             text_rendering_mode: 0,
+            transformed: false,
             projective_transform: None,
         };
         self.current_mcid = 0;

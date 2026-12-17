@@ -36165,17 +36165,25 @@ impl ContainerFlowable {
 
         let shadow_color = self.apply_paint_filter_color(shadow.color);
         if blur <= Pt::ZERO {
-            let opacity = shadow.opacity.clamp(0.0, 1.0);
-            canvas.set_opacity(opacity, opacity);
-            canvas.set_fill_color(shadow_color);
-            if Self::clip_radii_have_rounding(base_radii) {
-                Self::draw_rounded_rect_corners_fill(
-                    canvas, base_x, base_y, base_w, base_h, base_radii,
-                );
-            } else {
-                canvas.draw_rect(base_x, base_y, base_w, base_h);
-            }
-            canvas.set_opacity(1.0, 1.0);
+            let ink = Rect {
+                x: base_x,
+                y: base_y,
+                width: base_w,
+                height: base_h,
+            };
+            canvas.paint_outer_shadow(ink, |canvas| {
+                let opacity = shadow.opacity.clamp(0.0, 1.0);
+                canvas.set_opacity(opacity, opacity);
+                canvas.set_fill_color(shadow_color);
+                if Self::clip_radii_have_rounding(base_radii) {
+                    Self::draw_rounded_rect_corners_fill(
+                        canvas, base_x, base_y, base_w, base_h, base_radii,
+                    );
+                } else {
+                    canvas.draw_rect(base_x, base_y, base_w, base_h);
+                }
+                canvas.set_opacity(1.0, 1.0);
+            });
             return;
         }
 
@@ -36219,14 +36227,17 @@ impl ContainerFlowable {
         canvas.define_form(form_id.clone(), form_width, form_height, commands);
         let mut filter = PaintFilterSpec::identity();
         filter.blur_radius = sigma;
-        canvas.draw_css_shadow_filtered_form(
-            base_x - padding,
-            base_y - padding,
-            form_width,
-            form_height,
-            form_id,
-            filter,
-        );
+        let ink = Rect {
+            x: base_x - padding,
+            y: base_y - padding,
+            width: form_width,
+            height: form_height,
+        };
+        canvas.paint_outer_shadow(ink, |canvas| {
+            canvas.draw_css_shadow_filtered_form(
+                ink.x, ink.y, ink.width, ink.height, form_id, filter,
+            );
+        });
     }
 
     fn draw_inset_box_shadow(
