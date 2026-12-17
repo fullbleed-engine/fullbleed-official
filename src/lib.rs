@@ -11977,6 +11977,80 @@ mod tests {
     }
 
     #[test]
+    fn pagination_grid_avoids_splitting_a_pair_when_the_row_fits_on_a_fresh_page() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let html = "<div class='grid'><div class='row'><div class='lead'>START</div>\
+            <div class='lead'>VALUE</div></div><div class='row'><div>VERIFY</div>\
+            <div class='detail'>FIRST<br>SECOND<br>THIRD<br>LAST</div></div></div>";
+        for (rule, moved) in [
+            ("auto", false),
+            ("avoid-column", false),
+            ("avoid", true),
+            ("avoid-page", true),
+        ] {
+            let css = format!(
+                "@page {{ size: 240pt 120pt; margin: 0 }} \
+                 * {{ margin: 0; box-sizing: border-box; font: 10pt/16pt Courier }} \
+                 .grid {{ display: grid; grid-template-columns: 90pt 150pt; row-gap: 4pt }} \
+                 .row {{ display: contents }} .row > div {{ padding: 3pt }} \
+                 .lead {{ height: 70pt }} .detail {{ break-inside: {rule} }}"
+            );
+            let doc = engine.render_to_document(html, &css).expect("render");
+            assert_eq!(doc.pages.len(), 2, "{rule}");
+            assert!(page_contains_text(&doc.pages[0], "START"));
+            for word in ["VERIFY", "FIRST"] {
+                assert_eq!(
+                    page_contains_text(&doc.pages[0], word),
+                    !moved,
+                    "{rule} {word}"
+                );
+                assert_eq!(
+                    page_contains_text(&doc.pages[1], word),
+                    moved,
+                    "{rule} {word}"
+                );
+            }
+            assert!(page_contains_text(&doc.pages[1], "LAST"));
+        }
+    }
+
+    #[test]
+    fn pagination_grid_oversized_avoid_row_still_uses_space_after_earlier_rows() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let html = "<div class='grid'><div>START</div><div>VALUE</div><div>VERIFY</div>\
+            <div>FIRST<br>A<br>B<br>C<br>D<br>E<br>F<br>G<br>LAST</div></div>";
+        let css = "@page { size: 240pt 120pt; margin: 0 } \
+            * { margin: 0; font: 10pt/16pt Courier } \
+            .grid { display: grid; grid-template-columns: 90pt 150pt } \
+            .grid > div { break-inside: avoid; padding: 3pt }";
+        let doc = engine.render_to_document(html, css).expect("render");
+        assert_eq!(doc.pages.len(), 2);
+        for word in ["START", "VERIFY", "FIRST"] {
+            assert!(page_contains_text(&doc.pages[0], word), "{word}");
+            assert!(!page_contains_text(&doc.pages[1], word), "{word}");
+        }
+        assert!(page_contains_text(&doc.pages[1], "LAST"));
+    }
+
+    #[test]
+    fn pagination_grid_first_row_can_move_past_a_sibling() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let html = "<div class='lead'>INTRO</div><div class='grid'><div>LABEL</div>\
+            <div>FIRST<br>SECOND<br>THIRD<br>LAST</div></div>";
+        let css = "@page { size: 240pt 120pt; margin: 0 } \
+            * { margin: 0; font: 10pt/16pt Courier } .lead { height: 76pt } \
+            .grid { display: grid; grid-template-columns: 90pt 150pt } \
+            .grid > div { break-inside: avoid-page; padding: 3pt }";
+        let doc = engine.render_to_document(html, css).expect("render");
+        assert_eq!(doc.pages.len(), 2);
+        assert!(page_contains_text(&doc.pages[0], "INTRO"));
+        for word in ["LABEL", "FIRST", "LAST"] {
+            assert!(!page_contains_text(&doc.pages[0], word), "{word}");
+            assert!(page_contains_text(&doc.pages[1], word), "{word}");
+        }
+    }
+
+    #[test]
     fn paged_grid_slices_fixed_height_items_into_remaining_page_space() {
         let html = r#"<!doctype html><html><body><div class="grid"><div class="a">A</div><div class="b">B</div><div class="c">C</div><div class="d">D</div><div class="e">E</div><div class="f">F</div></div></body></html>"#;
         let css = r#"
