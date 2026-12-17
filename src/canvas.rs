@@ -610,6 +610,7 @@ struct GraphicsState {
     line_cap: u8,
     line_join: u8,
     blend_mode: MixBlendMode,
+    opaque_paint: bool,
     font_size: Pt,
     font_name: String,
     text_rendering_mode: u8,
@@ -653,6 +654,73 @@ pub struct Canvas {
     html_scrollable_top_clip_depth: usize,
 }
 
+/// Ordinary source-over paint can share the caller's backdrop. A clip still
+/// needs an isolated surface if any descendant can read or blend with it.
+/// Accept only self-contained vector paint, including per-paint alpha. For
+/// nested clips, require a local definition immediately followed by its use.
+fn simple_clip_paint(commands: &[Command]) -> bool {
+    use Command::*;
+    let mut iter = commands.iter();
+    while let Some(command) = iter.next() {
+        match command {
+            DefineForm {
+                resource_id,
+                commands,
+                ..
+            } => {
+                if !matches!(iter.next(), Some(DrawForm { resource_id: id, .. }) if id == resource_id)
+                    || !simple_clip_paint(commands)
+                {
+                    return false;
+                }
+            }
+            SaveState
+            | RestoreState
+            | Translate(..)
+            | CssTransformOrigin { .. }
+            | Scale(..)
+            | Rotate(_)
+            | ConcatMatrix { .. }
+            | Meta { .. }
+            | SetFillColor(_)
+            | SetStrokeColor(_)
+            | SetLineWidth(_)
+            | SetLineCap(_)
+            | SetLineJoin(_)
+            | SetMiterLimit(_)
+            | SetDash { .. }
+            | SetOpacity { .. }
+            | SetFontName(_)
+            | SetFontSize(_)
+            | SetTextRenderingMode(_)
+            | ClipRect { .. }
+            | ClipPath { .. }
+            | MoveTo { .. }
+            | LineTo { .. }
+            | CurveTo { .. }
+            | ClosePath
+            | Fill
+            | FillEvenOdd
+            | Stroke
+            | FillStroke
+            | FillStrokeEvenOdd
+            | DrawString { .. }
+            | DrawStringTransformed { .. }
+            | DrawGlyphRun { .. }
+            | DrawSyntheticBoldGlyphRun { .. }
+            | DrawRect { .. }
+            | BeginTag { .. }
+            | BeginTagActualText { .. }
+            | EndTag
+            | BeginArtifact { .. }
+            | BeginOptionalContent { .. }
+            | EndMarkedContent => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 impl Canvas {
     pub fn new(page_size: Size) -> Self {
         Self {
@@ -668,6 +736,7 @@ impl Canvas {
                 line_cap: 0,
                 line_join: 0,
                 blend_mode: MixBlendMode::Normal,
+                opaque_paint: true,
                 font_size: Pt::from_f32(12.0),
                 font_name: "Helvetica".to_string(),
                 text_rendering_mode: 0,
@@ -731,6 +800,7 @@ impl Canvas {
             line_cap: 0,
             line_join: 0,
             blend_mode: MixBlendMode::Normal,
+            opaque_paint: true,
             font_size: Pt::from_f32(12.0),
             font_name: "Helvetica".to_string(),
             text_rendering_mode: 0,
@@ -1283,6 +1353,7 @@ impl Canvas {
     }
 
     pub fn set_opacity(&mut self, fill: f32, stroke: f32) {
+        self.current_state.opaque_paint = fill >= 1.0 && stroke >= 1.0;
         self.current.commands.push(Command::SetOpacity {
             fill: fill.clamp(0.0, 1.0),
             stroke: stroke.clamp(0.0, 1.0),
@@ -1619,6 +1690,19 @@ impl Canvas {
         });
     }
 
+    pub(crate) fn define_clip_form(&mut self, id: String, size: Size, commands: Vec<Command>) {
+        // Applying an inherited opacity to individual overlapping objects
+        // would change their colors. Keep the original group in that case.
+        if self.current_state.opaque_paint
+            && self.current_state.blend_mode == MixBlendMode::Normal
+            && simple_clip_paint(&commands)
+        {
+            self.define_form(id, size.width, size.height, commands);
+        } else {
+            self.define_isolated_form(id, size.width, size.height, commands);
+        }
+    }
+
     pub fn define_isolated_form(
         &mut self,
         resource_id: impl Into<String>,
@@ -1751,6 +1835,7 @@ impl Canvas {
             line_cap: 0,
             line_join: 0,
             blend_mode: MixBlendMode::Normal,
+            opaque_paint: true,
             font_size: Pt::from_f32(12.0),
             font_name: "Helvetica".to_string(),
             text_rendering_mode: 0,
@@ -2000,6 +2085,73 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_forms_respect_caller_paint_across_state_and_page_boundaries() {
+        let size = Size {
+            width: Pt::from_f32(100.0),
+            height: Pt::from_f32(100.0),
+        };
+        let mut canvas = Canvas::new(size);
+        let check = |canvas: &mut Canvas, isolated: bool| {
+            canvas.define_clip_form("clip".into(), size, vec![Command::Fill]);
+            assert_eq!(
+                matches!(
+                    canvas.current.commands.last(),
+                    Some(Command::DefineIsolatedForm { .. })
+                ),
+                isolated
+            );
+        };
+        check(&mut canvas, false);
+        canvas.save_state();
+        canvas.set_opacity(1.0, 0.5);
+        check(&mut canvas, true);
+        canvas.save_state();
+        canvas.set_opacity(1.0, 1.0);
+        check(&mut canvas, false);
+        canvas.restore_state();
+        check(&mut canvas, true);
+        canvas.restore_state();
+        check(&mut canvas, false);
+        canvas.set_blend_mode(MixBlendMode::Multiply);
+        check(&mut canvas, true);
+        canvas.set_opacity(0.5, 1.0);
+        canvas.show_page();
+        check(&mut canvas, false);
+        canvas.set_opacity(0.5, 1.0);
+        check(&mut canvas, true);
+        canvas.restart_current_page(size);
+        check(&mut canvas, false);
+    }
+
+    #[test]
+    fn nested_clip_paint_requires_an_adjacent_self_contained_form() {
+        let form = |commands| Command::DefineForm {
+            resource_id: "local".into(),
+            width: Pt::from_f32(10.0),
+            height: Pt::from_f32(10.0),
+            commands,
+        };
+        let draw = |id: &str| Command::DrawForm {
+            resource_id: id.into(),
+            x: Pt::ZERO,
+            y: Pt::ZERO,
+            width: Pt::from_f32(10.0),
+            height: Pt::from_f32(10.0),
+        };
+        let plain = form(vec![Command::Fill]);
+        assert!(simple_clip_paint(&[plain.clone(), draw("local")]));
+        assert!(!simple_clip_paint(&[plain.clone(), draw("external")]));
+        assert!(!simple_clip_paint(&[plain]));
+        assert!(!simple_clip_paint(&[draw("external")]));
+        assert!(!simple_clip_paint(&[
+            form(vec![Command::SetBlendMode {
+                mode: MixBlendMode::Difference,
+            }]),
+            draw("local"),
+        ]));
+    }
 
     #[test]
     fn inline_overflow_clip_excludes_descendants_from_html_scroll_width() {

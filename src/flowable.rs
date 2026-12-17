@@ -38217,12 +38217,7 @@ impl Flowable for ContainerFlowable {
                 .map(|page| page.commands.clone())
                 .unwrap_or_default();
 
-            canvas.define_isolated_form(
-                form_id.clone(),
-                page_size.width,
-                page_size.height,
-                commands,
-            );
+            canvas.define_clip_form(form_id.clone(), page_size, commands);
             canvas.draw_form(
                 Pt::ZERO,
                 Pt::ZERO,
