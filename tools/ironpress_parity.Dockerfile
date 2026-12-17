@@ -15,15 +15,21 @@ COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
 # The minimal Ubuntu image needs a CA bundle to reach the HTTPS snapshot.
 COPY --from=rust-toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ARG UBUNTU_SNAPSHOT=20261215T000000Z
-# Ubuntu's --snapshot also refreshes the moving indexes. Use one Deb822
-# source so an inconsistent live mirror cannot invalidate this build.
-RUN printf '%s\n' 'Types: deb' \
-        "URIs: https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT/" \
+# Use only the signed snapshot for indexes. For package downloads APT checks
+# the exact versions and hashes in those indexes, so the main archive can
+# serve identical files without hitting the snapshot service for every .deb.
+# Keep the snapshot as fallback for versions that have rotated out.
+RUN snapshot="https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT/" \
+    && printf '%s\n' "$snapshot" > /etc/apt/ubuntu.mirrors \
+    && printf '%s\n' 'Types: deb' \
+        'URIs: mirror+file:/etc/apt/ubuntu.mirrors' \
         'Suites: noble noble-updates noble-security noble-backports' \
         'Components: main restricted universe multiverse' \
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
         > /etc/apt/sources.list.d/ubuntu.sources \
-    && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
+    && apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update \
+    && printf '%s\tpriority:1\n%s\tpriority:2\n' \
+        'https://archive.ubuntu.com/ubuntu/' "$snapshot" > /etc/apt/ubuntu.mirrors \
     && apt-get -o Acquire::Retries=3 install --yes --no-install-recommends \
         build-essential \
         ca-certificates \
@@ -58,6 +64,7 @@ RUN printf '%s\n' 'Types: deb' \
         "$poppler_dir/liblcms2-2.deb" \
         "$poppler_dir/libpoppler140.deb" \
         "$poppler_dir/poppler-utils.deb" \
+    && printf '%s\n' "$snapshot" > /etc/apt/ubuntu.mirrors \
     && printf '%s  %s\n' \
         b1f76a56605df368efd233e09faad3bd910e50c0d6556c616a7c0b0adebf6013 \
         /usr/bin/pdftoppm \

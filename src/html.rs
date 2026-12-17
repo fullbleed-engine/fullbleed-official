@@ -7683,8 +7683,15 @@ fn coerce_items_to_inline_run(
                     }
                 )
             })));
+    let fractional_baseline = if snap_baseline_phase && !preserve_nested_floor && ordinary_text_only
+    {
+        crate::flowable::css_fractional_paint_baseline(&parent_text_style, font_registry.as_deref())
+    } else {
+        None
+    };
     let wrap_line_box = |flowable: Box<dyn Flowable>| -> Box<dyn Flowable> {
         let line = CssLineBoxFlowable::new(flowable)
+            .with_fractional_baseline(fractional_baseline)
             .with_round_baseline(round_nested_baseline)
             .with_integral_baseline_rounding(round_integral_baseline)
             .with_nested_floor_compensation(preserve_nested_floor)
