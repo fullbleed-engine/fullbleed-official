@@ -1,14 +1,14 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-10-23T12:18:13.597688+00:00",
+  "generated_at_utc": "2026-12-17T07:43:28.215744+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
       "report": "examples/acme_invoice/report.py",
       "pdf": {
         "path": "examples/acme_invoice/output/acme_sample_invoice.pdf",
-        "bytes": 93277,
-        "sha256": "034b844f4498b4a05d8466f36fcb45526c3f43caaba6cebbb32e03182f3591b8"
+        "bytes": 93351,
+        "sha256": "7a1a9d93dc2885029adbc541e7599460a61cf79e913428f68079adc7784fedbb"
       },
       "png": {
         "count": 1,
