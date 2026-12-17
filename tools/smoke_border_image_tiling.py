@@ -95,6 +95,14 @@ CASES = [
      [(35, 35, "purple"), (35, 45, "green"), (35, 55, "purple"), (35, 65, "green")]),
     ("center-zero-vertical-edges-unscaled", 60, 60, "10px 0", "stretch repeat", True,
      [(35, 32, "purple"), (35, 37, "green"), (35, 42, "purple")]),
+    # These decimal ratios land just below a tile threshold in single precision.
+    # The center stripe pattern reveals an extra gap or a missing repetition.
+    # 108 - 2 * 7.2 = 13 complete tiles of 7.2px.
+    ("space-fractional-exact-fit", 108, 60, "7.2px", "space stretch", False,
+     [(29, 40, "green"), (65, 40, "green"), (69, 40, "purple"), (118, 40, "purple")]),
+    # (96 - 2 * 12.8) / 12.8 = 5.5, rounded to six tiles.
+    ("round-fractional-half-tile", 96, 60, "12.8px", "round stretch", False,
+     [(36, 40, "green"), (65, 40, "purple"), (71, 40, "green"), (100, 40, "purple")]),
     ("stretch-control", 60, 60, "10px", "stretch", False,
      [(35, 40, "green"), (65, 40, "purple"), (35, 25, "blue")]),
 ]

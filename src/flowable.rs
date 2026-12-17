@@ -34106,40 +34106,48 @@ impl ContainerFlowable {
         if length <= Pt::ZERO {
             return Vec::new();
         }
-        if mode == BorderImageRepeatMode::Stretch || natural_tile <= Pt::ZERO {
+        let natural = natural_tile.to_milli_i64();
+        if mode == BorderImageRepeatMode::Stretch || natural <= 0 {
             return vec![(start, length)];
         }
-        let extent = length.to_f32();
-        let natural = natural_tile.to_f32().max(1.0e-5);
+        let extent = length.to_milli_i64();
+        // Round each cumulative offset once. Repeating a quantized tile or
+        // gap accumulates error and can leave a strip at the far corner.
+        let offset = |total: i64, index: i64, parts: i64| {
+            let scaled = i128::from(total) * i128::from(index);
+            Pt::from_milli_i64(((scaled + i128::from(parts / 2)) / i128::from(parts)) as i64)
+        };
         match mode {
             BorderImageRepeatMode::Stretch => vec![(start, length)],
             BorderImageRepeatMode::Round => {
-                let count = (extent / natural).round().max(1.0) as usize;
-                let tile = length / count as f32;
-                (0..count)
-                    .map(|idx| (start + tile * idx as f32, tile))
+                let count = ((extent + natural / 2) / natural).max(1);
+                let mut cursor = start;
+                (1..=count)
+                    .map(|index| {
+                        let next = start + offset(extent, index, count);
+                        let tile = (cursor, next - cursor);
+                        cursor = next;
+                        tile
+                    })
                     .collect()
             }
             BorderImageRepeatMode::Space => {
                 // Only complete tiles are retained. A region narrower than one
                 // natural tile stays empty instead of clipping a centered tile.
-                let count = (extent / natural).floor() as usize;
-                if count == 0 {
-                    return Vec::new();
-                }
-                let tile = Pt::from_f32(natural);
-                if count == 1 {
-                    return vec![(start + (length - tile) * 0.5, tile)];
-                }
+                let count = extent / natural;
+                let remainder = extent % natural;
                 // Border-image `space` distributes the remainder around as well as
                 // between tiles (unlike background-repeat's edge-anchored spacing).
-                let gap = (length - tile * count as f32) / (count + 1) as f32;
                 (0..count)
-                    .map(|idx| (start + gap + (tile + gap) * idx as f32, tile))
+                    .map(|index| {
+                        let before = Pt::from_milli_i64(index * natural);
+                        let gaps = offset(remainder, index + 1, count + 1);
+                        (start + before + gaps, natural_tile)
+                    })
                     .collect()
             }
             BorderImageRepeatMode::Repeat => {
-                let tile = Pt::from_f32(natural);
+                let tile = natural_tile;
                 let center = start + length * 0.5;
                 let mut first = center - tile * 0.5;
                 while first > start {
@@ -43143,6 +43151,50 @@ mod grid_and_transform_regression_tests {
     use super::*;
     use crate::canvas::Command;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn border_image_counts_respect_exact_fit_and_half_tile_thresholds() {
+        use BorderImageRepeatMode::{Round, Space};
+
+        let tiles = |length, natural, mode| {
+            ContainerFlowable::border_image_axis_tiles(
+                Pt::ZERO,
+                Pt::from_milli_i64(length),
+                Pt::from_milli_i64(natural),
+                mode,
+            )
+        };
+        // Decimal ratios close to the threshold can round down in f32.
+        assert_eq!(tiles(105_600, 10_560, Space).len(), 10);
+        assert_eq!(tiles(105_599, 10_560, Space).len(), 9);
+        assert_eq!(tiles(67_200, 6_400, Round).len(), 11);
+        assert_eq!(tiles(67_199, 6_400, Round).len(), 10);
+    }
+
+    #[test]
+    fn border_image_long_edges_distribute_fractional_millipoints() {
+        let start = Pt::from_i32(-20);
+        let length = Pt::from_milli_i64(300_120);
+        let natural = Pt::from_i32(1);
+        for mode in [BorderImageRepeatMode::Round, BorderImageRepeatMode::Space] {
+            let tiles = ContainerFlowable::border_image_axis_tiles(start, length, natural, mode);
+            assert_eq!(tiles.len(), 300);
+            let mut cursor = start;
+            for (position, size) in tiles {
+                let gap = (position - cursor).to_milli_i64();
+                if mode == BorderImageRepeatMode::Round {
+                    assert_eq!(gap, 0);
+                    assert!((1000..=1001).contains(&size.to_milli_i64()));
+                } else {
+                    assert!((0..=1).contains(&gap));
+                    assert_eq!(size, natural);
+                }
+                cursor = position + size;
+            }
+            // The last space gap is 120/301 millipoints, rounding to zero.
+            assert_eq!(cursor, start + length, "{mode:?}");
+        }
+    }
 
     #[test]
     fn border_image_space_discards_partial_tiles_and_centers_complete_tiles() {
