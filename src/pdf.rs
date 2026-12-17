@@ -10621,9 +10621,12 @@ fn glyph_outline_program_observed(
     if !bbox[0].is_finite() {
         bbox = [0.0; 4];
     }
+    const MITER_LIMIT: u8 = 4;
     let stroke_width = synthetic_bold_millionths as f32 / 1000.0;
     if stroke_width > 0.0 {
-        let expansion = stroke_width * 0.5;
+        // A Form's BBox clips its paint. A sharp join can reach the miter
+        // limit times the stroke radius, even on a closed glyph contour.
+        let expansion = stroke_width * 0.5 * f32::from(MITER_LIMIT);
         bbox[0] -= expansion;
         bbox[1] -= expansion;
         bbox[2] += expansion;
@@ -10637,7 +10640,7 @@ fn glyph_outline_program_observed(
         // makes the expansion reusable and gives every occurrence the same
         // unhinted vector-mask raster phase.
         program.push_str(&format!(
-            "0 J\n0 j\n4 M\n{} w\n",
+            "0 J\n0 j\n{MITER_LIMIT} M\n{} w\n",
             format_fixed(i64::from(synthetic_bold_millionths), 3)
         ));
     }
@@ -12423,6 +12426,35 @@ mod tests {
         assert!(
             unicode_pdf.contains("/ActualText <FEFF005200E900730075006D00E900202013002067714EAC>")
         );
+    }
+
+    #[test]
+    fn synthetic_bold_form_preserves_sharp_miter_tips() {
+        use GlyphOutlineCommand::{Close, LineTo, MoveTo};
+
+        // At the apex the stroke extends sqrt(10) radii above the outline.
+        // A Form clips everything outside its BBox, even with no page clip.
+        let triangle = RegisteredGlyphOutline {
+            units_per_em: 1000,
+            advance: 800,
+            commands: vec![
+                MoveTo(100.0, 0.0),
+                LineTo(400.0, 900.0),
+                LineTo(700.0, 0.0),
+                Close,
+            ],
+        };
+        let (_, plain, advance) = glyph_outline_program(&triangle, 0);
+        assert_eq!(plain, [100.0, -900.0, 700.0, 0.0]);
+        let (paint, bold, bold_advance) = glyph_outline_program(&triangle, 30_000);
+        assert!(paint.contains("0 j\n4 M\n30 w\n"));
+        assert_eq!(advance, bold_advance);
+        let tip = -900.0 - 15.0 * 10.0_f32.sqrt();
+        assert!(
+            bold[1] <= tip,
+            "glyph bounds {bold:?} clip the tip at {tip}"
+        );
+        assert!(bold[1] >= -960.0, "exceeded the four-radius miter limit");
     }
 
     #[test]
