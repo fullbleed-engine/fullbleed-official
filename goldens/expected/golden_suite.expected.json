@@ -1,14 +1,14 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-12-17T07:43:28.215744+00:00",
+  "generated_at_utc": "2026-12-17T12:30:30.009698+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
       "report": "examples/acme_invoice/report.py",
       "pdf": {
         "path": "examples/acme_invoice/output/acme_sample_invoice.pdf",
-        "bytes": 93351,
-        "sha256": "7a1a9d93dc2885029adbc541e7599460a61cf79e913428f68079adc7784fedbb"
+        "bytes": 93348,
+        "sha256": "6fcd097d971418a75a92d509e8df2fa74c0db6e8ec4e4debd336640a1b5fcfe4"
       },
       "png": {
         "count": 1,
@@ -16,15 +16,15 @@
           {
             "name": "acme_sample_invoice_page1.png",
             "path": "examples/acme_invoice/output/acme_sample_invoice_page1.png",
-            "bytes": 162884,
-            "sha256": "bfa2900ab1784f88f43bd32d0d3f31188a4ad5a626774337e36a782a4f9b9af6"
+            "bytes": 162902,
+            "sha256": "2169470f1867b980ca024c4a4e33976da0c9193faa8317a44146a702be25a15f"
           }
         ]
       },
       "validation": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "33e1163806ba4361a74cf566339b5cc2c7fd46991ae75fa58ee84c7a1d6b6c88"
+        "sha256": "12c2237b9f2cb9db108e9a8d696e95d46d8051bff40cdd5013d69d430e981599"
       },
       "css_layers": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_css_layers.json",
@@ -59,7 +59,7 @@
       "validation": {
         "path": "examples/bank_statement/output/bank_statement_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "ef33477ed966e153c7ae767f14b09af12bee45f9b4984d9cf40ea043bbdb5654"
+        "sha256": "4e4fd240d9c81f6485d55c100949ef47aef7e7c344cb3558c50a1ed144da3c46"
       },
       "css_layers": {
         "path": "examples/bank_statement/output/bank_statement_css_layers.json",
@@ -88,7 +88,7 @@
       "validation": {
         "path": "examples/coastal_menu/output/coastal_menu_validation.json",
         "kind": "coastal_validation",
-        "sha256": "68274a6429aec4e851ef978ab3197920f4352a9b2d8f7b5f5af93979a1e28842"
+        "sha256": "a16fb6eebeb8515f06cf63376b2406857372ee215b67b327433263e882a4d29c"
       },
       "css_layers": null
     }
