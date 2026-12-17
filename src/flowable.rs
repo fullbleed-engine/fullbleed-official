@@ -25239,6 +25239,25 @@ impl FlexFlowable {
                 continue;
             }
 
+            // A short cell can leave all of its content on this page while
+            // a taller neighbor continues on the next one. Prefer the row
+            // boundary when an item asks to stay whole, but keep splitting
+            // if moving the row cannot make it fit on a fresh page.
+            if self.line_item_limit.is_some()
+                && (any_line || !context.is_at_fragment_start())
+                && line_h <= context.fragment_height.unwrap_or(avail_height)
+                && line.iter().any(|&idx| {
+                    let child = &self.items[idx].child;
+                    child.grid_row_span() == 1
+                        && matches!(
+                            child.pagination().break_inside,
+                            BreakInside::Avoid | BreakInside::AvoidPage
+                        )
+                })
+            {
+                break;
+            }
+
             if self.line_item_limit.is_some()
                 && line.len() > 1
                 && remaining_height > Pt::ZERO
