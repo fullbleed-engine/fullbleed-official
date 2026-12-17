@@ -10002,7 +10002,7 @@ struct ResolvedPageMarginBox {
     align: flowable::TextAlign,
     width: Option<Pt>,
     background: Option<(Color, f32)>,
-    paragraph: Option<Paragraph>,
+    paragraph: Option<flowable::CssLineBoxFlowable>,
     running: Vec<ResolvedMarginRunning>,
 }
 
@@ -10204,7 +10204,8 @@ fn with_page_margin_boxes(
                             Paragraph::new(text)
                                 .with_style(text_style.clone())
                                 .with_align(*align)
-                                .with_font_registry(Some(font_registry.clone())),
+                                .with_font_registry(Some(font_registry.clone()))
+                                .into_css_block_line(),
                         )
                     };
                 let layout = context.managed_margin_layout(child, source.clone());
@@ -10238,7 +10239,8 @@ fn with_page_margin_boxes(
                     Paragraph::new(text)
                         .with_style(text_style.clone())
                         .with_align(*align)
-                        .with_font_registry(Some(font_registry.clone())),
+                        .with_font_registry(Some(font_registry.clone()))
+                        .into_css_block_line(),
                 );
             }
             if empty_container
@@ -10318,19 +10320,7 @@ fn with_page_margin_boxes(
                 canvas.draw_form(x, y, element.width, element.height, element.resource_id);
             }
             if let Some(paragraph) = item.paragraph {
-                let text_size = paragraph.wrap(content_rect.width, content_rect.height);
-                // CSS page-margin boxes use `vertical-align: middle` by
-                // default. Oversized line boxes therefore overflow equally
-                // above and below the margin area instead of being pinned to
-                // its top edge.
-                let y = content_rect.y + (content_rect.height - text_size.height) / 2;
-                paragraph.draw(
-                    canvas,
-                    content_rect.x,
-                    y,
-                    content_rect.width,
-                    content_rect.height,
-                );
+                paragraph.draw_in_page_margin(canvas, content_rect);
             }
             canvas.end_marked_content();
             canvas.restore_state();
@@ -14909,6 +14899,97 @@ mod tests {
             ["L", "M", "R"]
         );
         assert!(draws[0].1 < draws[1].1 && draws[1].1 < draws[2].1);
+    }
+
+    #[test]
+    fn centered_page_margin_lines_preserve_both_overflow_and_extra_space() {
+        let engine = FullBleed::builder()
+            .register_font_file(repo_font_path("NotoSans-Regular.ttf"))
+            .build()
+            .expect("engine with bundled font");
+        let document = engine
+            .render_to_document(
+                "<html><body>BODY</body></html>",
+                r#"
+                    @page { size: 440px 360px; margin: 26px 0 34px;
+                        @top-left { content: "TOP" }
+                        @bottom-left { content: "END" counter(page) }
+                    }
+                    * { margin: 0 }
+                    html { font: 20px/30px 'Noto Sans' }
+                "#,
+            )
+            .expect("render centered margin labels");
+        assert_eq!(document.pages.len(), 1);
+        // The 30px line overflows by 2px on each side at the top and has
+        // 2px spare on each side at the bottom. Keep the 22.5px offset.
+        let mut labels = Vec::new();
+        for command in &document.pages[0].commands {
+            if let Command::DrawString { text, y, .. } = command {
+                if text == "TOP" || text == "END1" {
+                    labels.push((text.as_str(), *y + Pt::from_f32(15.0)));
+                }
+            }
+        }
+        labels.sort_by_key(|(_, y)| y.to_milli_i64());
+        assert_eq!(
+            labels,
+            [
+                ("TOP", Pt::from_f32(15.375)),
+                ("END1", Pt::from_f32(262.875)),
+            ]
+        );
+    }
+
+    #[test]
+    fn generated_block_and_margin_labels_share_the_body_text_baseline() {
+        let engine = FullBleed::builder()
+            .register_font_file(repo_font_path("NotoSans-Regular.ttf"))
+            .build()
+            .expect("engine with bundled font");
+        let document = engine
+            .render_to_document(
+                r#"<html><body><div data-title="TOP">PLAIN</div>
+                    <div class="before"></div><div class="after"></div>
+                    <table><tr><td><div class="cell"></div></td></tr></table>
+                </body></html>"#,
+                r#"
+                    @page { size: 440px 360px; margin: 30px 0;
+                        @top-left { content: string(title, start); }
+                        @bottom-left { content: "END" counter(page); }
+                    }
+                    * { margin: 0; padding: 0; border: 0 }
+                    html { font: 20px/30px 'Noto Sans' }
+                    [data-title] { string-set: title attr(data-title) }
+                    .before::before { display: block; content: 'BEFORE' }
+                    .after::after { display: block; content: 'AFTER'; background: yellow }
+                    table { border-collapse: collapse; width: 260px }
+                    td { vertical-align: top }
+                    .cell::before { display: block; content: 'CELL'; background: green }
+                "#,
+            )
+            .expect("render generated labels");
+        assert_eq!(document.pages.len(), 1);
+        // At 20px the registered face leaves an odd number of CSS pixels of
+        // leading. Paint each label at the same offset in its 30px line box.
+        let mut labels = Vec::new();
+        for command in &document.pages[0].commands {
+            if let Command::DrawString { text, y, .. } = command {
+                labels.push((text.as_str(), *y + Pt::from_f32(15.0)));
+            }
+        }
+        labels.sort_by_key(|(_, y)| y.to_milli_i64());
+        assert_eq!(
+            labels,
+            [
+                ("TOP", Pt::from_f32(16.5)),
+                ("PLAIN", Pt::from_f32(39.0)),
+                ("BEFORE", Pt::from_f32(61.5)),
+                ("AFTER", Pt::from_f32(84.0)),
+                ("CELL", Pt::from_f32(106.5)),
+                ("END1", Pt::from_f32(264.0)),
+            ]
+        );
     }
 
     #[test]

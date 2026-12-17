@@ -19,8 +19,7 @@ use crate::flowable::{
     SvgComponentTransferFunction, SvgFilterInput, SvgFilterNode, SvgFilterPrimitive,
     SvgFilterProgram, SvgFilterRegion, SvgFlowable, SvgMorphologyOperator, TableCell,
     TableColumnBorder, TableColumnGroupBorder, TableColumnWidthHint, TableFlowable,
-    TableLayoutMode, TextAlign, TextStyle, VerticalAlign,
-    css_direct_text_prefers_nearest_baseline_snap, css_line_can_round_integral_baseline,
+    TableLayoutMode, TextAlign, TextStyle, VerticalAlign, css_line_can_round_integral_baseline,
     css_print_line_prefers_nearest_baseline_snap,
 };
 use crate::font::FontRegistry;
@@ -3823,11 +3822,6 @@ fn node_to_flowables_in_scope(
                                     .as_ref()
                                     .map(|(_, remainder, _, _, _, _)| remainder.clone())
                                     .unwrap_or_else(|| text.clone());
-                                let round_baseline = css_direct_text_prefers_nearest_baseline_snap(
-                                    &text_style,
-                                    font_registry.as_deref(),
-                                );
-                                let block_owns_top_overflow = text_style.text_shadows.is_empty();
                                 let mut paragraph = Paragraph::new(paragraph_text)
                                     .with_style(text_style)
                                     .with_align(text_align_from_style(&style))
@@ -3914,14 +3908,7 @@ fn node_to_flowables_in_scope(
                                     }
                                 }
                                 let items = vec![LayoutItem::Block {
-                                    flowable: Box::new(
-                                        CssLineBoxFlowable::new(Box::new(paragraph))
-                                            .with_round_baseline(round_baseline)
-                                            .with_parent_positioned_top_overflow(
-                                                block_owns_top_overflow,
-                                            ),
-                                    )
-                                        as Box<dyn Flowable>,
+                                    flowable: Box::new(paragraph.into_css_block_line()),
                                     flex_grow: 0.0,
                                     flex_shrink: 1.0,
                                     width_spec: None,
@@ -4854,11 +4841,6 @@ fn node_to_flowables_in_scope(
                             } else {
                                 let text = apply_text_transform(&text, style.text_transform);
                                 let text_style = text_style_for_flow_text(&style);
-                                let round_baseline = css_direct_text_prefers_nearest_baseline_snap(
-                                    &text_style,
-                                    font_registry.as_deref(),
-                                );
-                                let block_owns_top_overflow = text_style.text_shadows.is_empty();
                                 report_missing_glyphs(
                                     report.as_deref_mut(),
                                     font_registry.as_deref(),
@@ -4881,14 +4863,7 @@ fn node_to_flowables_in_scope(
                                     .with_font_registry(font_registry.clone())
                                     .with_tag_role(direct_text_role);
                                 let items = vec![LayoutItem::Block {
-                                    flowable: Box::new(
-                                        CssLineBoxFlowable::new(Box::new(paragraph))
-                                            .with_round_baseline(round_baseline)
-                                            .with_parent_positioned_top_overflow(
-                                                block_owns_top_overflow,
-                                            ),
-                                    )
-                                        as Box<dyn Flowable>,
+                                    flowable: Box::new(paragraph.into_css_block_line()),
                                     flex_grow: 0.0,
                                     flex_shrink: 1.0,
                                     width_spec: None,
@@ -6948,7 +6923,7 @@ fn pseudo_content_items(
                     .with_pagination(style.pagination),
                 )
             } else {
-                Box::new(paragraph)
+                Box::new(paragraph.into_css_block_line())
             };
             vec![LayoutItem::Block {
                 flowable: paragraph,
@@ -6960,12 +6935,10 @@ fn pseudo_content_items(
         };
         container_flowable_with_role(children, style, None)
             .expect("generated content with a styled box must produce a flowable")
+    } else if is_inline {
+        Box::new(paragraph.with_paint_offset_y(inline_paint_phase_y)) as Box<dyn Flowable>
     } else {
-        if is_inline {
-            Box::new(paragraph.with_paint_offset_y(inline_paint_phase_y)) as Box<dyn Flowable>
-        } else {
-            Box::new(paragraph) as Box<dyn Flowable>
-        }
+        Box::new(paragraph.into_css_block_line()) as Box<dyn Flowable>
     };
     if style_is_css_list_item(style) {
         if let Some((label, outside_gap)) = native_list_bullet_flowable(style, false) {
@@ -12820,8 +12793,6 @@ pub(crate) fn finalized_margin_text(
     }
     let text = apply_text_transform(&text, style.text_transform);
     let text_style = text_style_for_flow_text(style);
-    let round_baseline = css_direct_text_prefers_nearest_baseline_snap(&text_style, Some(&fonts));
-    let owns_overflow = text_style.text_shadows.is_empty();
     let paragraph = Paragraph::new(text)
         .with_style(text_style)
         .with_align(text_align_from_style(style))
@@ -12831,11 +12802,7 @@ pub(crate) fn finalized_margin_text(
         .with_pagination(style.pagination)
         .with_font_registry(Some(fonts));
     let children = vec![LayoutItem::Block {
-        flowable: Box::new(
-            CssLineBoxFlowable::new(Box::new(paragraph))
-                .with_round_baseline(round_baseline)
-                .with_parent_positioned_top_overflow(owns_overflow),
-        ),
+        flowable: Box::new(paragraph.into_css_block_line()),
         flex_grow: 0.0,
         flex_shrink: 1.0,
         width_spec: None,

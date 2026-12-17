@@ -3604,7 +3604,7 @@ fn text_baseline_with_descent_snap(
         // Integral registered-font baselines round at their absolute paint
         // position. An odd positive-leading split retains its half-pixel
         // phase and uses the floor program instead. Keep that phase available
-        // to raw table and page-margin painting, which does not terminal-snap.
+        // until the line's final position is known.
         integral_paint_context: style.css_pixel_snap_metrics
             && metrics.is_some()
             && style.font_size.to_milli_i64().rem_euclid(750) == 0
@@ -3659,7 +3659,7 @@ pub(crate) fn css_print_line_prefers_nearest_baseline_snap(
 /// Integral registered-font baselines and the fractional unit-line-height
 /// exception round their absolute position. Other inline-context heuristics
 /// must not change direct paragraph paint.
-pub(crate) fn css_direct_text_prefers_nearest_baseline_snap(
+fn css_direct_text_prefers_nearest_baseline_snap(
     style: &TextStyle,
     font_registry: Option<&FontRegistry>,
 ) -> bool {
@@ -6869,6 +6869,20 @@ impl Paragraph {
             style.css_pixel_snap_metrics && style.line_height.to_milli_i64().rem_euclid(750) != 0;
         self.style = style;
         self
+    }
+
+    /// Give direct and generated block text the same final baseline. The
+    /// wrapper adjusts paint at the resolved origin, leaving intrinsic sizes,
+    /// line height and pagination in the original layout coordinates.
+    pub(crate) fn into_css_block_line(self) -> CssLineBoxFlowable {
+        let round = css_direct_text_prefers_nearest_baseline_snap(
+            &self.style,
+            self.font_registry.as_deref(),
+        );
+        let block_owns_top_overflow = self.style.text_shadows.is_empty();
+        CssLineBoxFlowable::new(Box::new(self))
+            .with_round_baseline(round)
+            .with_parent_positioned_top_overflow(block_owns_top_overflow)
     }
 
     pub(crate) fn with_inline_word_measurement(mut self, enabled: bool) -> Self {
@@ -10448,6 +10462,20 @@ impl CssLineBoxFlowable {
     pub fn with_parent_positioned_top_overflow(mut self, enabled: bool) -> Self {
         self.parent_positions_top_overflow = enabled;
         self
+    }
+
+    /// A flush margin line has the same baseline as an ordinary CSS block.
+    /// If vertical-align: middle moves it, preserve that exact translation.
+    /// A second snap would shift the ink off center, including when a tall
+    /// line overflows both edges of a narrow margin.
+    pub(crate) fn draw_in_page_margin(&self, canvas: &mut Canvas, rect: Rect) {
+        let height = self.wrap(rect.width, rect.height).height;
+        if height == rect.height {
+            self.draw(canvas, rect.x, rect.y, rect.width, rect.height);
+        } else {
+            let y = rect.y + (rect.height - height) / 2;
+            self.child.draw(canvas, rect.x, y, rect.width, rect.height);
+        }
     }
 
     fn baseline_phase(&self, y: Pt, avail_width: Pt) -> Pt {
