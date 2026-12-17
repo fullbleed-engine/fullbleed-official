@@ -10525,6 +10525,69 @@ fn glyph_outline_program(
     glyph_outline_program_observed(outline, synthetic_bold_millionths, |_, _| {})
 }
 
+const GLYPH_MITER_LIMIT: u8 = 4;
+
+// A stroked Form is clipped to its BBox. A radius around the control
+// hull covers the stroke except for miter tips. Padding the entire hull
+// by the miter limit would reject valid managed page-margin text.
+struct GlyphJoins {
+    radius: f64,
+    tips: [f32; 4],
+    first: Option<(f64, f64)>,
+    incoming: Option<(f64, f64)>,
+}
+
+impl GlyphJoins {
+    fn include_tip(&mut self, vertex: (f32, f32), (ax, ay): (f64, f64), (bx, by): (f64, f64)) {
+        // The outer offset lines intersect on the bisector of the
+        // normals. Its squared length in stroke radii is 2 / (1 + dot).
+        let denominator = 1.0 + ax * bx + ay * by;
+        let limit = f64::from(GLYPH_MITER_LIMIT);
+        if denominator * limit * limit < 2.0 {
+            return; // PDF bevels joins beyond the miter limit.
+        }
+        let side = if ax * by > ay * bx { 1.0 } else { -1.0 };
+        let factor = side * self.radius / denominator;
+        let x = f64::from(vertex.0) + (ay + by) * factor;
+        let y = f64::from(vertex.1) - (ax + bx) * factor;
+        self.tips[0] = self.tips[0].min(x as f32);
+        self.tips[1] = self.tips[1].min(y as f32);
+        self.tips[2] = self.tips[2].max(x as f32);
+        self.tips[3] = self.tips[3].max(y as f32);
+    }
+
+    fn segment(&mut self, points: &[(f32, f32)], close: bool) {
+        if self.radius == 0.0 {
+            return;
+        }
+        let start = points[0];
+        let end = points[points.len() - 1];
+        // The first and last nonzero edges of the control polygon give
+        // the endpoint tangents, including coincident Bézier controls.
+        let mut edges = points.windows(2).filter_map(|pair| {
+            let x = f64::from(pair[1].0) - f64::from(pair[0].0);
+            let y = f64::from(pair[1].1) - f64::from(pair[0].1);
+            let len = (x * x + y * y).sqrt();
+            (len > 0.0).then(|| (x / len, y / len))
+        });
+        if let Some(outgoing) = edges.next() {
+            if let Some(incoming) = self.incoming {
+                self.include_tip(start, incoming, outgoing);
+            } else {
+                self.first = Some(outgoing);
+            }
+            self.incoming = Some(edges.next_back().unwrap_or(outgoing));
+        }
+        if close {
+            if let (Some(incoming), Some(first)) = (self.incoming, self.first) {
+                self.include_tip(end, incoming, first);
+            }
+            self.first = None;
+            self.incoming = None;
+        }
+    }
+}
+
 fn glyph_outline_program_observed(
     outline: &RegisteredGlyphOutline,
     synthetic_bold_millionths: u32,
@@ -10548,17 +10611,28 @@ fn glyph_outline_program_observed(
         bbox[3] = bbox[3].max(point.1);
     };
 
+    let stroke_width = synthetic_bold_millionths as f32 / 1000.0;
+    let mut joins = GlyphJoins {
+        radius: f64::from(stroke_width) * 0.5,
+        tips: bbox,
+        first: None,
+        incoming: None,
+    };
     for command in &outline.commands {
         match *command {
             GlyphOutlineCommand::MoveTo(x, y) => {
                 current = transform(x, y);
+                joins.first = None;
+                joins.incoming = None;
                 contour_start = current;
                 include(current, &mut bbox);
                 point(current.0, current.1);
                 path.push_str(&format!("{} {} m\n", fmt(current.0), fmt(current.1)));
             }
             GlyphOutlineCommand::LineTo(x, y) => {
-                current = transform(x, y);
+                let end = transform(x, y);
+                joins.segment(&[current, end], false);
+                current = end;
                 include(current, &mut bbox);
                 point(current.0, current.1);
                 path.push_str(&format!("{} {} l\n", fmt(current.0), fmt(current.1)));
@@ -10574,6 +10648,7 @@ fn glyph_outline_program_observed(
                     end.0 + (control.0 - end.0) * (2.0 / 3.0),
                     end.1 + (control.1 - end.1) * (2.0 / 3.0),
                 );
+                joins.segment(&[current, c1, c2, end], false);
                 include(control, &mut bbox);
                 include(end, &mut bbox);
                 point(c1.0, c1.1);
@@ -10594,6 +10669,7 @@ fn glyph_outline_program_observed(
                 let c1 = transform(c1x, c1y);
                 let c2 = transform(c2x, c2y);
                 let end = transform(x, y);
+                joins.segment(&[current, c1, c2, end], false);
                 include(c1, &mut bbox);
                 include(c2, &mut bbox);
                 include(end, &mut bbox);
@@ -10612,6 +10688,7 @@ fn glyph_outline_program_observed(
                 current = end;
             }
             GlyphOutlineCommand::Close => {
+                joins.segment(&[current, contour_start], true);
                 path.push_str("h\n");
                 current = contour_start;
             }
@@ -10621,16 +10698,12 @@ fn glyph_outline_program_observed(
     if !bbox[0].is_finite() {
         bbox = [0.0; 4];
     }
-    const MITER_LIMIT: u8 = 4;
-    let stroke_width = synthetic_bold_millionths as f32 / 1000.0;
     if stroke_width > 0.0 {
-        // A Form's BBox clips its paint. A sharp join can reach the miter
-        // limit times the stroke radius, even on a closed glyph contour.
-        let expansion = stroke_width * 0.5 * f32::from(MITER_LIMIT);
-        bbox[0] -= expansion;
-        bbox[1] -= expansion;
-        bbox[2] += expansion;
-        bbox[3] += expansion;
+        let radius = stroke_width * 0.5;
+        bbox[0] = (bbox[0] - radius).min(joins.tips[0]);
+        bbox[1] = (bbox[1] - radius).min(joins.tips[1]);
+        bbox[2] = (bbox[2] + radius).max(joins.tips[2]);
+        bbox[3] = (bbox[3] + radius).max(joins.tips[3]);
     }
     let width = f32::from(outline.advance) * scale;
     let mut program = String::new();
@@ -10640,7 +10713,7 @@ fn glyph_outline_program_observed(
         // makes the expansion reusable and gives every occurrence the same
         // unhinted vector-mask raster phase.
         program.push_str(&format!(
-            "0 J\n0 j\n{MITER_LIMIT} M\n{} w\n",
+            "0 J\n0 j\n{GLYPH_MITER_LIMIT} M\n{} w\n",
             format_fixed(i64::from(synthetic_bold_millionths), 3)
         ));
     }
@@ -12450,11 +12523,60 @@ mod tests {
         assert!(paint.contains("0 j\n4 M\n30 w\n"));
         assert_eq!(advance, bold_advance);
         let tip = -900.0 - 15.0 * 10.0_f32.sqrt();
-        assert!(
-            bold[1] <= tip,
-            "glyph bounds {bold:?} clip the tip at {tip}"
-        );
-        assert!(bold[1] >= -960.0, "exceeded the four-radius miter limit");
+        assert!((bold[1] - tip).abs() < 0.001, "unexpected apex {bold:?}");
+        assert_eq!(bold[3], 15.0);
+
+        // The apex can be the join closed by h, in either winding direction.
+        let mut reversed = triangle.clone();
+        reversed.commands = vec![
+            MoveTo(400.0, 900.0),
+            LineTo(100.0, 0.0),
+            LineTo(700.0, 0.0),
+            Close,
+        ];
+        assert_eq!(glyph_outline_program(&reversed, 30_000).1, bold);
+
+        // Both tangents differ from the chords. Degenerate controls at
+        // the vertex must not hide the join or turn it into a bevel.
+        let mut curved = triangle.clone();
+        curved.commands = vec![
+            MoveTo(0.0, 0.0),
+            GlyphOutlineCommand::QuadTo(300.0, 600.0, 400.0, 900.0),
+            GlyphOutlineCommand::CurveTo(400.0, 900.0, 500.0, 600.0, 800.0, 0.0),
+            Close,
+        ];
+        assert!((glyph_outline_program(&curved, 30_000).1[1] - tip).abs() < 0.001);
+    }
+
+    #[test]
+    fn synthetic_bold_bounds_do_not_pad_every_edge_by_the_miter_limit() {
+        use GlyphOutlineCommand::{Close, CurveTo, LineTo, MoveTo, QuadTo};
+
+        // The same bounds drive the managed page-margin paint check. A
+        // rectangular stroke needs just one radius on all four sides.
+        let mut glyph = RegisteredGlyphOutline {
+            units_per_em: 1000,
+            advance: 800,
+            commands: vec![
+                MoveTo(60.0, 0.0),
+                LineTo(60.0, 800.0),
+                LineTo(700.0, 800.0),
+                LineTo(700.0, 0.0),
+                Close,
+            ],
+        };
+        let expected = [45.0, -815.0, 715.0, 15.0];
+        assert_eq!(glyph_outline_program(&glyph, 30_000).1, expected);
+        // Two curves meet at an apex too sharp for a four-radius miter.
+        // Repeated control points and an explicit closing line are legal.
+        glyph.commands = vec![
+            MoveTo(60.0, 0.0),
+            QuadTo(360.0, 800.0, 360.0, 800.0),
+            CurveTo(360.0, 800.0, 370.0, 700.0, 700.0, 0.0),
+            LineTo(60.0, 0.0),
+            Close,
+        ];
+        assert_eq!(glyph_outline_program(&glyph, 30_000).1[1], expected[1]);
     }
 
     #[test]
