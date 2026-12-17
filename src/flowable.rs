@@ -34156,10 +34156,7 @@ impl ContainerFlowable {
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
         if let BackgroundPaint::LinearGradient {
-            angle_deg,
-            stops,
-            stop_positions,
-            ..
+            angle_deg, stops, ..
         } = paint
         {
             if stops.len() >= 2 {
@@ -34171,11 +34168,6 @@ impl ContainerFlowable {
                     * 0.5;
                 let center_x = source_width.to_f32() * 0.5;
                 let center_y = source_height.to_f32() * 0.5;
-                let stops = Self::resolve_gradient_stop_positions(
-                    stops,
-                    stop_positions.as_deref(),
-                    projection * 2.0,
-                );
                 let mapped_center_x = dest_x.to_f32() + (center_x - source_x.to_f32()) * scale_x;
                 let mapped_center_y = dest_y.to_f32() + (center_y - source_y.to_f32()) * scale_y;
                 // A non-uniform nine-slice scale transforms a gradient's normal as
@@ -34193,7 +34185,7 @@ impl ContainerFlowable {
                         y0: mapped_center_y - half_y,
                         x1: mapped_center_x + half_x,
                         y1: mapped_center_y + half_y,
-                        stops,
+                        stops: stops.clone(),
                     });
                 }
             }
@@ -34560,7 +34552,28 @@ impl ContainerFlowable {
             }
             _ => source.clone(),
         };
-        let paint = self.filtered_background_paint(&render_source);
+        let mut paint = self.filtered_background_paint(&render_source);
+        if let BackgroundPaint::LinearGradient {
+            angle_deg,
+            stops,
+            stop_positions,
+            repeat,
+        } = &mut paint
+        {
+            // Resolve the gradient once in source coordinates. The slices keep
+            // the same color boundaries when border-image-repeat scales or
+            // tiles each edge independently.
+            let angle = angle_deg.to_radians();
+            let extent = source_width.to_f32() * angle.sin().abs()
+                + source_height.to_f32() * angle.cos().abs();
+            if let Some(positions) = stop_positions.take() {
+                *stops = Self::resolve_gradient_stop_positions(stops, Some(&positions), extent);
+            }
+            if *repeat != GradientRepeat::None {
+                *stops = Self::expanded_repeating_gradient_stops(stops, *repeat, extent);
+                *repeat = GradientRepeat::None;
+            }
+        }
         let raster_patches = match &paint {
             BackgroundPaint::Image { source } => Self::border_image_raster_patches(
                 source,

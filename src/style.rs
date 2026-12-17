@@ -28859,7 +28859,10 @@ fn parse_gradient_length_stops(part: &str) -> Option<Vec<(Color, f32, Pt)>> {
     let positions = tokens
         .iter()
         .skip(1)
-        .map(|token| parse_gradient_absolute_length(token))
+        .map(|token| match parse_single_length_spec(token)? {
+            LengthSpec::Absolute(value) => Some(value),
+            _ => None,
+        })
         .collect::<Option<Vec<_>>>()?;
     (!positions.is_empty()).then(|| {
         positions
@@ -28879,7 +28882,12 @@ fn finalize_gradient_stops(
         let start = length_stops[0].2;
         let end = length_stops[length_stops.len() - 1].2.max(start);
         let period = end - start;
-        if period > Pt::ZERO {
+        let period_milli = period.to_milli_i64();
+        if period_milli > 0 {
+            // Keep the position of the first color stop within one cycle.
+            // Moving all stops back to zero shifts stripes whose authored
+            // origin is negative or falls partway through the source image.
+            let phase = Pt::from_milli_i64(start.to_milli_i64().rem_euclid(period_milli));
             let mut previous = Pt::ZERO;
             let normalized = length_stops
                 .iter()
@@ -28887,7 +28895,7 @@ fn finalize_gradient_stops(
                     let position = (*position - start).max(previous);
                     previous = position;
                     ShadingStop {
-                        offset: position.to_f32() / period.to_f32(),
+                        offset: (phase.to_f32() + position.to_f32()) / period.to_f32(),
                         color: *color,
                         alpha: *alpha,
                     }
@@ -41101,6 +41109,29 @@ mod tests {
                 assert!((stops[1].alpha - 0.42).abs() < 0.002);
             }
             other => panic!("expected translucent linear gradient, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn repeating_length_gradients_keep_the_authored_origin_modulo_one_cycle() {
+        for start in [-18, 6, 30] {
+            let css = format!(
+                "repeating-linear-gradient(red {start}px {}px, blue {}px {}px)",
+                start + 12,
+                start + 12,
+                start + 24
+            );
+            let Some(BackgroundPaint::LinearGradient { repeat, stops, .. }) =
+                parse_linear_gradient_str(&css)
+            else {
+                panic!("expected a repeating gradient for {css}");
+            };
+            assert_eq!(repeat, GradientRepeat::Length(Pt::from_i32(18)));
+            assert_eq!(
+                stops.iter().map(|stop| stop.offset).collect::<Vec<_>>(),
+                [0.25, 0.75, 0.75, 1.25],
+                "{css}"
+            );
         }
     }
 
