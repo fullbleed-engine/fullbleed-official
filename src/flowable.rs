@@ -35522,6 +35522,16 @@ impl ContainerFlowable {
         )
     }
 
+    fn clip_sliced_decoration_band(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
+        // Fills and solid borders already end at their own inline edges. A
+        // second antialiased edge there multiplies coverage in a filter mask.
+        // Clip only the block-axis slice, keeping the full horizontal extent
+        // even for a box that starts or ends outside the page.
+        let left = x.min(Pt::ZERO);
+        let right = (x + width).max(canvas.page_size().width);
+        Self::clip_sliced_decoration_fragment(canvas, left, y, right - left, height);
+    }
+
     fn clip_sliced_decoration_fragment(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
         // At a nonzero fragmentainer block-start, PDF and Chromium assign an
         // exactly coincident raster row to opposite sides of the clip. Retire
@@ -38946,7 +38956,7 @@ impl Flowable for ContainerFlowable {
                 let clips_virtual_background = slice_decoration.is_some();
                 if clips_virtual_background {
                     canvas.save_state();
-                    Self::clip_sliced_decoration_fragment(
+                    Self::clip_sliced_decoration_band(
                         canvas,
                         border_box_x,
                         border_box_y,
@@ -39132,7 +39142,14 @@ impl Flowable for ContainerFlowable {
             let clips_virtual_border = slice_decoration.is_some();
             if clips_virtual_border {
                 canvas.save_state();
-                Self::clip_sliced_decoration_fragment(
+                let clip = if self.state.border_styles.is_uniform()
+                    && self.state.border_styles.top == OutlineLineStyle::Solid
+                {
+                    Self::clip_sliced_decoration_band
+                } else {
+                    Self::clip_sliced_decoration_fragment
+                };
+                clip(
                     canvas,
                     border_box_x,
                     border_box_y,
