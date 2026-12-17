@@ -3533,12 +3533,30 @@ fn text_baseline_with_descent_snap(
     let raw_descent = descent;
     let raw_baseline = (line_height - ascent - descent).mul_ratio(1, 2) + ascent;
     if style.css_pixel_snap_metrics {
+        ascent = round_to_css_pixel(ascent);
+        if metrics.is_some()
+            && !style.line_height_is_auto
+            && style.font_size.to_milli_i64().rem_euclid(750) == 0
+            && line_height.to_milli_i64().rem_euclid(750) != 0
+        {
+            // The line advances by its full fractional height. Split positive
+            // leading on the rounded font box, leaving any partial pixel below
+            // the baseline. Round the final line origin only at paint time so
+            // a separate block and a wrapped line agree at fractional offsets.
+            let leading = line_height - ascent - round_to_css_pixel(descent);
+            if leading > Pt::ZERO {
+                let above_px = leading.to_milli_i64() / (2 * 750);
+                return TextLineBaseline {
+                    baseline: ascent + Pt::from_milli_i64(above_px * 750),
+                    integral_paint_context: true,
+                };
+            }
+        }
         // A registered face at unit line-height uses the nearest-pixel font
         // box before negative leading is split. Rounding descent outward can
         // turn an even split into an odd one and move every glyph up a pixel.
         // Keep the existing conservative fallback for estimated Base-14
         // metrics and the separately handled non-unit line-height paths.
-        ascent = round_to_css_pixel(ascent);
         descent = if nearest_unit_descent
             && line_height == style.font_size
             && style.font_size.to_milli_i64().rem_euclid(750) == 0
@@ -4692,6 +4710,72 @@ mod text_baseline_tests {
             text_baseline_for_line(&style, None, style.line_height),
             Pt::from_f32(16.425)
         );
+    }
+
+    #[test]
+    fn fractional_registered_leading_rounds_the_origin_without_changing_line_advance() {
+        let mut registry = FontRegistry::new();
+        registry
+            .register_bytes(
+                include_bytes!("../python/fullbleed_assets/fonts/Inter-Variable.ttf").to_vec(),
+                Some("fractional-inter"),
+            )
+            .unwrap();
+        let registry = Arc::new(registry);
+        let page = Size {
+            width: Pt::from_i32(300),
+            height: Pt::from_i32(300),
+        };
+        // Inter at 24px and 26px has a rounded ascent/descent of 23/6 and
+        // 25/6 respectively. Both have two whole pixels of leading above.
+        for (size, expected) in [
+            (24, [25, 59, 92, 126, 159, 193]),
+            (26, [27, 63, 100, 136, 173, 209]),
+        ] {
+            let mut style = TextStyle::default();
+            style.font_name = Arc::from("fractional-inter");
+            style.font_size = Pt::from_milli_i64(size * 750);
+            style.line_height = style.font_size.mul_ratio(7, 5);
+            style.line_height_is_auto = false;
+            style.css_pixel_snap_metrics = true;
+            let line = |text| {
+                Paragraph::new(text)
+                    .with_style(style.clone())
+                    .with_font_registry(Some(registry.clone()))
+                    .into_css_block_line()
+            };
+            for multiline in [false, true] {
+                let mut canvas = Canvas::new(page);
+                let count = if multiline { 1 } else { 6 };
+                let block = line(if multiline { "A\nB\nC\nD\nE\nF" } else { "A" });
+                let advance = block.wrap(page.width, page.height).height;
+                assert_eq!(advance * count, style.line_height * 6);
+                for row in 0..count {
+                    block.draw(
+                        &mut canvas,
+                        Pt::ZERO,
+                        advance * row,
+                        page.width,
+                        page.height,
+                    );
+                }
+                let baselines = canvas.finish().pages[0]
+                    .commands
+                    .iter()
+                    .filter_map(|command| match command {
+                        Command::DrawString { y, .. } => {
+                            Some((*y + style.font_size).to_milli_i64())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    baselines,
+                    expected.map(|px| px * 750),
+                    "{size}px, multiline={multiline}"
+                );
+            }
+        }
     }
 
     #[test]
