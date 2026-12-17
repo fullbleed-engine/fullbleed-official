@@ -10464,6 +10464,20 @@ impl CssLineBoxFlowable {
         self
     }
 
+    /// A flush margin line has the same baseline as an ordinary CSS block.
+    /// If vertical-align: middle moves it, preserve that exact translation.
+    /// A second snap would shift the ink off center, including when a tall
+    /// line overflows both edges of a narrow margin.
+    pub(crate) fn draw_in_page_margin(&self, canvas: &mut Canvas, rect: Rect) {
+        let height = self.wrap(rect.width, rect.height).height;
+        if height == rect.height {
+            self.draw(canvas, rect.x, rect.y, rect.width, rect.height);
+        } else {
+            let y = rect.y + (rect.height - height) / 2;
+            self.child.draw(canvas, rect.x, y, rect.width, rect.height);
+        }
+    }
+
     fn baseline_phase(&self, y: Pt, avail_width: Pt) -> Pt {
         if self.child.css_line_baselines_are_self_snapped(avail_width) {
             return Pt::ZERO;
