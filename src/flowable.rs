@@ -3511,6 +3511,40 @@ fn text_baseline_for_line(
     text_baseline_with_descent_snap(style, font_registry, line_height, true).baseline
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FractionalPaintBaseline {
+    layout: Pt,
+    paint: Pt,
+}
+
+// Preserve the original font-box metrics for marker alignment, absolute
+// positioning and line layout. Only the final paint of an ordinary CSS
+// text line splits positive leading on the rounded registered font box.
+pub(crate) fn css_fractional_paint_baseline(
+    style: &TextStyle,
+    registry: Option<&FontRegistry>,
+) -> Option<FractionalPaintBaseline> {
+    if !style.css_pixel_snap_metrics
+        || style.line_height_is_auto
+        || style.font_size.to_milli_i64().rem_euclid(750) != 0
+        || style.line_height.to_milli_i64().rem_euclid(750) == 0
+    {
+        return None;
+    }
+    let registry = registry?;
+    let (face, _) = resolve_font_stack(Some(registry), style);
+    let (ascent, descent) = registry.vertical_metrics(&face, style.font_size)?;
+    let ascent = round_to_css_pixel(ascent);
+    let leading = style.line_height - ascent - round_to_css_pixel(descent);
+    if round_to_css_pixel(leading) <= Pt::ZERO {
+        return None;
+    }
+    Some(FractionalPaintBaseline {
+        layout: text_baseline_for_line(style, Some(registry), style.line_height),
+        paint: ascent + floor_to_css_pixel_signed(leading.mul_ratio(1, 2)),
+    })
+}
+
 struct TextLineBaseline {
     baseline: Pt,
     integral_paint_context: bool,
@@ -3534,24 +3568,6 @@ fn text_baseline_with_descent_snap(
     let raw_baseline = (line_height - ascent - descent).mul_ratio(1, 2) + ascent;
     if style.css_pixel_snap_metrics {
         ascent = round_to_css_pixel(ascent);
-        if metrics.is_some()
-            && !style.line_height_is_auto
-            && style.font_size.to_milli_i64().rem_euclid(750) == 0
-            && line_height.to_milli_i64().rem_euclid(750) != 0
-        {
-            // The line advances by its full fractional height. Split positive
-            // leading on the rounded font box, leaving any partial pixel below
-            // the baseline. Round the final line origin only at paint time so
-            // a separate block and a wrapped line agree at fractional offsets.
-            let leading = line_height - ascent - round_to_css_pixel(descent);
-            if leading > Pt::ZERO {
-                let above_px = leading.to_milli_i64() / (2 * 750);
-                return TextLineBaseline {
-                    baseline: ascent + Pt::from_milli_i64(above_px * 750),
-                    integral_paint_context: true,
-                };
-            }
-        }
         // A registered face at unit line-height uses the nearest-pixel font
         // box before negative leading is split. Rounding descent outward can
         // turn an even split into an odd one and move every glyph up a pixel.
@@ -4728,9 +4744,9 @@ mod text_baseline_tests {
         };
         // Inter at 24px and 26px has a rounded ascent/descent of 23/6 and
         // 25/6 respectively. Both have two whole pixels of leading above.
-        for (size, expected) in [
-            (24, [25, 59, 92, 126, 159, 193]),
-            (26, [27, 63, 100, 136, 173, 209]),
+        for (size, layout_milli, expected) in [
+            (24, 18_975, [25, 59, 92, 126, 159, 193]),
+            (26, 20_400, [27, 63, 100, 136, 173, 209]),
         ] {
             let mut style = TextStyle::default();
             style.font_name = Arc::from("fractional-inter");
@@ -4750,6 +4766,11 @@ mod text_baseline_tests {
                 let block = line(if multiline { "A\nB\nC\nD\nE\nF" } else { "A" });
                 let advance = block.wrap(page.width, page.height).height;
                 assert_eq!(advance * count, style.line_height * 6);
+                // Other boxes use this unsnapped value to align their content.
+                assert_eq!(
+                    block.first_baseline(page.width).unwrap().to_milli_i64(),
+                    layout_milli
+                );
                 for row in 0..count {
                     block.draw(
                         &mut canvas,
@@ -6964,7 +6985,9 @@ impl Paragraph {
             self.font_registry.as_deref(),
         );
         let block_owns_top_overflow = self.style.text_shadows.is_empty();
+        let fractional = css_fractional_paint_baseline(&self.style, self.font_registry.as_deref());
         CssLineBoxFlowable::new(Box::new(self))
+            .with_fractional_baseline(fractional)
             .with_round_baseline(round)
             .with_parent_positioned_top_overflow(block_owns_top_overflow)
     }
@@ -10505,6 +10528,7 @@ pub struct CssLineBoxFlowable {
     child: Box<dyn Flowable>,
     round_baseline: bool,
     round_integral_baseline: bool,
+    fractional_baseline: Option<FractionalPaintBaseline>,
     compensate_nested_floor: bool,
     parent_positions_top_overflow: bool,
 }
@@ -10515,6 +10539,7 @@ impl CssLineBoxFlowable {
             child,
             round_baseline: false,
             round_integral_baseline: false,
+            fractional_baseline: None,
             compensate_nested_floor: false,
             parent_positions_top_overflow: false,
         }
@@ -10523,6 +10548,25 @@ impl CssLineBoxFlowable {
     pub fn with_round_baseline(mut self, enabled: bool) -> Self {
         self.round_baseline = enabled;
         self
+    }
+
+    pub(crate) fn with_fractional_baseline(
+        mut self,
+        baseline: Option<FractionalPaintBaseline>,
+    ) -> Self {
+        self.fractional_baseline = baseline;
+        self
+    }
+
+    fn rewrap(&self, child: Box<dyn Flowable>) -> Self {
+        Self {
+            child,
+            round_baseline: self.round_baseline,
+            round_integral_baseline: self.round_integral_baseline,
+            fractional_baseline: self.fractional_baseline,
+            compensate_nested_floor: self.compensate_nested_floor,
+            parent_positions_top_overflow: self.parent_positions_top_overflow,
+        }
     }
 
     pub(crate) fn with_integral_baseline_rounding(mut self, enabled: bool) -> Self {
@@ -10564,7 +10608,12 @@ impl CssLineBoxFlowable {
 
     fn baseline_phase(&self, y: Pt, avail_width: Pt) -> Pt {
         if self.child.css_line_baselines_are_self_snapped(avail_width) {
-            return Pt::ZERO;
+            // Wrapped paragraphs round each line at its own origin. Adjust
+            // the paint offset once without snapping the paragraph as a unit.
+            return self
+                .fractional_baseline
+                .filter(|target| self.child.first_baseline(avail_width) == Some(target.layout))
+                .map_or(Pt::ZERO, |target| target.paint - target.layout);
         }
         self.child
             .inline_baseline(avail_width)
@@ -10580,6 +10629,11 @@ impl CssLineBoxFlowable {
                 } else {
                     absolute_baseline + top_overflow
                 };
+                // Another run can set the baseline of a mixed line.
+                if let Some(target) = self.fractional_baseline.filter(|t| baseline == t.layout) {
+                    return round_to_css_pixel(snap_target + target.paint - target.layout)
+                        - absolute_baseline;
+                }
                 // A larger inline child can establish a different phase from
                 // its parent's strut. Resolve this policy from the actual
                 // line baseline after composition, not just the parent font.
@@ -10667,22 +10721,7 @@ impl Flowable for CssLineBoxFlowable {
         avail_width: Pt,
     ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
         let (first, second) = self.child.split_before_page_footnotes(avail_width)?;
-        Some((
-            Box::new(
-                Self::new(first)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ),
-            Box::new(
-                Self::new(second)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ),
-        ))
+        Some((Box::new(self.rewrap(first)), Box::new(self.rewrap(second))))
     }
 
     fn has_out_of_flow_descendant(&self) -> bool {
@@ -10697,26 +10736,10 @@ impl Flowable for CssLineBoxFlowable {
         &self,
     ) -> (Option<Box<dyn Flowable>>, Vec<Box<dyn Flowable>>) {
         let (retained, extracted) = self.child.extract_fragment_block_end_positioned();
-        let retained = retained.map(|child| {
-            Box::new(
-                Self::new(child)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ) as Box<dyn Flowable>
-        });
+        let retained = retained.map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>);
         let extracted = extracted
             .into_iter()
-            .map(|child| {
-                Box::new(
-                    Self::new(child)
-                        .with_round_baseline(self.round_baseline)
-                        .with_integral_baseline_rounding(self.round_integral_baseline)
-                        .with_nested_floor_compensation(self.compensate_nested_floor)
-                        .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-                ) as Box<dyn Flowable>
-            })
+            .map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>)
             .collect();
         (retained, extracted)
     }
@@ -10772,20 +10795,8 @@ impl Flowable for CssLineBoxFlowable {
             .child
             .split_with_context(avail_width, avail_height, context)?;
         Some((
-            Box::new(
-                Self::new(first)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ) as Box<dyn Flowable>,
-            Box::new(
-                Self::new(second)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ) as Box<dyn Flowable>,
+            Box::new(self.rewrap(first)) as Box<dyn Flowable>,
+            Box::new(self.rewrap(second)) as Box<dyn Flowable>,
         ))
     }
 
@@ -10915,25 +10926,15 @@ impl Flowable for CssLineBoxFlowable {
 
     fn with_propagated_text_decoration_baseline_shift(&self, shift: Pt) -> Box<dyn Flowable> {
         Box::new(
-            Self::new(
+            self.rewrap(
                 self.child
                     .with_propagated_text_decoration_baseline_shift(shift),
-            )
-            .with_round_baseline(self.round_baseline)
-            .with_integral_baseline_rounding(self.round_integral_baseline)
-            .with_nested_floor_compensation(self.compensate_nested_floor)
-            .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
+            ),
         )
     }
 
     fn without_propagated_text_decoration(&self) -> Box<dyn Flowable> {
-        Box::new(
-            Self::new(self.child.without_propagated_text_decoration())
-                .with_round_baseline(self.round_baseline)
-                .with_integral_baseline_rounding(self.round_integral_baseline)
-                .with_nested_floor_compensation(self.compensate_nested_floor)
-                .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-        )
+        Box::new(self.rewrap(self.child.without_propagated_text_decoration()))
     }
 
     fn with_grid_item_baseline_rounding(&self) -> Box<dyn Flowable> {
@@ -10947,22 +10948,13 @@ impl Flowable for CssLineBoxFlowable {
 
     fn with_grid_item_parent_positioned_top_overflow(&self) -> Box<dyn Flowable> {
         Box::new(
-            Self::new(self.child.with_grid_item_parent_positioned_top_overflow())
-                .with_round_baseline(self.round_baseline)
-                .with_integral_baseline_rounding(self.round_integral_baseline)
-                .with_nested_floor_compensation(self.compensate_nested_floor)
+            self.rewrap(self.child.with_grid_item_parent_positioned_top_overflow())
                 .with_parent_positioned_top_overflow(true),
         )
     }
 
     fn with_css_terminal_baseline_rounding(&self) -> Box<dyn Flowable> {
-        Box::new(
-            Self::new(self.child.with_css_terminal_baseline_rounding())
-                .with_round_baseline(self.round_baseline)
-                .with_integral_baseline_rounding(self.round_integral_baseline)
-                .with_nested_floor_compensation(self.compensate_nested_floor)
-                .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-        )
+        Box::new(self.rewrap(self.child.with_css_terminal_baseline_rounding()))
     }
 }
 
