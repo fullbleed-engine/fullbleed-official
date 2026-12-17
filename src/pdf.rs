@@ -10469,7 +10469,7 @@ pub(crate) fn synthetic_glyph_paint_bounds(
         return None;
     }
     let outline = registry.glyph_outline_for_id(name, gid)?;
-    let (_, bbox, _) = glyph_outline_program(
+    let bbox = glyph_ink_bounds(
         &outline,
         synthetic_bold_ratio_millionths(stroke_width, font_size),
     );
@@ -10491,7 +10491,7 @@ pub(crate) fn type3_glyph_paint_bounds(
         f64::NEG_INFINITY,
         f64::NEG_INFINITY,
     ];
-    glyph_outline_program_observed(&outline, 0, |x, y| {
+    glyph_outline_program_observed(&outline, 0, GlyphBounds::Ink, |x, y| {
         let (x, y) = (serialized_real(x), serialized_real(y));
         bounds[0] = bounds[0].min(x);
         bounds[1] = bounds[1].min(y);
@@ -10522,7 +10522,27 @@ fn glyph_outline_program(
     outline: &RegisteredGlyphOutline,
     synthetic_bold_millionths: u32,
 ) -> (String, [f32; 4], f32) {
-    glyph_outline_program_observed(outline, synthetic_bold_millionths, |_, _| {})
+    glyph_outline_program_observed(
+        outline,
+        synthetic_bold_millionths,
+        GlyphBounds::Clip,
+        |_, _| {},
+    )
+}
+
+fn glyph_ink_bounds(outline: &RegisteredGlyphOutline, synthetic_bold_millionths: u32) -> [f32; 4] {
+    glyph_outline_program_observed(
+        outline,
+        synthetic_bold_millionths,
+        GlyphBounds::Ink,
+        |_, _| {},
+    )
+    .1
+}
+
+enum GlyphBounds {
+    Clip,
+    Ink,
 }
 
 const GLYPH_MITER_LIMIT: u8 = 4;
@@ -10591,6 +10611,7 @@ impl GlyphJoins {
 fn glyph_outline_program_observed(
     outline: &RegisteredGlyphOutline,
     synthetic_bold_millionths: u32,
+    bounds: GlyphBounds,
     mut point: impl FnMut(f32, f32),
 ) -> (String, [f32; 4], f32) {
     let scale = 1000.0 / f32::from(outline.units_per_em.max(1));
@@ -10612,8 +10633,16 @@ fn glyph_outline_program_observed(
     };
 
     let stroke_width = synthetic_bold_millionths as f32 / 1000.0;
+    let radius = stroke_width * 0.5;
+    // A Form can be reused at arbitrary transforms. Leave the full miter
+    // envelope for the reader's clip, including rasterization at its edges.
+    // Only the page-margin check needs to measure individual joins.
+    let (padding, join_radius) = match bounds {
+        GlyphBounds::Clip => (radius * f32::from(GLYPH_MITER_LIMIT), 0.0),
+        GlyphBounds::Ink => (radius, f64::from(radius)),
+    };
     let mut joins = GlyphJoins {
-        radius: f64::from(stroke_width) * 0.5,
+        radius: join_radius,
         tips: bbox,
         first: None,
         incoming: None,
@@ -10699,11 +10728,10 @@ fn glyph_outline_program_observed(
         bbox = [0.0; 4];
     }
     if stroke_width > 0.0 {
-        let radius = stroke_width * 0.5;
-        bbox[0] = (bbox[0] - radius).min(joins.tips[0]);
-        bbox[1] = (bbox[1] - radius).min(joins.tips[1]);
-        bbox[2] = (bbox[2] + radius).max(joins.tips[2]);
-        bbox[3] = (bbox[3] + radius).max(joins.tips[3]);
+        bbox[0] = (bbox[0] - padding).min(joins.tips[0]);
+        bbox[1] = (bbox[1] - padding).min(joins.tips[1]);
+        bbox[2] = (bbox[2] + padding).max(joins.tips[2]);
+        bbox[3] = (bbox[3] + padding).max(joins.tips[3]);
     }
     let width = f32::from(outline.advance) * scale;
     let mut program = String::new();
@@ -12519,9 +12547,11 @@ mod tests {
         };
         let (_, plain, advance) = glyph_outline_program(&triangle, 0);
         assert_eq!(plain, [100.0, -900.0, 700.0, 0.0]);
-        let (paint, bold, bold_advance) = glyph_outline_program(&triangle, 30_000);
+        let (paint, clip, bold_advance) = glyph_outline_program(&triangle, 30_000);
         assert!(paint.contains("0 j\n4 M\n30 w\n"));
         assert_eq!(advance, bold_advance);
+        assert_eq!(clip, [40.0, -960.0, 760.0, 60.0]);
+        let bold = glyph_ink_bounds(&triangle, 30_000);
         let tip = -900.0 - 15.0 * 10.0_f32.sqrt();
         assert!((bold[1] - tip).abs() < 0.001, "unexpected apex {bold:?}");
         assert_eq!(bold[3], 15.0);
@@ -12534,7 +12564,7 @@ mod tests {
             LineTo(700.0, 0.0),
             Close,
         ];
-        assert_eq!(glyph_outline_program(&reversed, 30_000).1, bold);
+        assert_eq!(glyph_ink_bounds(&reversed, 30_000), bold);
 
         // Both tangents differ from the chords. Degenerate controls at
         // the vertex must not hide the join or turn it into a bevel.
@@ -12545,15 +12575,15 @@ mod tests {
             GlyphOutlineCommand::CurveTo(400.0, 900.0, 500.0, 600.0, 800.0, 0.0),
             Close,
         ];
-        assert!((glyph_outline_program(&curved, 30_000).1[1] - tip).abs() < 0.001);
+        assert!((glyph_ink_bounds(&curved, 30_000)[1] - tip).abs() < 0.001);
     }
 
     #[test]
-    fn synthetic_bold_bounds_do_not_pad_every_edge_by_the_miter_limit() {
+    fn synthetic_bold_margin_bounds_do_not_pad_every_edge_by_the_miter_limit() {
         use GlyphOutlineCommand::{Close, CurveTo, LineTo, MoveTo, QuadTo};
 
-        // The same bounds drive the managed page-margin paint check. A
-        // rectangular stroke needs just one radius on all four sides.
+        // The managed page-margin paint check needs just one radius
+        // on all four sides of a rectangular stroke.
         let mut glyph = RegisteredGlyphOutline {
             units_per_em: 1000,
             advance: 800,
@@ -12566,7 +12596,7 @@ mod tests {
             ],
         };
         let expected = [45.0, -815.0, 715.0, 15.0];
-        assert_eq!(glyph_outline_program(&glyph, 30_000).1, expected);
+        assert_eq!(glyph_ink_bounds(&glyph, 30_000), expected);
         // Two curves meet at an apex too sharp for a four-radius miter.
         // Repeated control points and an explicit closing line are legal.
         glyph.commands = vec![
@@ -12576,7 +12606,7 @@ mod tests {
             LineTo(60.0, 0.0),
             Close,
         ];
-        assert_eq!(glyph_outline_program(&glyph, 30_000).1[1], expected[1]);
+        assert_eq!(glyph_ink_bounds(&glyph, 30_000)[1], expected[1]);
     }
 
     #[test]
@@ -12593,6 +12623,10 @@ mod tests {
             i32::from(registry.glyph_advance(&inter_name, glyph_id)),
             1000,
         );
+        let outline = registry
+            .glyph_outline_for_id(&inter_name, glyph_id)
+            .expect("outline for A");
+        let (_, [left, top, right, bottom], _) = glyph_outline_program(&outline, 0);
         let doc = one_page_document(vec![
             Command::SetFontName(inter_name),
             Command::SetFontSize(Pt::from_f32(21.0)),
@@ -12618,6 +12652,17 @@ mod tests {
         assert!(!pdf.contains("/Subtype /Type3"));
         assert_eq!(count_token(&bytes, b"/Subtype /Form"), 1);
         assert!(pdf.contains("31.238 w"));
+        // A reusable clip must leave room for the full miter limit even
+        // when a PDF reader rasterizes a transformed instance of the Form.
+        let pad = 4.0 * (31.238 / 2.0);
+        let clip = format!(
+            "/Subtype /Form /BBox [{} {} {} {}]",
+            fmt(left - pad),
+            fmt(top - pad),
+            fmt(right + pad),
+            fmt(bottom + pad)
+        );
+        assert!(pdf.contains(&clip), "missing glyph clip {clip}");
         assert!(pdf.contains("B\n"));
         assert_eq!(count_token(&content, b" Tj"), 0);
         assert_eq!(count_token(&content, b"/GlyphPaint1 Do"), 3);
