@@ -34156,10 +34156,7 @@ impl ContainerFlowable {
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
         if let BackgroundPaint::LinearGradient {
-            angle_deg,
-            stops,
-            stop_positions,
-            ..
+            angle_deg, stops, ..
         } = paint
         {
             if stops.len() >= 2 {
@@ -34171,11 +34168,6 @@ impl ContainerFlowable {
                     * 0.5;
                 let center_x = source_width.to_f32() * 0.5;
                 let center_y = source_height.to_f32() * 0.5;
-                let stops = Self::resolve_gradient_stop_positions(
-                    stops,
-                    stop_positions.as_deref(),
-                    projection * 2.0,
-                );
                 let mapped_center_x = dest_x.to_f32() + (center_x - source_x.to_f32()) * scale_x;
                 let mapped_center_y = dest_y.to_f32() + (center_y - source_y.to_f32()) * scale_y;
                 // A non-uniform nine-slice scale transforms a gradient's normal as
@@ -34193,7 +34185,7 @@ impl ContainerFlowable {
                         y0: mapped_center_y - half_y,
                         x1: mapped_center_x + half_x,
                         y1: mapped_center_y + half_y,
-                        stops,
+                        stops: stops.clone(),
                     });
                 }
             }
@@ -34560,7 +34552,28 @@ impl ContainerFlowable {
             }
             _ => source.clone(),
         };
-        let paint = self.filtered_background_paint(&render_source);
+        let mut paint = self.filtered_background_paint(&render_source);
+        if let BackgroundPaint::LinearGradient {
+            angle_deg,
+            stops,
+            stop_positions,
+            repeat,
+        } = &mut paint
+        {
+            // Resolve the gradient once in source coordinates. The slices keep
+            // the same color boundaries when border-image-repeat scales or
+            // tiles each edge independently.
+            let angle = angle_deg.to_radians();
+            let extent = source_width.to_f32() * angle.sin().abs()
+                + source_height.to_f32() * angle.cos().abs();
+            if let Some(positions) = stop_positions.take() {
+                *stops = Self::resolve_gradient_stop_positions(stops, Some(&positions), extent);
+            }
+            if *repeat != GradientRepeat::None {
+                *stops = Self::expanded_repeating_gradient_stops(stops, *repeat, extent);
+                *repeat = GradientRepeat::None;
+            }
+        }
         let raster_patches = match &paint {
             BackgroundPaint::Image { source } => Self::border_image_raster_patches(
                 source,
@@ -35509,6 +35522,22 @@ impl ContainerFlowable {
         )
     }
 
+    fn clip_sliced_decoration_band(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
+        // Fills and solid borders already end at their own inline edges. A
+        // second antialiased edge there multiplies coverage in a filter mask.
+        // Clip only the block-axis slice, keeping the full horizontal extent
+        // even for a box that starts or ends outside the page.
+        // Ordinary PDF paths retain their exact vector viewport.
+        let (x, width) = if canvas.is_filter_source() {
+            let left = x.min(Pt::ZERO);
+            let right = (x + width).max(canvas.page_size().width);
+            (left, right - left)
+        } else {
+            (x, width)
+        };
+        Self::clip_sliced_decoration_fragment(canvas, x, y, width, height);
+    }
+
     fn clip_sliced_decoration_fragment(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
         // At a nonzero fragmentainer block-start, PDF and Chromium assign an
         // exactly coincident raster row to opposite sides of the clip. Retire
@@ -35796,6 +35825,7 @@ impl ContainerFlowable {
         origin: BackgroundBox,
         clip: BackgroundClipBox,
         scroll_content_height: Pt,
+        fragment_y: Option<(Pt, Pt)>,
     ) {
         if matches!(paint, BackgroundPaint::None) {
             return;
@@ -35893,6 +35923,18 @@ impl ContainerFlowable {
             }
             _ => None,
         };
+        // A sliced box positions a single image against the unbroken box.
+        // Avoid copying its paths into every page behind the fragment clip.
+        // Use the actual path extent so a straddling image survives on both.
+        if repeat.x == BackgroundRepeatMode::NoRepeat && repeat.y == BackgroundRepeatMode::NoRepeat
+        {
+            if let (Some((top, bottom)), Some(items)) = (fragment_y, compiled_svg.as_deref()) {
+                let tile_y = origin_y + Pt::from_f32(tile_y_positions[0]);
+                if svg::paths_outside_vertical_slice(items, top - tile_y, bottom - tile_y) {
+                    return;
+                }
+            }
+        }
 
         // Chromium virtualizes `space`/`round` backgrounds into a 72-DPI tiling
         // surface before emitting its PDF. Do the same once for the complete
@@ -38238,7 +38280,7 @@ impl Flowable for ContainerFlowable {
                     )
                 })
                 .unwrap_or((page_size, x, y));
-            let mut temp = Canvas::new(filter_form_size);
+            let mut temp = Canvas::new_filter_source(filter_form_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, source_x, source_y, avail_width, avail_height);
             let doc = temp.finish();
@@ -38572,6 +38614,7 @@ impl Flowable for ContainerFlowable {
                         origin,
                         clip,
                         content_height,
+                        None,
                     );
                     let commands = mask_canvas
                         .finish()
@@ -38919,7 +38962,7 @@ impl Flowable for ContainerFlowable {
                 let clips_virtual_background = slice_decoration.is_some();
                 if clips_virtual_background {
                     canvas.save_state();
-                    Self::clip_sliced_decoration_fragment(
+                    Self::clip_sliced_decoration_band(
                         canvas,
                         border_box_x,
                         border_box_y,
@@ -39040,6 +39083,7 @@ impl Flowable for ContainerFlowable {
                 origin,
                 clip,
                 cache.flow_content_height,
+                slice_decoration.map(|_| (border_box_y, border_box_y + border_box_height)),
             );
             if slice_decoration.is_some() {
                 canvas.restore_state();
@@ -39104,7 +39148,14 @@ impl Flowable for ContainerFlowable {
             let clips_virtual_border = slice_decoration.is_some();
             if clips_virtual_border {
                 canvas.save_state();
-                Self::clip_sliced_decoration_fragment(
+                let clip = if self.state.border_styles.is_uniform()
+                    && self.state.border_styles.top == OutlineLineStyle::Solid
+                {
+                    Self::clip_sliced_decoration_band
+                } else {
+                    Self::clip_sliced_decoration_fragment
+                };
+                clip(
                     canvas,
                     border_box_x,
                     border_box_y,
@@ -44572,6 +44623,29 @@ mod grid_and_transform_regression_tests {
             .filter(|command| matches!(command, Command::CurveTo { .. }))
             .count();
         assert!(curves >= 2, "both retained top corners should be curved");
+    }
+
+    #[test]
+    fn sliced_fill_only_relaxes_inline_clipping_inside_a_filter_source() {
+        let size = Size {
+            width: Pt::from_i32(90),
+            height: Pt::from_i32(60),
+        };
+        let x = Pt::from_f32(11.25);
+        let width = Pt::from_f32(65.25);
+        for (mut canvas, left, span) in [
+            (Canvas::new(size), x, width),
+            (Canvas::new_filter_source(size), Pt::ZERO, size.width),
+        ] {
+            let y = Pt::from_i32(8);
+            let height = Pt::from_i32(40);
+            ContainerFlowable::clip_sliced_decoration_band(&mut canvas, x, y, width, height);
+            assert!(matches!(
+                canvas.finish().pages[0].commands.as_slice(),
+                [Command::ClipRect { x: a, y: b, width: w, height: h }]
+                    if (*a, *b, *w, *h) == (left, y, span, height)
+            ));
+        }
     }
 
     #[test]
