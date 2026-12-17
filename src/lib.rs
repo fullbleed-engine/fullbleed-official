@@ -10320,19 +10320,7 @@ fn with_page_margin_boxes(
                 canvas.draw_form(x, y, element.width, element.height, element.resource_id);
             }
             if let Some(paragraph) = item.paragraph {
-                let text_size = paragraph.wrap(content_rect.width, content_rect.height);
-                // CSS page-margin boxes use `vertical-align: middle` by
-                // default. Oversized line boxes therefore overflow equally
-                // above and below the margin area instead of being pinned to
-                // its top edge.
-                let y = content_rect.y + (content_rect.height - text_size.height) / 2;
-                paragraph.draw(
-                    canvas,
-                    content_rect.x,
-                    y,
-                    content_rect.width,
-                    content_rect.height,
-                );
+                paragraph.draw_in_page_margin(canvas, content_rect);
             }
             canvas.end_marked_content();
             canvas.restore_state();
@@ -14911,6 +14899,46 @@ mod tests {
             ["L", "M", "R"]
         );
         assert!(draws[0].1 < draws[1].1 && draws[1].1 < draws[2].1);
+    }
+
+    #[test]
+    fn centered_page_margin_lines_preserve_both_overflow_and_extra_space() {
+        let engine = FullBleed::builder()
+            .register_font_file(repo_font_path("NotoSans-Regular.ttf"))
+            .build()
+            .expect("engine with bundled font");
+        let document = engine
+            .render_to_document(
+                "<html><body>BODY</body></html>",
+                r#"
+                    @page { size: 440px 360px; margin: 26px 0 34px;
+                        @top-left { content: "TOP" }
+                        @bottom-left { content: "END" counter(page) }
+                    }
+                    * { margin: 0 }
+                    html { font: 20px/30px 'Noto Sans' }
+                "#,
+            )
+            .expect("render centered margin labels");
+        assert_eq!(document.pages.len(), 1);
+        // The 30px line overflows by 2px on each side at the top and has
+        // 2px spare on each side at the bottom. Keep the 22.5px offset.
+        let mut labels = Vec::new();
+        for command in &document.pages[0].commands {
+            if let Command::DrawString { text, y, .. } = command {
+                if text == "TOP" || text == "END1" {
+                    labels.push((text.as_str(), *y + Pt::from_f32(15.0)));
+                }
+            }
+        }
+        labels.sort_by_key(|(_, y)| y.to_milli_i64());
+        assert_eq!(
+            labels,
+            [
+                ("TOP", Pt::from_f32(15.375)),
+                ("END1", Pt::from_f32(262.875)),
+            ]
+        );
     }
 
     #[test]
