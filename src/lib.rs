@@ -10002,7 +10002,7 @@ struct ResolvedPageMarginBox {
     align: flowable::TextAlign,
     width: Option<Pt>,
     background: Option<(Color, f32)>,
-    paragraph: Option<Paragraph>,
+    paragraph: Option<flowable::CssLineBoxFlowable>,
     running: Vec<ResolvedMarginRunning>,
 }
 
@@ -10204,7 +10204,8 @@ fn with_page_margin_boxes(
                             Paragraph::new(text)
                                 .with_style(text_style.clone())
                                 .with_align(*align)
-                                .with_font_registry(Some(font_registry.clone())),
+                                .with_font_registry(Some(font_registry.clone()))
+                                .into_css_block_line(),
                         )
                     };
                 let layout = context.managed_margin_layout(child, source.clone());
@@ -10238,7 +10239,8 @@ fn with_page_margin_boxes(
                     Paragraph::new(text)
                         .with_style(text_style.clone())
                         .with_align(*align)
-                        .with_font_registry(Some(font_registry.clone())),
+                        .with_font_registry(Some(font_registry.clone()))
+                        .into_css_block_line(),
                 );
             }
             if empty_container
@@ -14909,6 +14911,57 @@ mod tests {
             ["L", "M", "R"]
         );
         assert!(draws[0].1 < draws[1].1 && draws[1].1 < draws[2].1);
+    }
+
+    #[test]
+    fn generated_block_and_margin_labels_share_the_body_text_baseline() {
+        let engine = FullBleed::builder()
+            .register_font_file(repo_font_path("NotoSans-Regular.ttf"))
+            .build()
+            .expect("engine with bundled font");
+        let document = engine
+            .render_to_document(
+                r#"<html><body><div data-title="TOP">PLAIN</div>
+                    <div class="before"></div><div class="after"></div>
+                    <table><tr><td><div class="cell"></div></td></tr></table>
+                </body></html>"#,
+                r#"
+                    @page { size: 440px 360px; margin: 30px 0;
+                        @top-left { content: string(title, start); }
+                        @bottom-left { content: "END" counter(page); }
+                    }
+                    * { margin: 0; padding: 0; border: 0 }
+                    html { font: 20px/30px 'Noto Sans' }
+                    [data-title] { string-set: title attr(data-title) }
+                    .before::before { display: block; content: 'BEFORE' }
+                    .after::after { display: block; content: 'AFTER'; background: yellow }
+                    table { border-collapse: collapse; width: 260px }
+                    td { vertical-align: top }
+                    .cell::before { display: block; content: 'CELL'; background: green }
+                "#,
+            )
+            .expect("render generated labels");
+        assert_eq!(document.pages.len(), 1);
+        // At 20px the registered face leaves an odd number of CSS pixels of
+        // leading. Paint each label at the same offset in its 30px line box.
+        let mut labels = Vec::new();
+        for command in &document.pages[0].commands {
+            if let Command::DrawString { text, y, .. } = command {
+                labels.push((text.as_str(), *y + Pt::from_f32(15.0)));
+            }
+        }
+        labels.sort_by_key(|(_, y)| y.to_milli_i64());
+        assert_eq!(
+            labels,
+            [
+                ("TOP", Pt::from_f32(16.5)),
+                ("PLAIN", Pt::from_f32(39.0)),
+                ("BEFORE", Pt::from_f32(61.5)),
+                ("AFTER", Pt::from_f32(84.0)),
+                ("CELL", Pt::from_f32(106.5)),
+                ("END1", Pt::from_f32(264.0)),
+            ]
+        );
     }
 
     #[test]
