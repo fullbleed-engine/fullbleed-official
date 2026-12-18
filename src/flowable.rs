@@ -686,20 +686,23 @@ impl CalcLength {
 }
 
 impl LengthSpec {
+    pub(crate) fn has_percentage_component(self) -> bool {
+        match self {
+            LengthSpec::Percent(value) => value.abs() > f32::EPSILON,
+            LengthSpec::Calc(value) => value.percent.abs() > f32::EPSILON,
+            LengthSpec::Clamped(value) => value.value.percent.abs() > f32::EPSILON,
+            LengthSpec::FontRelative(value) => value.base.percent.abs() > f32::EPSILON,
+            _ => false,
+        }
+    }
+
     fn resolve_inline_percentage_component(
         self,
         percentage_basis: Pt,
         font_size: Pt,
         root_font_size: Pt,
     ) -> Self {
-        let has_percentage = match self {
-            LengthSpec::Percent(value) => value.abs() > f32::EPSILON,
-            LengthSpec::Calc(value) => value.percent.abs() > f32::EPSILON,
-            LengthSpec::Clamped(value) => value.value.percent.abs() > f32::EPSILON,
-            LengthSpec::FontRelative(value) => value.base.percent.abs() > f32::EPSILON,
-            _ => false,
-        };
-        if has_percentage {
+        if self.has_percentage_component() {
             LengthSpec::Absolute(self.resolve_width(percentage_basis, font_size, root_font_size))
         } else {
             self
@@ -2741,6 +2744,12 @@ pub trait Flowable: FlowableClone + Send + Sync {
     // Some flowables (for example relative-position wrappers) need containing-block
     // draw-space dimensions rather than the child's own wrapped height.
     fn prefers_containing_block_draw_space(&self) -> bool {
+        false
+    }
+
+    /// An inline box with an authored percentage width needs its parent's
+    /// inline size again at paint time. Its measured width remains its advance.
+    fn uses_parent_content_width(&self) -> bool {
         false
     }
 
@@ -10765,6 +10774,10 @@ impl Flowable for CssLineBoxFlowable {
         self.child.has_replaced_descendant()
     }
 
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
+    }
+
     fn is_monolithic_replaced(&self) -> bool {
         self.child.is_monolithic_replaced()
     }
@@ -11003,6 +11016,10 @@ impl Flowable for CssPixelHeightFlowable {
 
     fn has_replaced_descendant(&self) -> bool {
         self.child.has_replaced_descendant()
+    }
+
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
     }
 
     fn is_monolithic_replaced(&self) -> bool {
@@ -19900,6 +19917,10 @@ impl Flowable for InlineBackgroundFlowable {
         self.child.has_replaced_descendant()
     }
 
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
+    }
+
     fn is_monolithic_replaced(&self) -> bool {
         self.child.is_monolithic_replaced()
     }
@@ -21351,7 +21372,11 @@ impl Flowable for InlineBlockLayoutFlowable {
                     .and_then(|run| run_origins.get(&run))
                     .copied();
                 let previous_origin = canvas.replace_inline_text_paint_origin(run_origin);
-                let item_width = item.size.width.min(avail_width);
+                let item_width = if child.uses_parent_content_width() {
+                    avail_width
+                } else {
+                    item.size.width.min(avail_width)
+                };
                 let item_height = if child.uses_parent_content_height() {
                     avail_height
                 } else {
@@ -40125,6 +40150,10 @@ impl Flowable for ContainerFlowable {
             || matches!(self.state.height, LengthSpec::Calc(calc) if calc.percent != 0.0)
     }
 
+    fn uses_parent_content_width(&self) -> bool {
+        self.state.width.has_percentage_component()
+    }
+
     fn pagination(&self) -> Pagination {
         let mut pagination = self.state.pagination;
         if pagination.page_name.is_none() {
@@ -41899,6 +41928,10 @@ impl Flowable for MetaFlowable {
         self.child.has_replaced_descendant()
     }
 
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
+    }
+
     fn is_monolithic_replaced(&self) -> bool {
         self.child.is_monolithic_replaced()
     }
@@ -42552,19 +42585,21 @@ impl Flowable for AbsolutePositionedFlowable {
     }
 
     fn draw(&self, canvas: &mut Canvas, x: Pt, y: Pt, _avail_width: Pt, _avail_height: Pt) {
-        let (containing_x, containing_y, containing_width, containing_height) =
-            if !self.fixed_positioned {
-                canvas.current_abs_containing_block().map(|rect| {
-                    (
-                        rect.x,
-                        rect.y,
-                        rect.width.max(Pt::ZERO),
-                        rect.height.max(Pt::ZERO),
-                    )
-                })
-            } else {
-                None
-            }
+        let fixed_area = canvas.css_page_area().filter(|_| self.fixed_positioned);
+        let containing_block = if self.fixed_positioned {
+            fixed_area
+        } else {
+            canvas.current_abs_containing_block()
+        };
+        let (containing_x, containing_y, containing_width, containing_height) = containing_block
+            .map(|rect| {
+                (
+                    rect.x,
+                    rect.y,
+                    rect.width.max(Pt::ZERO),
+                    rect.height.max(Pt::ZERO),
+                )
+            })
             .unwrap_or_else(|| {
                 let page = canvas.page_size();
                 (
@@ -42678,7 +42713,19 @@ impl Flowable for AbsolutePositionedFlowable {
             avail_w_for_child
         };
 
-        let size = self.child.wrap(target_w, avail_h_for_child);
+        // A CSS box retains its own authored width and height. Resolve the
+        // outer size for right/bottom anchoring, but give the child the
+        // original percentage basis at both measurement and paint time.
+        let width_basis = fixed_area
+            .filter(|_| self.width_spec.has_percentage_component())
+            .map(|area| area.width);
+        let height_basis = fixed_area
+            .filter(|_| self.height_spec.has_percentage_component())
+            .map(|area| area.height);
+        let size = self.child.wrap(
+            width_basis.unwrap_or(target_w),
+            height_basis.unwrap_or(avail_h_for_child),
+        );
 
         let child_w = if let Some(explicit_w) = explicit_w {
             explicit_w.max(Pt::ZERO)
@@ -42724,10 +42771,12 @@ impl Flowable for AbsolutePositionedFlowable {
             y
         };
 
+        let draw_width = width_basis.unwrap_or(child_w);
+        let draw_height = height_basis.unwrap_or(child_h);
         if stretch_h {
-            draw_child.draw_stretched(canvas, child_x, child_y, child_w, child_h);
+            draw_child.draw_stretched(canvas, child_x, child_y, draw_width, draw_height);
         } else {
-            draw_child.draw(canvas, child_x, child_y, child_w, child_h);
+            draw_child.draw(canvas, child_x, child_y, draw_width, draw_height);
         }
     }
 
@@ -42829,6 +42878,10 @@ impl Flowable for RelativePositionedFlowable {
 
     fn has_replaced_descendant(&self) -> bool {
         self.child.has_replaced_descendant()
+    }
+
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
     }
 
     fn is_monolithic_replaced(&self) -> bool {

@@ -500,13 +500,21 @@ impl DocTemplate {
                 }
                 let page_size = canvas.page_size();
                 for overlay in overlays {
-                    overlay.draw(
-                        canvas,
-                        Pt::ZERO,
-                        Pt::ZERO,
-                        page_size.width,
-                        page_size.height,
-                    );
+                    // Supply the static origin for axes with two auto insets.
+                    if let Some(area) = canvas
+                        .css_page_area()
+                        .filter(|_| overlay.is_fixed_positioned())
+                    {
+                        overlay.draw(canvas, area.x, area.y, area.width, area.height);
+                    } else {
+                        overlay.draw(
+                            canvas,
+                            Pt::ZERO,
+                            Pt::ZERO,
+                            page_size.width,
+                            page_size.height,
+                        );
+                    }
                     *page_flowables += 1;
                 }
             };

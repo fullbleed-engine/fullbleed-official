@@ -635,6 +635,9 @@ pub struct Canvas {
     current_mcid: u32,
     // Nearest positioned-ancestor containing block stack for out-of-flow absolute placement.
     abs_containing_block_stack: Vec<Rect>,
+    // CSS fixed positioning uses the selected page's area, including when
+    // painting overlays before the first frame or after the last one.
+    css_page_area: Option<Rect>,
     // Raster effects are compositor layers. A normal container can defer a
     // child's completed layer until its vector content has been emitted while
     // keeping the layer inside the container's clip/opacity/transform state.
@@ -748,6 +751,7 @@ impl Canvas {
             },
             current_mcid: 0,
             abs_containing_block_stack: Vec::new(),
+            css_page_area: None,
             compositor_scopes: Vec::new(),
             fragmentainer_stack: Vec::new(),
             filter_source: false,
@@ -779,11 +783,20 @@ impl Canvas {
         self.page_size
     }
 
+    pub(crate) fn set_css_page_area(&mut self, area: Rect) {
+        self.css_page_area = Some(area);
+    }
+
+    pub(crate) fn css_page_area(&self) -> Option<Rect> {
+        self.css_page_area
+    }
+
     /// Select the physical size for the current page. The metadata is ignored
     /// by layout/raster consumers and consumed by the PDF emitter when a
     /// document mixes default and named-page geometries.
     pub fn set_page_size(&mut self, page_size: Size) {
         self.page_size = page_size.quantized();
+        self.css_page_area = None;
         self.current.commands.push(Command::Meta {
             key: META_PAGE_SIZE_KEY.to_string(),
             value: format!(
@@ -1877,6 +1890,7 @@ impl Canvas {
         let mut current = std::mem::replace(&mut self.current, Page::new());
         current.commands = crate::inline_opacity::resolve(current.commands, self.page_size);
         self.pages.push(current);
+        self.css_page_area = None;
         self.state_stack.clear();
         self.current_state = GraphicsState {
             fill_color: Color::BLACK,

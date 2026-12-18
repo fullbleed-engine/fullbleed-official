@@ -8058,18 +8058,17 @@ mod tests {
 
     #[test]
     fn percentage_length_components_request_child_paint_snapping() {
-        assert!(length_has_percentage_component(LengthSpec::Percent(0.05)));
-        assert!(length_has_percentage_component(LengthSpec::Calc(
-            CalcLength {
+        assert!(LengthSpec::Percent(0.05).has_percentage_component());
+        assert!(
+            LengthSpec::Calc(CalcLength {
                 abs: Pt::from_f32(2.0),
                 percent: 0.05,
                 em: 0.0,
                 rem: 0.0,
-            }
-        )));
-        assert!(!length_has_percentage_component(LengthSpec::Absolute(
-            Pt::from_f32(3.5)
-        )));
+            })
+            .has_percentage_component()
+        );
+        assert!(!LengthSpec::Absolute(Pt::from_f32(3.5)).has_percentage_component());
     }
 
     fn resolved_clip_path_from_html(html: &str, css: &str) -> ClipPathShapeSpec {
@@ -12892,16 +12891,6 @@ fn normal_flow_container_width(style: &ComputedStyle) -> LengthSpec {
     }
 }
 
-fn length_has_percentage_component(length: LengthSpec) -> bool {
-    match length {
-        LengthSpec::Percent(value) => value.abs() > f32::EPSILON,
-        LengthSpec::Calc(value) => value.percent.abs() > f32::EPSILON,
-        LengthSpec::Clamped(value) => value.value.percent.abs() > f32::EPSILON,
-        LengthSpec::FontRelative(value) => value.base.percent.abs() > f32::EPSILON,
-        _ => false,
-    }
-}
-
 fn compiled_multicol_run(
     children: Vec<Box<dyn Flowable>>,
     style: &ComputedStyle,
@@ -13079,7 +13068,7 @@ fn container_flowable_with_role_options(
         flowables = compile_multicol_child_stream(flowables, style, options.clone());
     }
     if matches!(style.writing_mode, WritingModeMode::HorizontalTb)
-        && length_has_percentage_component(style.padding.left)
+        && style.padding.left.has_percentage_component()
     {
         // LayoutNG retains the fractional content origin created by percentage
         // padding, but snaps each in-flow child's painted border box to CSS
