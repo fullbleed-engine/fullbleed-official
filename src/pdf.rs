@@ -6149,7 +6149,11 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             );
         }
 
-        let stream_start = self.alloc_ids(glyphs.len() + 1);
+        // Distinct character codes can select the same glyph, e.g. in an
+        // all-caps font. Keep each code in the encoding and ToUnicode map,
+        // but write a single CharProcs entry and stream per glyph name.
+        let mut pending: BTreeSet<_> = glyphs.iter().map(|g| g.1).collect();
+        let stream_start = self.alloc_ids(pending.len() + 1);
         let notdef_id = stream_start;
         self.write_stream_object_bytes(notdef_id, "", b"0 0 d0\n")?;
 
@@ -6162,11 +6166,13 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,
         ];
-        for (index, &(code, glyph_id, ref program, bbox, width)) in glyphs.iter().enumerate() {
-            let object_id = stream_start + index + 1;
-            self.write_stream_object_bytes(object_id, "", program.as_bytes())?;
+        for &(code, glyph_id, ref program, bbox, width) in &glyphs {
             let glyph_name = format!("g{:04X}", glyph_id);
-            char_procs.push(format!("/{} {} 0 R", glyph_name, object_id));
+            if pending.remove(&glyph_id) {
+                let object_id = stream_start + char_procs.len();
+                self.write_stream_object_bytes(object_id, "", program.as_bytes())?;
+                char_procs.push(format!("/{} {} 0 R", glyph_name, object_id));
+            }
             differences.push(code.to_string());
             differences.push(format!("/{}", glyph_name));
             widths_by_code.insert(code, width);

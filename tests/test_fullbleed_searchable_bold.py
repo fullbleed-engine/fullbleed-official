@@ -110,3 +110,30 @@ def test_tagging_keeps_the_same_visible_text_and_searchable_heading(tmp_path):
             with closing(rendered.render(scale=2)) as bitmap:
                 images.append(bitmap.to_pil().convert("RGB").tobytes())
     assert len(set(images)) == 1
+
+
+def test_two_characters_can_share_one_bold_outline(tmp_path):
+    from fontTools.ttLib import TTFont
+
+    # Emulate an all-caps font that maps both cases to the same glyph.
+    font = resources.files("fullbleed_assets").joinpath("fonts/NotoSans-Regular.ttf")
+    caps = tmp_path / "caps.ttf"
+    with TTFont(str(font), recalcTimestamp=False) as face:
+        for table in face["cmap"].tables:
+            if table.isUnicode() and ord("A") in table.cmap:
+                table.cmap[ord("a")] = table.cmap[ord("A")]
+        face.save(caps)
+
+    engine = fullbleed.PdfEngine(font_files=[str(caps)])
+    pdf = bytes(engine.render_pdf("<h1>Aa</h1>", "body { font-family: 'Noto Sans' }"))
+    [page] = PdfReader(BytesIO(pdf), strict=True).pages
+    assert page.extract_text().strip() == "Aa"
+    fonts = page["/Resources"]["/Font"]
+    [bold] = [f.get_object() for f in fonts.values() if f.get_object()["/Subtype"] == "/Type3"]
+    assert len(bold["/CharProcs"]) == 2  # .notdef and the shared glyph
+    a, upper, b, lower = bold["/Encoding"]["/Differences"]
+    assert (a, b) == (ord("A"), ord("a")) and upper == lower
+    path = tmp_path / "caps.pdf"
+    path.write_bytes(pdf)
+    report = fullbleed.extract_pdf_page_texts(str(path))
+    assert report["ok"] and report["pages"][0]["text"].strip() == "Aa"
