@@ -4300,6 +4300,9 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let mut current_text_rendering_mode = 0u8;
         let mut graphics_state_stack: Vec<(Pt, String, Color, u8)> = Vec::new();
         let mut emitted_paired_text = false;
+        // Inline opacity moves page text into an isolated form. It must
+        // retain the same font and selection bounds at every opacity.
+        let page_text = page_index.is_some() || crate::inline_opacity::shares_group_scope(commands);
         let mut tag_stack: Vec<usize> = Vec::new();
         let mut link_scope_stack: Vec<(usize, usize)> = Vec::new();
         let content_stream = form_context
@@ -4975,16 +4978,16 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     let synthetic_bold_millionths =
                         synthetic_bold_ratio_millionths(*stroke_width, current_font_size);
                     // CSS pairs paint-only outlines with a searchable text run.
-                    // A simple horizontal run can instead carry its own text.
-                    // Tagging must leave visible glyphs unchanged. Preserve
-                    // the original pair in forms and print/archive profiles.
+                    // Eligible runs can instead carry their own text. Preserve
+                    // the original pair in standalone untagged forms and
+                    // print/archive profiles.
                     // Compiled-flow substitutions must still reach DrawString.
                     if current_text_rendering_mode == 0
                         && matches!(self.options.pdf_profile,
                             PdfProfile::None | PdfProfile::Tagged | PdfProfile::PdfUa1 | PdfProfile::PdfUa2)
                         && self.options.unicode_support
                         && self.options.shape_text
-                        && page_index.is_some()
+                        && page_text
                         && !compiled_flow_overrides
                             .get(next_override)
                             .is_some_and(|slot| slot.command <= command_index + 4)

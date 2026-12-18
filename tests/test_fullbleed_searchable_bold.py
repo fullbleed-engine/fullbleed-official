@@ -200,3 +200,28 @@ def test_shared_bold_face_preserves_distinct_ligatures(profile):
     cmap = bold["/ToUnicode"].get_data()
     for letters in (b"006600660069", b"0066006C", b"00660066"):
         assert cmap.count(b"<" + letters + b">") == 1
+
+
+@pytest.mark.parametrize("profile", ["none", "tagged", "pdfua1", "pdfua2"])
+def test_inline_opacity_preserves_bold_ligature_selection(profile):
+    engine = _engine(profile)
+    html = "<p><span><span>office</span></span></p>"
+    css = CSS + "p { font-style: italic }"
+    placements = []
+    inks = []
+    for opacity in (1, 0.5, 0):
+        pdf = bytes(engine.render_pdf(html, css + f"span {{ opacity: {opacity} }}"))
+        [page] = PdfReader(BytesIO(pdf), strict=True).pages
+        assert page.extract_text().strip() == "office"
+        with pdfium.PdfDocument(pdf) as doc, closing(doc[0]) as rendered:
+            with closing(rendered.get_textpage()) as tp:
+                assert tp.get_text_bounded().strip() == "office"
+                placements.append([tuple(tp.get_charbox(i)) for i in range(tp.count_chars())])
+            with closing(rendered.render(scale=2)) as bitmap:
+                inks.append(_ink(bitmap.to_pil()))
+    # PDFium composes another floating-point transform for each nested form.
+    for actual in placements[1:]:
+        assert len(actual) == len(placements[0])
+        for box, control in zip(actual, placements[0]):
+            assert box == pytest.approx(control, abs=0.001)
+    assert inks[0] > inks[1] > inks[2] == 0

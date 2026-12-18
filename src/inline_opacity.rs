@@ -13,7 +13,13 @@ use crate::types::{Pt, Size};
 pub(crate) const BEGIN: &str = "__fb_inline_opacity_begin";
 pub(crate) const END: &str = "__fb_inline_opacity_end";
 pub(crate) const GROUP_SOURCE: &str = "__fb_inline_group_source";
-pub(crate) const SHARE_GROUP_SCOPE: &str = "__fb_inline_group_scope";
+const SHARE_GROUP_SCOPE: &str = "__fb_inline_group_scope";
+
+/// These fragments are parent text moved to a form solely for compositing.
+pub(crate) fn shares_group_scope(commands: &[Command]) -> bool {
+    matches!(commands.first(), Some(Command::Meta { key, value })
+        if key == SHARE_GROUP_SCOPE && value == "parent")
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InlineOpacity {
