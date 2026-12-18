@@ -199,6 +199,7 @@ fn emit_compiled_text_constraint(
     word_spacing: Pt,
     css_pixel_snap_metrics: bool,
     align: TextAlign,
+    shaped_alignment: bool,
 ) {
     if !compiled_flow_capture_enabled() {
         return;
@@ -212,10 +213,11 @@ fn emit_compiled_text_constraint(
         TextAlign::Right => 'r',
         TextAlign::Justify => 'j',
     };
+    let suffix = if shaped_alignment { ":shaped" } else { "" };
     canvas.meta(
         META_COMPILED_TEXT_CONSTRAINT_KEY,
         format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}:{align}",
+            "{}:{}:{}:{}:{}:{}:{}:{}:{align}{suffix}",
             origin_x.to_milli_i64(),
             position_max_width.max(Pt::ZERO).to_milli_i64(),
             position_width.max(Pt::ZERO).to_milli_i64(),
@@ -681,20 +683,23 @@ impl CalcLength {
 }
 
 impl LengthSpec {
+    pub(crate) fn has_percentage_component(self) -> bool {
+        match self {
+            LengthSpec::Percent(value) => value.abs() > f32::EPSILON,
+            LengthSpec::Calc(value) => value.percent.abs() > f32::EPSILON,
+            LengthSpec::Clamped(value) => value.value.percent.abs() > f32::EPSILON,
+            LengthSpec::FontRelative(value) => value.base.percent.abs() > f32::EPSILON,
+            _ => false,
+        }
+    }
+
     fn resolve_inline_percentage_component(
         self,
         percentage_basis: Pt,
         font_size: Pt,
         root_font_size: Pt,
     ) -> Self {
-        let has_percentage = match self {
-            LengthSpec::Percent(value) => value.abs() > f32::EPSILON,
-            LengthSpec::Calc(value) => value.percent.abs() > f32::EPSILON,
-            LengthSpec::Clamped(value) => value.value.percent.abs() > f32::EPSILON,
-            LengthSpec::FontRelative(value) => value.base.percent.abs() > f32::EPSILON,
-            _ => false,
-        };
-        if has_percentage {
+        if self.has_percentage_component() {
             LengthSpec::Absolute(self.resolve_width(percentage_basis, font_size, root_font_size))
         } else {
             self
@@ -2671,6 +2676,12 @@ pub trait Flowable: FlowableClone + Send + Sync {
         false
     }
 
+    /// An inline box with an authored percentage width needs its parent's
+    /// inline size again at paint time. Its measured width remains its advance.
+    fn uses_parent_content_width(&self) -> bool {
+        false
+    }
+
     /// Flex/grid layout consumes the used content-box cross size even when that
     /// size comes from a min/max constraint rather than an authored height.
     fn uses_parent_content_height(&self) -> bool {
@@ -3413,6 +3424,40 @@ fn text_baseline_for_line(
     text_baseline_with_descent_snap(style, font_registry, line_height, true).baseline
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FractionalPaintBaseline {
+    layout: Pt,
+    paint: Pt,
+}
+
+// Preserve the original font-box metrics for marker alignment, absolute
+// positioning and line layout. Only the final paint of an ordinary CSS
+// text line splits positive leading on the rounded registered font box.
+pub(crate) fn css_fractional_paint_baseline(
+    style: &TextStyle,
+    registry: Option<&FontRegistry>,
+) -> Option<FractionalPaintBaseline> {
+    if !style.css_pixel_snap_metrics
+        || style.line_height_is_auto
+        || style.font_size.to_milli_i64().rem_euclid(750) != 0
+        || style.line_height.to_milli_i64().rem_euclid(750) == 0
+    {
+        return None;
+    }
+    let registry = registry?;
+    let (face, _) = resolve_font_stack(Some(registry), style);
+    let (ascent, descent) = registry.vertical_metrics(&face, style.font_size)?;
+    let ascent = round_to_css_pixel(ascent);
+    let leading = style.line_height - ascent - round_to_css_pixel(descent);
+    if round_to_css_pixel(leading) <= Pt::ZERO {
+        return None;
+    }
+    Some(FractionalPaintBaseline {
+        layout: text_baseline_for_line(style, Some(registry), style.line_height),
+        paint: ascent + floor_to_css_pixel_signed(leading.mul_ratio(1, 2)),
+    })
+}
+
 struct TextLineBaseline {
     baseline: Pt,
     integral_paint_context: bool,
@@ -3435,12 +3480,12 @@ fn text_baseline_with_descent_snap(
     let raw_descent = descent;
     let raw_baseline = (line_height - ascent - descent).mul_ratio(1, 2) + ascent;
     if style.css_pixel_snap_metrics {
+        ascent = round_to_css_pixel(ascent);
         // A registered face at unit line-height uses the nearest-pixel font
         // box before negative leading is split. Rounding descent outward can
         // turn an even split into an odd one and move every glyph up a pixel.
         // Keep the existing conservative fallback for estimated Base-14
         // metrics and the separately handled non-unit line-height paths.
-        ascent = round_to_css_pixel(ascent);
         descent = if nearest_unit_descent
             && line_height == style.font_size
             && style.font_size.to_milli_i64().rem_euclid(750) == 0
@@ -3506,7 +3551,7 @@ fn text_baseline_with_descent_snap(
         // Integral registered-font baselines round at their absolute paint
         // position. An odd positive-leading split retains its half-pixel
         // phase and uses the floor program instead. Keep that phase available
-        // to raw table and page-margin painting, which does not terminal-snap.
+        // until the line's final position is known.
         integral_paint_context: style.css_pixel_snap_metrics
             && metrics.is_some()
             && style.font_size.to_milli_i64().rem_euclid(750) == 0
@@ -3561,7 +3606,7 @@ pub(crate) fn css_print_line_prefers_nearest_baseline_snap(
 /// Integral registered-font baselines and the fractional unit-line-height
 /// exception round their absolute position. Other inline-context heuristics
 /// must not change direct paragraph paint.
-pub(crate) fn css_direct_text_prefers_nearest_baseline_snap(
+fn css_direct_text_prefers_nearest_baseline_snap(
     style: &TextStyle,
     font_registry: Option<&FontRegistry>,
 ) -> bool {
@@ -4573,6 +4618,77 @@ mod text_baseline_tests {
             text_baseline_for_line(&style, None, style.line_height),
             Pt::from_f32(16.425)
         );
+    }
+
+    #[test]
+    fn fractional_registered_leading_rounds_the_origin_without_changing_line_advance() {
+        let mut registry = FontRegistry::new();
+        registry
+            .register_bytes(
+                include_bytes!("../python/fullbleed_assets/fonts/Inter-Variable.ttf").to_vec(),
+                Some("fractional-inter"),
+            )
+            .unwrap();
+        let registry = Arc::new(registry);
+        let page = Size {
+            width: Pt::from_i32(300),
+            height: Pt::from_i32(300),
+        };
+        // Inter at 24px and 26px has a rounded ascent/descent of 23/6 and
+        // 25/6 respectively. Both have two whole pixels of leading above.
+        for (size, layout_milli, expected) in [
+            (24, 18_975, [25, 59, 92, 126, 159, 193]),
+            (26, 20_400, [27, 63, 100, 136, 173, 209]),
+        ] {
+            let mut style = TextStyle::default();
+            style.font_name = Arc::from("fractional-inter");
+            style.font_size = Pt::from_milli_i64(size * 750);
+            style.line_height = style.font_size.mul_ratio(7, 5);
+            style.line_height_is_auto = false;
+            style.css_pixel_snap_metrics = true;
+            let line = |text| {
+                Paragraph::new(text)
+                    .with_style(style.clone())
+                    .with_font_registry(Some(registry.clone()))
+                    .into_css_block_line()
+            };
+            for multiline in [false, true] {
+                let mut canvas = Canvas::new(page);
+                let count = if multiline { 1 } else { 6 };
+                let block = line(if multiline { "A\nB\nC\nD\nE\nF" } else { "A" });
+                let advance = block.wrap(page.width, page.height).height;
+                assert_eq!(advance * count, style.line_height * 6);
+                // Other boxes use this unsnapped value to align their content.
+                assert_eq!(
+                    block.first_baseline(page.width).unwrap().to_milli_i64(),
+                    layout_milli
+                );
+                for row in 0..count {
+                    block.draw(
+                        &mut canvas,
+                        Pt::ZERO,
+                        advance * row,
+                        page.width,
+                        page.height,
+                    );
+                }
+                let baselines = canvas.finish().pages[0]
+                    .commands
+                    .iter()
+                    .filter_map(|command| match command {
+                        Command::DrawString { y, .. } => {
+                            Some((*y + style.font_size).to_milli_i64())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    baselines,
+                    expected.map(|px| px * 750),
+                    "{size}px, multiline={multiline}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -6331,8 +6447,7 @@ fn draw_registered_synthetic_bold_outline_run(
 
     // Chromium serializes synthetic browser bold as unhinted Type 3 outlines.
     // Compile the shaped run into reusable paint-only glyph programs, keeping
-    // the same font-space transform. The correction used by direct page paths
-    // would apply that phase twice. This replaces
+    // the same font-space transform. This replaces
     // O(occurrences × outline commands) display lists with O(unique glyphs)
     // vector programs plus compact run references.
     canvas.save_state();
@@ -6340,12 +6455,27 @@ fn draw_registered_synthetic_bold_outline_run(
     // foreground color. Text shadows deliberately override the fill before
     // reaching this path and otherwise acquired a dark fringe.
     canvas.set_stroke_color_to_fill();
-    if shear == 0.0 {
-        let (shader_strength, shader_phase_y) = browser_synthetic_bold_shader_paint(
-            style.font_size,
-            strength,
-            style.font_weight_authored,
-        );
+    if shear == 0.0 || !canvas.has_projective_transform() {
+        let (paint_x, baseline, shader_strength) = if shear == 0.0 {
+            let (weight, phase_y) = browser_synthetic_bold_shader_paint(
+                style.font_size,
+                strength,
+                style.font_weight_authored,
+            );
+            (x, y + style.font_size + phase_y, weight)
+        } else {
+            // Preserve the ink origin used by directly outlined slanted text.
+            // Adjust before shearing so the vertical snap cannot introduce
+            // additional horizontal displacement. Keep the searchable text
+            // and the layout advances at their original positions.
+            let (phase_x, phase_y) = browser_synthetic_bold_outline_phase(style.font_size);
+            let paint_x = x - phase_x;
+            let baseline = y + style.font_size - phase_y;
+            canvas.translate_css_transform_origin(paint_x, baseline, false);
+            canvas.concat_matrix(1.0, 0.0, -shear, 1.0, Pt::ZERO, Pt::ZERO);
+            canvas.translate_css_transform_origin(paint_x, baseline, true);
+            (paint_x, baseline, strength)
+        };
         let mut glyph_ids = Vec::with_capacity(outlines.len());
         let mut advances = Vec::with_capacity(outlines.len());
         let mut offsets = Vec::with_capacity(outlines.len());
@@ -6362,8 +6492,8 @@ fn draw_registered_synthetic_bold_outline_run(
             ));
         }
         canvas.draw_synthetic_bold_glyph_run(
-            x,
-            y + style.font_size + shader_phase_y,
+            paint_x,
+            baseline,
             glyph_ids,
             advances,
             offsets,
@@ -6373,9 +6503,8 @@ fn draw_registered_synthetic_bold_outline_run(
         return true;
     }
 
-    // Oblique synthesis retains the direct path until the reusable shader grows
-    // a full affine font matrix; this preserves existing combined bold/italic
-    // geometry without weakening the common reusable upright path.
+    // A perspective projection needs the individual path points. An affine
+    // transform of a reusable Form cannot express it.
     let (phase_x, phase_y) = browser_synthetic_bold_outline_phase(style.font_size);
     let mut cursor_x = x - phase_x;
     let mut cursor_y = y + style.font_size - phase_y;
@@ -6736,6 +6865,22 @@ impl Paragraph {
             style.css_pixel_snap_metrics && style.line_height.to_milli_i64().rem_euclid(750) != 0;
         self.style = style;
         self
+    }
+
+    /// Give direct and generated block text the same final baseline. The
+    /// wrapper adjusts paint at the resolved origin, leaving intrinsic sizes,
+    /// line height and pagination in the original layout coordinates.
+    pub(crate) fn into_css_block_line(self) -> CssLineBoxFlowable {
+        let round = css_direct_text_prefers_nearest_baseline_snap(
+            &self.style,
+            self.font_registry.as_deref(),
+        );
+        let block_owns_top_overflow = self.style.text_shadows.is_empty();
+        let fractional = css_fractional_paint_baseline(&self.style, self.font_registry.as_deref());
+        CssLineBoxFlowable::new(Box::new(self))
+            .with_fractional_baseline(fractional)
+            .with_round_baseline(round)
+            .with_parent_positioned_top_overflow(block_owns_top_overflow)
     }
 
     pub(crate) fn with_inline_word_measurement(mut self, enabled: bool) -> Self {
@@ -9618,7 +9763,13 @@ impl Flowable for Paragraph {
             } else if self.ceil_each_css_line_baseline {
                 draw_y = ceil_to_css_pixel(draw_y + style.font_size) - style.font_size;
             }
-            let offset = text_align_offset(align, avail_width, line_width);
+            let shaped_width =
+                shaped_alignment_width(align, style, renderer.font_registry.as_deref(), &line.text);
+            let text_width = shaped_width.unwrap_or(line.text_width);
+            let paint_width = shaped_width
+                .map(|width| line_width_with_indent(width, line.indent))
+                .unwrap_or(line_width);
+            let offset = text_align_offset(align, avail_width, paint_width);
             let text_x = x + offset + line.indent;
             if idx == 0 {
                 if let Some(first) = self.active_first_line_style() {
@@ -9631,7 +9782,7 @@ impl Flowable for Paragraph {
                         if first.background_opacity < 1.0 {
                             canvas.set_opacity(first.background_opacity, first.background_opacity);
                         }
-                        canvas.draw_rect(text_x, background_y, line.text_width, ascent + descent);
+                        canvas.draw_rect(text_x, background_y, text_width, ascent + descent);
                         canvas.fill();
                         canvas.restore_state();
                     }
@@ -9646,7 +9797,7 @@ impl Flowable for Paragraph {
                 continue;
             }
             let decoration_y = draw_y + renderer.propagated_decoration_baseline_shift;
-            let decoration_width = renderer.text_decoration_paint_width(line.text_width);
+            let decoration_width = renderer.text_decoration_paint_width(text_width);
             renderer.draw_text_shadows_for_line(
                 canvas,
                 text_x,
@@ -9673,6 +9824,7 @@ impl Flowable for Paragraph {
                 style.word_spacing,
                 style.css_pixel_snap_metrics,
                 align,
+                shaped_width.is_some(),
             );
             renderer.draw_text_with_fallbacks(canvas, text_x, draw_y, &line.text);
             renderer.draw_text_emphasis_for_line(canvas, text_x, draw_y, &line.text);
@@ -10209,6 +10361,7 @@ pub struct CssLineBoxFlowable {
     child: Box<dyn Flowable>,
     round_baseline: bool,
     round_integral_baseline: bool,
+    fractional_baseline: Option<FractionalPaintBaseline>,
     compensate_nested_floor: bool,
     parent_positions_top_overflow: bool,
 }
@@ -10219,6 +10372,7 @@ impl CssLineBoxFlowable {
             child,
             round_baseline: false,
             round_integral_baseline: false,
+            fractional_baseline: None,
             compensate_nested_floor: false,
             parent_positions_top_overflow: false,
         }
@@ -10227,6 +10381,25 @@ impl CssLineBoxFlowable {
     pub fn with_round_baseline(mut self, enabled: bool) -> Self {
         self.round_baseline = enabled;
         self
+    }
+
+    pub(crate) fn with_fractional_baseline(
+        mut self,
+        baseline: Option<FractionalPaintBaseline>,
+    ) -> Self {
+        self.fractional_baseline = baseline;
+        self
+    }
+
+    fn rewrap(&self, child: Box<dyn Flowable>) -> Self {
+        Self {
+            child,
+            round_baseline: self.round_baseline,
+            round_integral_baseline: self.round_integral_baseline,
+            fractional_baseline: self.fractional_baseline,
+            compensate_nested_floor: self.compensate_nested_floor,
+            parent_positions_top_overflow: self.parent_positions_top_overflow,
+        }
     }
 
     pub(crate) fn with_integral_baseline_rounding(mut self, enabled: bool) -> Self {
@@ -10252,9 +10425,28 @@ impl CssLineBoxFlowable {
         self
     }
 
+    /// A flush margin line has the same baseline as an ordinary CSS block.
+    /// If vertical-align: middle moves it, preserve that exact translation.
+    /// A second snap would shift the ink off center, including when a tall
+    /// line overflows both edges of a narrow margin.
+    pub(crate) fn draw_in_page_margin(&self, canvas: &mut Canvas, rect: Rect) {
+        let height = self.wrap(rect.width, rect.height).height;
+        if height == rect.height {
+            self.draw(canvas, rect.x, rect.y, rect.width, rect.height);
+        } else {
+            let y = rect.y + (rect.height - height) / 2;
+            self.child.draw(canvas, rect.x, y, rect.width, rect.height);
+        }
+    }
+
     fn baseline_phase(&self, y: Pt, avail_width: Pt) -> Pt {
         if self.child.css_line_baselines_are_self_snapped(avail_width) {
-            return Pt::ZERO;
+            // Wrapped paragraphs round each line at its own origin. Adjust
+            // the paint offset once without snapping the paragraph as a unit.
+            return self
+                .fractional_baseline
+                .filter(|target| self.child.first_baseline(avail_width) == Some(target.layout))
+                .map_or(Pt::ZERO, |target| target.paint - target.layout);
         }
         self.child
             .inline_baseline(avail_width)
@@ -10270,6 +10462,11 @@ impl CssLineBoxFlowable {
                 } else {
                     absolute_baseline + top_overflow
                 };
+                // Another run can set the baseline of a mixed line.
+                if let Some(target) = self.fractional_baseline.filter(|t| baseline == t.layout) {
+                    return round_to_css_pixel(snap_target + target.paint - target.layout)
+                        - absolute_baseline;
+                }
                 // A larger inline child can establish a different phase from
                 // its parent's strut. Resolve this policy from the actual
                 // line baseline after composition, not just the parent font.
@@ -10323,22 +10520,7 @@ impl Flowable for CssLineBoxFlowable {
         avail_width: Pt,
     ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
         let (first, second) = self.child.split_before_page_footnotes(avail_width)?;
-        Some((
-            Box::new(
-                Self::new(first)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ),
-            Box::new(
-                Self::new(second)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ),
-        ))
+        Some((Box::new(self.rewrap(first)), Box::new(self.rewrap(second))))
     }
 
     fn has_out_of_flow_descendant(&self) -> bool {
@@ -10353,26 +10535,10 @@ impl Flowable for CssLineBoxFlowable {
         &self,
     ) -> (Option<Box<dyn Flowable>>, Vec<Box<dyn Flowable>>) {
         let (retained, extracted) = self.child.extract_fragment_block_end_positioned();
-        let retained = retained.map(|child| {
-            Box::new(
-                Self::new(child)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ) as Box<dyn Flowable>
-        });
+        let retained = retained.map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>);
         let extracted = extracted
             .into_iter()
-            .map(|child| {
-                Box::new(
-                    Self::new(child)
-                        .with_round_baseline(self.round_baseline)
-                        .with_integral_baseline_rounding(self.round_integral_baseline)
-                        .with_nested_floor_compensation(self.compensate_nested_floor)
-                        .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-                ) as Box<dyn Flowable>
-            })
+            .map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>)
             .collect();
         (retained, extracted)
     }
@@ -10383,6 +10549,10 @@ impl Flowable for CssLineBoxFlowable {
 
     fn has_replaced_descendant(&self) -> bool {
         self.child.has_replaced_descendant()
+    }
+
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
     }
 
     fn is_monolithic_replaced(&self) -> bool {
@@ -10428,20 +10598,8 @@ impl Flowable for CssLineBoxFlowable {
             .child
             .split_with_context(avail_width, avail_height, context)?;
         Some((
-            Box::new(
-                Self::new(first)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ) as Box<dyn Flowable>,
-            Box::new(
-                Self::new(second)
-                    .with_round_baseline(self.round_baseline)
-                    .with_integral_baseline_rounding(self.round_integral_baseline)
-                    .with_nested_floor_compensation(self.compensate_nested_floor)
-                    .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-            ) as Box<dyn Flowable>,
+            Box::new(self.rewrap(first)) as Box<dyn Flowable>,
+            Box::new(self.rewrap(second)) as Box<dyn Flowable>,
         ))
     }
 
@@ -10563,25 +10721,15 @@ impl Flowable for CssLineBoxFlowable {
 
     fn with_propagated_text_decoration_baseline_shift(&self, shift: Pt) -> Box<dyn Flowable> {
         Box::new(
-            Self::new(
+            self.rewrap(
                 self.child
                     .with_propagated_text_decoration_baseline_shift(shift),
-            )
-            .with_round_baseline(self.round_baseline)
-            .with_integral_baseline_rounding(self.round_integral_baseline)
-            .with_nested_floor_compensation(self.compensate_nested_floor)
-            .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
+            ),
         )
     }
 
     fn without_propagated_text_decoration(&self) -> Box<dyn Flowable> {
-        Box::new(
-            Self::new(self.child.without_propagated_text_decoration())
-                .with_round_baseline(self.round_baseline)
-                .with_integral_baseline_rounding(self.round_integral_baseline)
-                .with_nested_floor_compensation(self.compensate_nested_floor)
-                .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-        )
+        Box::new(self.rewrap(self.child.without_propagated_text_decoration()))
     }
 
     fn with_grid_item_baseline_rounding(&self) -> Box<dyn Flowable> {
@@ -10595,22 +10743,13 @@ impl Flowable for CssLineBoxFlowable {
 
     fn with_grid_item_parent_positioned_top_overflow(&self) -> Box<dyn Flowable> {
         Box::new(
-            Self::new(self.child.with_grid_item_parent_positioned_top_overflow())
-                .with_round_baseline(self.round_baseline)
-                .with_integral_baseline_rounding(self.round_integral_baseline)
-                .with_nested_floor_compensation(self.compensate_nested_floor)
+            self.rewrap(self.child.with_grid_item_parent_positioned_top_overflow())
                 .with_parent_positioned_top_overflow(true),
         )
     }
 
     fn with_css_terminal_baseline_rounding(&self) -> Box<dyn Flowable> {
-        Box::new(
-            Self::new(self.child.with_css_terminal_baseline_rounding())
-                .with_round_baseline(self.round_baseline)
-                .with_integral_baseline_rounding(self.round_integral_baseline)
-                .with_nested_floor_compensation(self.compensate_nested_floor)
-                .with_parent_positioned_top_overflow(self.parent_positions_top_overflow),
-        )
+        Box::new(self.rewrap(self.child.with_css_terminal_baseline_rounding()))
     }
 }
 
@@ -10642,6 +10781,10 @@ impl Flowable for CssPixelHeightFlowable {
 
     fn has_replaced_descendant(&self) -> bool {
         self.child.has_replaced_descendant()
+    }
+
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
     }
 
     fn is_monolithic_replaced(&self) -> bool {
@@ -13107,6 +13250,39 @@ pub enum TextAlign {
     Justify,
 }
 
+/// The Basic Latin wrap estimate can omit ligatures and pair adjustments.
+/// Once the breaks are fixed, align a single CSS run by the glyphs it paints.
+/// Spaced text, tabs, small caps and multiple fonts have separate pen moves.
+fn shaped_alignment_width(
+    align: TextAlign,
+    style: &TextStyle,
+    registry: Option<&FontRegistry>,
+    text: &str,
+) -> Option<Pt> {
+    if !matches!(align, TextAlign::Right | TextAlign::Center)
+        || !style.css_pixel_snap_metrics
+        || text_style_has_spacing(style)
+        || style.small_caps
+        || text.contains('\t')
+        || text.is_empty()
+    {
+        return None;
+    }
+    let registry = registry.filter(|r| r.aligns_shaped_text())?;
+    let (primary, fallbacks, ranges) = resolve_font_stack_with_ranges(Some(registry), style);
+    let runs = registry.split_text_by_fallbacks_with_ranges(&primary, &fallbacks, &ranges, text);
+    let [run] = runs.as_slice() else {
+        return None;
+    };
+    registry.resolve(&run.font_name)?;
+    Some(registry.measure_shaped_text_width(
+        &run.font_name,
+        style.font_size,
+        text,
+        text_shape_options(style),
+    ))
+}
+
 fn text_align_offset(align: TextAlign, avail_width: Pt, line_width: Pt) -> Pt {
     match align {
         TextAlign::Left | TextAlign::Justify => Pt::ZERO,
@@ -13229,6 +13405,8 @@ pub struct TableCell {
     pub padding: EdgeSizes,
     pub background: Option<Color>,
     pub border: BorderSpec,
+    // Keep the eight length specifications out of every square cell.
+    border_radius: Option<Arc<BorderRadiiSpec>>,
     border_colors: ResolvedEdgeColors,
     border_opacities: ResolvedEdgeOpacities,
     border_styles: ResolvedEdgeStyles,
@@ -13307,6 +13485,7 @@ impl TableCell {
             valign,
             padding,
             background,
+            border_radius: None,
             border_colors: ResolvedEdgeColors::uniform(border.color),
             border_opacities: ResolvedEdgeOpacities::uniform(1.0),
             border,
@@ -13416,6 +13595,7 @@ impl TableCell {
         let mut placeholder = self.clone();
         placeholder.text.clear();
         placeholder.background = None;
+        placeholder.border_radius = None;
         placeholder.box_shadow = None;
         placeholder.tag_role = None;
         placeholder.scope = None;
@@ -13460,6 +13640,11 @@ impl TableCell {
 
     pub(crate) fn with_establishes_abs_containing_block(mut self, enabled: bool) -> Self {
         self.establishes_abs_containing_block = enabled;
+        self
+    }
+
+    pub(crate) fn with_border_radius(mut self, radius: BorderRadiiSpec) -> Self {
+        self.border_radius = (radius != BorderRadiiSpec::zero()).then(|| Arc::new(radius));
         self
     }
 
@@ -13928,7 +14113,15 @@ impl TableCell {
             .resolve(avail_width, self.style.font_size, self.root_font_size)
     }
 
-    fn draw_inset_box_shadow(&self, canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
+    fn draw_inset_box_shadow(
+        &self,
+        canvas: &mut Canvas,
+        x: Pt,
+        y: Pt,
+        width: Pt,
+        height: Pt,
+        radii: Option<ResolvedClipPathRadii>,
+    ) {
         let Some(shadow) = self.box_shadow.as_ref() else {
             return;
         };
@@ -13958,7 +14151,7 @@ impl TableCell {
             y,
             width,
             height,
-            ResolvedClipPathRadii {
+            radii.unwrap_or(ResolvedClipPathRadii {
                 top_left_x: Pt::ZERO,
                 top_left_y: Pt::ZERO,
                 top_right_x: Pt::ZERO,
@@ -13967,7 +14160,7 @@ impl TableCell {
                 bottom_right_y: Pt::ZERO,
                 bottom_left_x: Pt::ZERO,
                 bottom_left_y: Pt::ZERO,
-            },
+            }),
             offset_x,
             offset_y,
             spread,
@@ -16672,6 +16865,29 @@ impl TableFlowable {
                 continue;
             }
 
+            // Resolve percentages against the final spanned border box. Collapsed
+            // borders share grid lines and must keep their square corner joins.
+            let separate = matches!(self.border_collapse, BorderCollapseMode::Separate);
+            let radii = cell
+                .border_radius
+                .as_ref()
+                .filter(|_| separate)
+                .map(|radius| {
+                    radius.resolve(
+                        col_width,
+                        cell_height,
+                        cell.style.font_size,
+                        cell.root_font_size,
+                    )
+                })
+                .filter(|radius| ContainerFlowable::clip_radii_have_rounding(*radius));
+            let inner_radii =
+                radii.map(|radius| ContainerFlowable::inset_clip_radii_edges(radius, border));
+            let inner_x = cell_x + layout_border.left;
+            let inner_y = cell_y + layout_border.top;
+            let inner_width = (col_width - layout_border.left - layout_border.right).max(Pt::ZERO);
+            let inner_height =
+                (cell_height - layout_border.top - layout_border.bottom).max(Pt::ZERO);
             let paint_self = cell.self_visible;
             if paint_self {
                 if let Some(bg) = cell.background {
@@ -16710,14 +16926,43 @@ impl TableFlowable {
                             (cell_x, cell_y, col_width, cell_height)
                         };
                     canvas.set_fill_color(bg);
-                    canvas.draw_rect(
-                        background_x,
-                        background_y,
-                        background_width,
-                        background_height,
+                    if let Some(radius) = radii {
+                        ContainerFlowable::draw_rounded_rect_corners_fill(
+                            canvas,
+                            cell_x,
+                            cell_y,
+                            col_width,
+                            cell_height,
+                            radius,
+                        );
+                    } else {
+                        canvas.draw_rect(
+                            background_x,
+                            background_y,
+                            background_width,
+                            background_height,
+                        );
+                    }
+                }
+                if separate {
+                    cell.draw_inset_box_shadow(
+                        canvas,
+                        inner_x,
+                        inner_y,
+                        inner_width,
+                        inner_height,
+                        inner_radii,
+                    );
+                } else {
+                    cell.draw_inset_box_shadow(
+                        canvas,
+                        cell_x,
+                        cell_y,
+                        col_width,
+                        cell_height,
+                        None,
                     );
                 }
-                cell.draw_inset_box_shadow(canvas, cell_x, cell_y, col_width, cell_height);
 
                 if border.top > Pt::ZERO
                     || border.right > Pt::ZERO
@@ -16744,18 +16989,33 @@ impl TableFlowable {
                         } else {
                             (cell_x, cell_y, col_width, cell_height)
                         };
-                    Self::draw_cell_border(
-                        canvas,
-                        border_x,
-                        border_y,
-                        border_box_width,
-                        border_box_height,
-                        border,
-                        border_colors,
-                        border_opacities,
-                        border_styles,
-                        !matches!(self.border_collapse, BorderCollapseMode::Collapse),
-                    );
+                    if let Some(radius) = radii {
+                        ContainerFlowable::draw_border_with_opacities_and_radii(
+                            canvas,
+                            cell_x,
+                            cell_y,
+                            col_width,
+                            cell_height,
+                            border,
+                            border_colors,
+                            border_opacities,
+                            border_styles,
+                            Some(radius),
+                        );
+                    } else {
+                        Self::draw_cell_border(
+                            canvas,
+                            border_x,
+                            border_y,
+                            border_box_width,
+                            border_box_height,
+                            border,
+                            border_colors,
+                            border_opacities,
+                            border_styles,
+                            separate,
+                        );
+                    }
                     if self.uses_centered_collapsed_edges() {
                         // Collapsed-border corner joins are resolved by the
                         // winning edge, not by a fixed vertical-over-horizontal
@@ -16958,12 +17218,18 @@ impl TableFlowable {
             let content_height = (cell_height - pad_top - pad_bottom).max(Pt::ZERO);
             if cell.overflow_hidden {
                 canvas.save_state();
-                canvas.clip_rect(
-                    cell_x + layout_border.left,
-                    cell_y + layout_border.top,
-                    (col_width - layout_border.left - layout_border.right).max(Pt::ZERO),
-                    (cell_height - layout_border.top - layout_border.bottom).max(Pt::ZERO),
-                );
+                if let Some(radius) = inner_radii {
+                    ContainerFlowable::apply_clip_path_reference_box(
+                        canvas,
+                        inner_x,
+                        inner_y,
+                        inner_width,
+                        inner_height,
+                        radius,
+                    );
+                } else {
+                    canvas.clip_rect(inner_x, inner_y, inner_width, inner_height);
+                }
             }
             let content_start = canvas.current_command_count();
             if let Some(content) = cell.content.as_ref() {
@@ -17099,7 +17365,14 @@ impl TableFlowable {
                     });
                     let mut cursor_y = text_y.max(cell_y + pad_top);
                     for line in lines.iter() {
-                        let line_width = line.width.min(content_width);
+                        let line_width = shaped_alignment_width(
+                            cell.align,
+                            &cell.style,
+                            cell.font_registry.as_deref(),
+                            &line.text,
+                        )
+                        .unwrap_or(line.width)
+                        .min(content_width);
                         let text_x = cell_x
                             + pad_left
                             + text_align_offset(cell.align, content_width, line_width);
@@ -17169,6 +17442,7 @@ impl TableFlowable {
                             cell.style.word_spacing,
                             cell.style.css_pixel_snap_metrics,
                             cell.align,
+                            false, // table edits already require reflow
                         );
                         cell.draw_text_line(canvas, text_x, draw_y, &line.text);
                         draw_text_decorations_after_glyphs(
@@ -19114,6 +19388,10 @@ impl Flowable for InlineBackgroundFlowable {
         self.child.has_replaced_descendant()
     }
 
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
+    }
+
     fn is_monolithic_replaced(&self) -> bool {
         self.child.is_monolithic_replaced()
     }
@@ -20194,7 +20472,11 @@ impl Flowable for InlineBlockLayoutFlowable {
                 .then(|| child.with_propagated_text_decoration_baseline_shift(decoration_shift));
                 let child = rebased_decoration.as_deref().unwrap_or(child);
                 let item_x = x + item.x_off;
-                let item_width = item.size.width.min(avail_width);
+                let item_width = if child.uses_parent_content_width() {
+                    avail_width
+                } else {
+                    item.size.width.min(avail_width)
+                };
                 let item_height = if child.uses_parent_content_height() {
                     avail_height
                 } else {
@@ -23869,6 +24151,25 @@ impl FlexFlowable {
                 }
                 consumed_lines = line_idx + 1;
                 continue;
+            }
+
+            // A short cell can leave all of its content on this page while
+            // a taller neighbor continues on the next one. Prefer the row
+            // boundary when an item asks to stay whole, but keep splitting
+            // if moving the row cannot make it fit on a fresh page.
+            if self.line_item_limit.is_some()
+                && (any_line || !context.is_at_fragment_start())
+                && line_h <= context.fragment_height.unwrap_or(avail_height)
+                && line.iter().any(|&idx| {
+                    let child = &self.items[idx].child;
+                    child.grid_row_span() == 1
+                        && matches!(
+                            child.pagination().break_inside,
+                            BreakInside::Avoid | BreakInside::AvoidPage
+                        )
+                })
+            {
+                break;
             }
 
             if self.line_item_limit.is_some()
@@ -32574,20 +32875,9 @@ impl ContainerFlowable {
         {
             return;
         }
-        // Collapse a uniform authored gradient before nine-slice expansion.
-        // Besides avoiding nine redundant shader programs, this prevents
-        // antialiased clip boundaries between adjacent patches from creating
-        // hairline gaps in otherwise solid mask/border coverage.
-        if let Some(color) = Self::uniform_opaque_gradient_color(paint) {
+        if let Some(color) = Self::solid_border_image_patch(paint, raster_patch) {
             canvas.set_fill_color(color);
-            Self::rounded_rect_path(canvas, dest_x, dest_y, dest_width, dest_height, Pt::ZERO);
-            canvas.fill();
-            return;
-        }
-        if let Some(color) = raster_patch.solid_color {
-            canvas.set_fill_color(color);
-            Self::rounded_rect_path(canvas, dest_x, dest_y, dest_width, dest_height, Pt::ZERO);
-            canvas.fill();
+            canvas.draw_rect(dest_x, dest_y, dest_width, dest_height);
             return;
         }
         if let Some(source) = raster_patch.source.as_ref() {
@@ -32613,10 +32903,7 @@ impl ContainerFlowable {
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
         if let BackgroundPaint::LinearGradient {
-            angle_deg,
-            stops,
-            stop_positions,
-            ..
+            angle_deg, stops, ..
         } = paint
         {
             if stops.len() >= 2 {
@@ -32628,11 +32915,6 @@ impl ContainerFlowable {
                     * 0.5;
                 let center_x = source_width.to_f32() * 0.5;
                 let center_y = source_height.to_f32() * 0.5;
-                let stops = Self::resolve_gradient_stop_positions(
-                    stops,
-                    stop_positions.as_deref(),
-                    projection * 2.0,
-                );
                 let mapped_center_x = dest_x.to_f32() + (center_x - source_x.to_f32()) * scale_x;
                 let mapped_center_y = dest_y.to_f32() + (center_y - source_y.to_f32()) * scale_y;
                 // A non-uniform nine-slice scale transforms a gradient's normal as
@@ -32650,7 +32932,7 @@ impl ContainerFlowable {
                         y0: mapped_center_y - half_y,
                         x1: mapped_center_x + half_x,
                         y1: mapped_center_y + half_y,
-                        stops,
+                        stops: stops.clone(),
                     });
                 }
             }
@@ -32677,6 +32959,38 @@ impl ContainerFlowable {
         canvas.restore_state();
     }
 
+    fn solid_border_image_patch(
+        paint: &BackgroundPaint,
+        patch: &BorderImageRasterPatch,
+    ) -> Option<Color> {
+        patch
+            .solid_color
+            .or_else(|| Self::uniform_opaque_gradient_color(paint))
+    }
+
+    fn border_image_paint_tiles(
+        paint: &BackgroundPaint,
+        patch: &BorderImageRasterPatch,
+        start: Pt,
+        length: Pt,
+        natural: Pt,
+        mode: BorderImageRepeatMode,
+    ) -> Vec<(Pt, Pt)> {
+        // Antialiasing adjacent opaque fills independently can show the
+        // background at fractional tile boundaries. A solid slice only needs
+        // separate fills on axes where `space` actually leaves gaps. Keep
+        // undersized `space` regions empty as well.
+        let spaced = mode == BorderImageRepeatMode::Space
+            && natural > Pt::ZERO
+            && length.to_milli_i64() % natural.to_milli_i64() != 0;
+        let paint_mode = if !spaced && Self::solid_border_image_patch(paint, patch).is_some() {
+            BorderImageRepeatMode::Stretch
+        } else {
+            mode
+        };
+        Self::border_image_axis_tiles(start, length, natural, paint_mode)
+    }
+
     fn border_image_axis_tiles(
         start: Pt,
         length: Pt,
@@ -32686,40 +33000,48 @@ impl ContainerFlowable {
         if length <= Pt::ZERO {
             return Vec::new();
         }
-        if mode == BorderImageRepeatMode::Stretch || natural_tile <= Pt::ZERO {
+        let natural = natural_tile.to_milli_i64();
+        if mode == BorderImageRepeatMode::Stretch || natural <= 0 {
             return vec![(start, length)];
         }
-        let extent = length.to_f32();
-        let natural = natural_tile.to_f32().max(1.0e-5);
+        let extent = length.to_milli_i64();
+        // Round each cumulative offset once. Repeating a quantized tile or
+        // gap accumulates error and can leave a strip at the far corner.
+        let offset = |total: i64, index: i64, parts: i64| {
+            let scaled = i128::from(total) * i128::from(index);
+            Pt::from_milli_i64(((scaled + i128::from(parts / 2)) / i128::from(parts)) as i64)
+        };
         match mode {
             BorderImageRepeatMode::Stretch => vec![(start, length)],
             BorderImageRepeatMode::Round => {
-                let count = (extent / natural).round().max(1.0) as usize;
-                let tile = length / count as f32;
-                (0..count)
-                    .map(|idx| (start + tile * idx as f32, tile))
+                let count = ((extent + natural / 2) / natural).max(1);
+                let mut cursor = start;
+                (1..=count)
+                    .map(|index| {
+                        let next = start + offset(extent, index, count);
+                        let tile = (cursor, next - cursor);
+                        cursor = next;
+                        tile
+                    })
                     .collect()
             }
             BorderImageRepeatMode::Space => {
                 // Only complete tiles are retained. A region narrower than one
                 // natural tile stays empty instead of clipping a centered tile.
-                let count = (extent / natural).floor() as usize;
-                if count == 0 {
-                    return Vec::new();
-                }
-                let tile = Pt::from_f32(natural);
-                if count == 1 {
-                    return vec![(start + (length - tile) * 0.5, tile)];
-                }
+                let count = extent / natural;
+                let remainder = extent % natural;
                 // Border-image `space` distributes the remainder around as well as
                 // between tiles (unlike background-repeat's edge-anchored spacing).
-                let gap = (length - tile * count as f32) / (count + 1) as f32;
                 (0..count)
-                    .map(|idx| (start + gap + (tile + gap) * idx as f32, tile))
+                    .map(|index| {
+                        let before = Pt::from_milli_i64(index * natural);
+                        let gaps = offset(remainder, index + 1, count + 1);
+                        (start + before + gaps, natural_tile)
+                    })
                     .collect()
             }
             BorderImageRepeatMode::Repeat => {
-                let tile = Pt::from_f32(natural);
+                let tile = natural_tile;
                 let center = start + length * 0.5;
                 let mut first = center - tile * 0.5;
                 while first > start {
@@ -32760,7 +33082,8 @@ impl ContainerFlowable {
         let natural = source_patch_width * (dest_height.to_f32() / source_patch_height.to_f32());
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
-        for (tile_x, tile_width) in Self::border_image_axis_tiles(dest_x, dest_width, natural, mode)
+        for (tile_x, tile_width) in
+            Self::border_image_paint_tiles(paint, raster_patch, dest_x, dest_width, natural, mode)
         {
             Self::draw_border_image_patch(
                 canvas,
@@ -32805,7 +33128,7 @@ impl ContainerFlowable {
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
         for (tile_y, tile_height) in
-            Self::border_image_axis_tiles(dest_y, dest_height, natural, mode)
+            Self::border_image_paint_tiles(paint, raster_patch, dest_y, dest_height, natural, mode)
         {
             Self::draw_border_image_patch(
                 canvas,
@@ -33009,7 +33332,28 @@ impl ContainerFlowable {
             }
             _ => source.clone(),
         };
-        let paint = self.filtered_background_paint(&render_source);
+        let mut paint = self.filtered_background_paint(&render_source);
+        if let BackgroundPaint::LinearGradient {
+            angle_deg,
+            stops,
+            stop_positions,
+            repeat,
+        } = &mut paint
+        {
+            // Resolve the gradient once in source coordinates. The slices keep
+            // the same color boundaries when border-image-repeat scales or
+            // tiles each edge independently.
+            let angle = angle_deg.to_radians();
+            let extent = source_width.to_f32() * angle.sin().abs()
+                + source_height.to_f32() * angle.cos().abs();
+            if let Some(positions) = stop_positions.take() {
+                *stops = Self::resolve_gradient_stop_positions(stops, Some(&positions), extent);
+            }
+            if *repeat != GradientRepeat::None {
+                *stops = Self::expanded_repeating_gradient_stops(stops, *repeat, extent);
+                *repeat = GradientRepeat::None;
+            }
+        }
         let raster_patches = match &paint {
             BackgroundPaint::Image { source } => Self::border_image_raster_patches(
                 source,
@@ -33127,13 +33471,17 @@ impl ContainerFlowable {
             } else {
                 source_h[1]
             };
-            let x_tiles = Self::border_image_axis_tiles(
+            let x_tiles = Self::border_image_paint_tiles(
+                &paint,
+                &raster_patches[1][1],
                 dest_x[1],
                 dest_w[1],
                 natural_width,
                 self.state.border_image.repeat_x,
             );
-            let y_tiles = Self::border_image_axis_tiles(
+            let y_tiles = Self::border_image_paint_tiles(
+                &paint,
+                &raster_patches[1][1],
                 dest_y[1],
                 dest_h[1],
                 natural_height,
@@ -33958,6 +34306,22 @@ impl ContainerFlowable {
         )
     }
 
+    fn clip_sliced_decoration_band(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
+        // Fills and solid borders already end at their own inline edges. A
+        // second antialiased edge there multiplies coverage in a filter mask.
+        // Clip only the block-axis slice, keeping the full horizontal extent
+        // even for a box that starts or ends outside the page.
+        // Ordinary PDF paths retain their exact vector viewport.
+        let (x, width) = if canvas.is_filter_source() {
+            let left = x.min(Pt::ZERO);
+            let right = (x + width).max(canvas.page_size().width);
+            (left, right - left)
+        } else {
+            (x, width)
+        };
+        Self::clip_sliced_decoration_fragment(canvas, x, y, width, height);
+    }
+
     fn clip_sliced_decoration_fragment(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
         // At a nonzero fragmentainer block-start, PDF and Chromium assign an
         // exactly coincident raster row to opposite sides of the clip. Retire
@@ -34245,6 +34609,7 @@ impl ContainerFlowable {
         origin: BackgroundBox,
         clip: BackgroundClipBox,
         scroll_content_height: Pt,
+        fragment_y: Option<(Pt, Pt)>,
     ) {
         if matches!(paint, BackgroundPaint::None) {
             return;
@@ -34342,6 +34707,18 @@ impl ContainerFlowable {
             }
             _ => None,
         };
+        // A sliced box positions a single image against the unbroken box.
+        // Avoid copying its paths into every page behind the fragment clip.
+        // Use the actual path extent so a straddling image survives on both.
+        if repeat.x == BackgroundRepeatMode::NoRepeat && repeat.y == BackgroundRepeatMode::NoRepeat
+        {
+            if let (Some((top, bottom)), Some(items)) = (fragment_y, compiled_svg.as_deref()) {
+                let tile_y = origin_y + Pt::from_f32(tile_y_positions[0]);
+                if svg::paths_outside_vertical_slice(items, top - tile_y, bottom - tile_y) {
+                    return;
+                }
+            }
+        }
 
         // Chromium virtualizes `space`/`round` backgrounds into a 72-DPI tiling
         // surface before emitting its PDF. Do the same once for the complete
@@ -34614,17 +34991,25 @@ impl ContainerFlowable {
 
         let shadow_color = self.apply_paint_filter_color(shadow.color);
         if blur <= Pt::ZERO {
-            let opacity = shadow.opacity.clamp(0.0, 1.0);
-            canvas.set_opacity(opacity, opacity);
-            canvas.set_fill_color(shadow_color);
-            if Self::clip_radii_have_rounding(base_radii) {
-                Self::draw_rounded_rect_corners_fill(
-                    canvas, base_x, base_y, base_w, base_h, base_radii,
-                );
-            } else {
-                canvas.draw_rect(base_x, base_y, base_w, base_h);
-            }
-            canvas.set_opacity(1.0, 1.0);
+            let ink = Rect {
+                x: base_x,
+                y: base_y,
+                width: base_w,
+                height: base_h,
+            };
+            canvas.paint_outer_shadow(ink, |canvas| {
+                let opacity = shadow.opacity.clamp(0.0, 1.0);
+                canvas.set_opacity(opacity, opacity);
+                canvas.set_fill_color(shadow_color);
+                if Self::clip_radii_have_rounding(base_radii) {
+                    Self::draw_rounded_rect_corners_fill(
+                        canvas, base_x, base_y, base_w, base_h, base_radii,
+                    );
+                } else {
+                    canvas.draw_rect(base_x, base_y, base_w, base_h);
+                }
+                canvas.set_opacity(1.0, 1.0);
+            });
             return;
         }
 
@@ -34668,14 +35053,17 @@ impl ContainerFlowable {
         canvas.define_form(form_id.clone(), form_width, form_height, commands);
         let mut filter = PaintFilterSpec::identity();
         filter.blur_radius = sigma;
-        canvas.draw_css_shadow_filtered_form(
-            base_x - padding,
-            base_y - padding,
-            form_width,
-            form_height,
-            form_id,
-            filter,
-        );
+        let ink = Rect {
+            x: base_x - padding,
+            y: base_y - padding,
+            width: form_width,
+            height: form_height,
+        };
+        canvas.paint_outer_shadow(ink, |canvas| {
+            canvas.draw_css_shadow_filtered_form(
+                ink.x, ink.y, ink.width, ink.height, form_id, filter,
+            );
+        });
     }
 
     fn draw_inset_box_shadow(
@@ -36435,12 +36823,7 @@ impl Flowable for ContainerFlowable {
 
             let mut temp = Canvas::new(page_size);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -36479,12 +36862,7 @@ impl Flowable for ContainerFlowable {
 
             let mut temp = Canvas::new(page_size);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -36599,7 +36977,7 @@ impl Flowable for ContainerFlowable {
                     )
                 })
                 .unwrap_or((page_size, x, y));
-            let mut temp = Canvas::new(filter_form_size);
+            let mut temp = Canvas::new_filter_source(filter_form_size);
             grouped.draw(&mut temp, source_x, source_y, avail_width, avail_height);
             let doc = temp.finish();
             let commands = doc
@@ -36675,19 +37053,9 @@ impl Flowable for ContainerFlowable {
 
             let mut temp = Canvas::new(page_size);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
-            canvas.define_isolated_form(
-                form_id.clone(),
-                page_size.width,
-                page_size.height,
-                commands,
-            );
+            canvas.define_clip_form(form_id.clone(), page_size, commands);
             canvas.draw_form(
                 Pt::ZERO,
                 Pt::ZERO,
@@ -36761,12 +37129,7 @@ impl Flowable for ContainerFlowable {
 
             let mut temp = Canvas::new(page_size);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -36799,12 +37162,7 @@ impl Flowable for ContainerFlowable {
 
             let mut temp = Canvas::new(page_size);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -36933,6 +37291,7 @@ impl Flowable for ContainerFlowable {
                         origin,
                         clip,
                         content_height,
+                        None,
                     );
                     let commands = mask_canvas
                         .finish()
@@ -37010,12 +37369,7 @@ impl Flowable for ContainerFlowable {
 
             let mut temp = Canvas::new(page_size);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -37269,7 +37623,7 @@ impl Flowable for ContainerFlowable {
                 let clips_virtual_background = slice_decoration.is_some();
                 if clips_virtual_background {
                     canvas.save_state();
-                    Self::clip_sliced_decoration_fragment(
+                    Self::clip_sliced_decoration_band(
                         canvas,
                         border_box_x,
                         border_box_y,
@@ -37390,6 +37744,7 @@ impl Flowable for ContainerFlowable {
                 origin,
                 clip,
                 cache.flow_content_height,
+                slice_decoration.map(|_| (border_box_y, border_box_y + border_box_height)),
             );
             if slice_decoration.is_some() {
                 canvas.restore_state();
@@ -37454,7 +37809,14 @@ impl Flowable for ContainerFlowable {
             let clips_virtual_border = slice_decoration.is_some();
             if clips_virtual_border {
                 canvas.save_state();
-                Self::clip_sliced_decoration_fragment(
+                let clip = if self.state.border_styles.is_uniform()
+                    && self.state.border_styles.top == OutlineLineStyle::Solid
+                {
+                    Self::clip_sliced_decoration_band
+                } else {
+                    Self::clip_sliced_decoration_fragment
+                };
+                clip(
                     canvas,
                     border_box_x,
                     border_box_y,
@@ -38369,6 +38731,10 @@ impl Flowable for ContainerFlowable {
     fn prefers_containing_block_draw_space(&self) -> bool {
         matches!(self.state.height, LengthSpec::Percent(_))
             || matches!(self.state.height, LengthSpec::Calc(calc) if calc.percent != 0.0)
+    }
+
+    fn uses_parent_content_width(&self) -> bool {
+        self.state.width.has_percentage_component()
     }
 
     fn pagination(&self) -> Pagination {
@@ -39762,6 +40128,10 @@ impl Flowable for MetaFlowable {
         self.child.has_replaced_descendant()
     }
 
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
+    }
+
     fn is_monolithic_replaced(&self) -> bool {
         self.child.is_monolithic_replaced()
     }
@@ -40373,19 +40743,21 @@ impl Flowable for AbsolutePositionedFlowable {
     }
 
     fn draw(&self, canvas: &mut Canvas, x: Pt, y: Pt, _avail_width: Pt, _avail_height: Pt) {
-        let (containing_x, containing_y, containing_width, containing_height) =
-            if !self.fixed_positioned {
-                canvas.current_abs_containing_block().map(|rect| {
-                    (
-                        rect.x,
-                        rect.y,
-                        rect.width.max(Pt::ZERO),
-                        rect.height.max(Pt::ZERO),
-                    )
-                })
-            } else {
-                None
-            }
+        let fixed_area = canvas.css_page_area().filter(|_| self.fixed_positioned);
+        let containing_block = if self.fixed_positioned {
+            fixed_area
+        } else {
+            canvas.current_abs_containing_block()
+        };
+        let (containing_x, containing_y, containing_width, containing_height) = containing_block
+            .map(|rect| {
+                (
+                    rect.x,
+                    rect.y,
+                    rect.width.max(Pt::ZERO),
+                    rect.height.max(Pt::ZERO),
+                )
+            })
             .unwrap_or_else(|| {
                 let page = canvas.page_size();
                 (
@@ -40499,7 +40871,19 @@ impl Flowable for AbsolutePositionedFlowable {
             avail_w_for_child
         };
 
-        let size = self.child.wrap(target_w, avail_h_for_child);
+        // A CSS box retains its own authored width and height. Resolve the
+        // outer size for right/bottom anchoring, but give the child the
+        // original percentage basis at both measurement and paint time.
+        let width_basis = fixed_area
+            .filter(|_| self.width_spec.has_percentage_component())
+            .map(|area| area.width);
+        let height_basis = fixed_area
+            .filter(|_| self.height_spec.has_percentage_component())
+            .map(|area| area.height);
+        let size = self.child.wrap(
+            width_basis.unwrap_or(target_w),
+            height_basis.unwrap_or(avail_h_for_child),
+        );
 
         let child_w = if let Some(explicit_w) = explicit_w {
             explicit_w.max(Pt::ZERO)
@@ -40545,10 +40929,12 @@ impl Flowable for AbsolutePositionedFlowable {
             y
         };
 
+        let draw_width = width_basis.unwrap_or(child_w);
+        let draw_height = height_basis.unwrap_or(child_h);
         if stretch_h {
-            draw_child.draw_stretched(canvas, child_x, child_y, child_w, child_h);
+            draw_child.draw_stretched(canvas, child_x, child_y, draw_width, draw_height);
         } else {
-            draw_child.draw(canvas, child_x, child_y, child_w, child_h);
+            draw_child.draw(canvas, child_x, child_y, draw_width, draw_height);
         }
     }
 
@@ -40638,6 +41024,10 @@ impl Flowable for RelativePositionedFlowable {
 
     fn has_replaced_descendant(&self) -> bool {
         self.child.has_replaced_descendant()
+    }
+
+    fn uses_parent_content_width(&self) -> bool {
+        self.child.uses_parent_content_width()
     }
 
     fn is_monolithic_replaced(&self) -> bool {
@@ -41007,6 +41397,50 @@ mod grid_and_transform_regression_tests {
     use super::*;
     use crate::canvas::Command;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn border_image_counts_respect_exact_fit_and_half_tile_thresholds() {
+        use BorderImageRepeatMode::{Round, Space};
+
+        let tiles = |length, natural, mode| {
+            ContainerFlowable::border_image_axis_tiles(
+                Pt::ZERO,
+                Pt::from_milli_i64(length),
+                Pt::from_milli_i64(natural),
+                mode,
+            )
+        };
+        // Decimal ratios close to the threshold can round down in f32.
+        assert_eq!(tiles(105_600, 10_560, Space).len(), 10);
+        assert_eq!(tiles(105_599, 10_560, Space).len(), 9);
+        assert_eq!(tiles(67_200, 6_400, Round).len(), 11);
+        assert_eq!(tiles(67_199, 6_400, Round).len(), 10);
+    }
+
+    #[test]
+    fn border_image_long_edges_distribute_fractional_millipoints() {
+        let start = Pt::from_i32(-20);
+        let length = Pt::from_milli_i64(300_120);
+        let natural = Pt::from_i32(1);
+        for mode in [BorderImageRepeatMode::Round, BorderImageRepeatMode::Space] {
+            let tiles = ContainerFlowable::border_image_axis_tiles(start, length, natural, mode);
+            assert_eq!(tiles.len(), 300);
+            let mut cursor = start;
+            for (position, size) in tiles {
+                let gap = (position - cursor).to_milli_i64();
+                if mode == BorderImageRepeatMode::Round {
+                    assert_eq!(gap, 0);
+                    assert!((1000..=1001).contains(&size.to_milli_i64()));
+                } else {
+                    assert!((0..=1).contains(&gap));
+                    assert_eq!(size, natural);
+                }
+                cursor = position + size;
+            }
+            // The last space gap is 120/301 millipoints, rounding to zero.
+            assert_eq!(cursor, start + length, "{mode:?}");
+        }
+    }
 
     #[test]
     fn border_image_space_discards_partial_tiles_and_centers_complete_tiles() {
@@ -42255,6 +42689,29 @@ mod grid_and_transform_regression_tests {
             .filter(|command| matches!(command, Command::CurveTo { .. }))
             .count();
         assert!(curves >= 2, "both retained top corners should be curved");
+    }
+
+    #[test]
+    fn sliced_fill_only_relaxes_inline_clipping_inside_a_filter_source() {
+        let size = Size {
+            width: Pt::from_i32(90),
+            height: Pt::from_i32(60),
+        };
+        let x = Pt::from_f32(11.25);
+        let width = Pt::from_f32(65.25);
+        for (mut canvas, left, span) in [
+            (Canvas::new(size), x, width),
+            (Canvas::new_filter_source(size), Pt::ZERO, size.width),
+        ] {
+            let y = Pt::from_i32(8);
+            let height = Pt::from_i32(40);
+            ContainerFlowable::clip_sliced_decoration_band(&mut canvas, x, y, width, height);
+            assert!(matches!(
+                canvas.finish().pages[0].commands.as_slice(),
+                [Command::ClipRect { x: a, y: b, width: w, height: h }]
+                    if (*a, *b, *w, *h) == (left, y, span, height)
+            ));
+        }
     }
 
     #[test]

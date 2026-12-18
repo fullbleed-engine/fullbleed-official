@@ -19,8 +19,7 @@ use crate::flowable::{
     SvgComponentTransferFunction, SvgFilterInput, SvgFilterNode, SvgFilterPrimitive,
     SvgFilterProgram, SvgFilterRegion, SvgFlowable, SvgMorphologyOperator, TableCell,
     TableColumnBorder, TableColumnGroupBorder, TableColumnWidthHint, TableFlowable,
-    TableLayoutMode, TextAlign, TextStyle, VerticalAlign,
-    css_direct_text_prefers_nearest_baseline_snap, css_line_can_round_integral_baseline,
+    TableLayoutMode, TextAlign, TextStyle, VerticalAlign, css_line_can_round_integral_baseline,
     css_print_line_prefers_nearest_baseline_snap,
 };
 use crate::font::FontRegistry;
@@ -1446,6 +1445,21 @@ pub fn html_to_story_with_resolver_and_fonts_and_report(
     )
 }
 
+// HTML compilation visits every element, text run and table cell. On WASI,
+// each clock read crosses the host boundary, even if the result is discarded.
+struct StoryTimer(Option<std::time::Instant>);
+
+impl StoryTimer {
+    fn start(perf: Option<&crate::perf::PerfLogger>) -> Self {
+        Self(perf.map(|_| std::time::Instant::now()))
+    }
+
+    fn elapsed_ms(self) -> f64 {
+        self.0
+            .map_or(0.0, |start| start.elapsed().as_secs_f64() * 1000.0)
+    }
+}
+
 pub(crate) fn html_to_story_with_resolver_and_fonts_and_report_and_target_pages(
     html: &str,
     resolver: &StyleResolver,
@@ -1458,10 +1472,10 @@ pub(crate) fn html_to_story_with_resolver_and_fonts_and_report_and_target_pages(
     doc_id: Option<usize>,
     target_pages: Option<Arc<HashMap<String, usize>>>,
 ) -> Vec<Box<dyn Flowable>> {
-    let t_parse = std::time::Instant::now();
+    let t_parse = StoryTimer::start(perf);
     let document = parse_html(html);
     if let Some(perf_logger) = perf {
-        let ms = t_parse.elapsed().as_secs_f64() * 1000.0;
+        let ms = t_parse.elapsed_ms();
         perf_logger.log_span_ms("story.parse_html", doc_id, ms);
         let mut nodes: u64 = 0;
         let mut elements: u64 = 0;
@@ -1517,7 +1531,7 @@ pub(crate) fn html_document_to_story_with_resolver_and_fonts_and_report_and_targ
 
     let mut root_style = base_style.clone();
     if let Ok(html_el) = document.select_first("html") {
-        let t_root = std::time::Instant::now();
+        let t_root = StoryTimer::start(perf);
         let html_node = html_el.as_node();
         let html_element = html_node.as_element().expect("html element");
         let mut html_info = element_info(html_node, resolver.has_sibling_selectors());
@@ -1540,13 +1554,13 @@ pub(crate) fn html_document_to_story_with_resolver_and_fonts_and_report_and_targ
         );
         ancestors.push(html_info);
         if let Some(perf_logger) = perf {
-            let ms = t_root.elapsed().as_secs_f64() * 1000.0;
+            let ms = t_root.elapsed_ms();
             perf_logger.log_span_ms("story.style.root", doc_id, ms);
         }
     }
 
     let items = if let Ok(body) = document.select_first("body") {
-        let t_collect = std::time::Instant::now();
+        let t_collect = StoryTimer::start(perf);
         // The body establishes a real CSS box. Routing it through the normal
         // element path preserves its margin, border, padding, backgrounds,
         // formatting context, pseudo-elements, and pagination semantics.
@@ -1567,7 +1581,7 @@ pub(crate) fn html_document_to_story_with_resolver_and_fonts_and_report_and_targ
             doc_id,
         );
         if let Some(perf_logger) = perf {
-            let ms = t_collect.elapsed().as_secs_f64() * 1000.0;
+            let ms = t_collect.elapsed_ms();
             perf_logger.log_span_ms("story.collect", doc_id, ms);
             perf_logger.log_counts(
                 "story.items",
@@ -1577,7 +1591,7 @@ pub(crate) fn html_document_to_story_with_resolver_and_fonts_and_report_and_targ
         }
         items
     } else {
-        let t_collect = std::time::Instant::now();
+        let t_collect = StoryTimer::start(perf);
         let items = collect_children(
             document,
             resolver,
@@ -1593,7 +1607,7 @@ pub(crate) fn html_document_to_story_with_resolver_and_fonts_and_report_and_targ
             doc_id,
         );
         if let Some(perf_logger) = perf {
-            let ms = t_collect.elapsed().as_secs_f64() * 1000.0;
+            let ms = t_collect.elapsed_ms();
             perf_logger.log_span_ms("story.collect", doc_id, ms);
             perf_logger.log_counts(
                 "story.items",
@@ -1603,10 +1617,10 @@ pub(crate) fn html_document_to_story_with_resolver_and_fonts_and_report_and_targ
         }
         items
     };
-    let t_flowables = std::time::Instant::now();
+    let t_flowables = StoryTimer::start(perf);
     let flowables = layout_children_to_flowables(items, None);
     if let Some(perf_logger) = perf {
-        let ms = t_flowables.elapsed().as_secs_f64() * 1000.0;
+        let ms = t_flowables.elapsed_ms();
         perf_logger.log_span_ms("story.flowables", doc_id, ms);
         perf_logger.log_counts(
             "story.flowables",
@@ -1964,6 +1978,7 @@ fn anonymous_table_cell_run_flowables(
             preserve_whitespace(cell_style.white_space),
             no_wrap(&cell_style),
         )
+        .with_border_radius(cell_style.border_radius)
         .with_border_styles(
             border_styles.top,
             border_styles.right,
@@ -2205,11 +2220,11 @@ fn text_node_to_flowables(
     if let Some(perf_logger) = perf {
         perf_logger.log_counts("story.text_nodes", doc_id, &[("count", 1)]);
     }
-    let t_norm = std::time::Instant::now();
+    let t_norm = StoryTimer::start(perf);
     let cleaned =
         normalize_text_node_boundaries(text, parent_style.white_space, trim_start, trim_end);
     if let Some(perf_logger) = perf {
-        let ms = t_norm.elapsed().as_secs_f64() * 1000.0;
+        let ms = t_norm.elapsed_ms();
         perf_logger.log_span_ms("story.text.normalize", doc_id, ms);
     }
     let split_boundary_spaces = !preserve_whitespace(parent_style.white_space);
@@ -2224,10 +2239,10 @@ fn text_node_to_flowables(
         return Vec::new();
     }
 
-    let t_transform = std::time::Instant::now();
+    let t_transform = StoryTimer::start(perf);
     let cleaned = apply_text_transform(&cleaned, parent_style.text_transform);
     if let Some(perf_logger) = perf {
-        let ms = t_transform.elapsed().as_secs_f64() * 1000.0;
+        let ms = t_transform.elapsed_ms();
         perf_logger.log_span_ms("story.text.transform", doc_id, ms);
     }
     let mut text_style = text_style_for_flow_text(parent_style);
@@ -2236,7 +2251,7 @@ fn text_node_to_flowables(
         // including nested styles. Anonymous text does not start another scope.
         text_style.unicode_bidi = crate::style::UnicodeBidiMode::Normal;
     }
-    let t_glyph = std::time::Instant::now();
+    let t_glyph = StoryTimer::start(perf);
     if !cleaned.is_empty() {
         report_missing_glyphs(
             report.as_deref_mut(),
@@ -2246,7 +2261,7 @@ fn text_node_to_flowables(
         );
     }
     if let Some(perf_logger) = perf {
-        let ms = t_glyph.elapsed().as_secs_f64() * 1000.0;
+        let ms = t_glyph.elapsed_ms();
         perf_logger.log_span_ms("story.glyph.report", doc_id, ms);
     }
     let inline_item = |flowable: Box<dyn Flowable>| {
@@ -2773,10 +2788,10 @@ fn node_to_flowables_in_scope(
             if let Some(perf_logger) = perf {
                 perf_logger.log_counts("story.elements", doc_id, &[("count", 1)]);
             }
-            let t_info = std::time::Instant::now();
+            let t_info = StoryTimer::start(perf);
             let mut info = element_info(node, resolver.has_sibling_selectors());
             if let Some(perf_logger) = perf {
-                let ms = t_info.elapsed().as_secs_f64() * 1000.0;
+                let ms = t_info.elapsed_ms();
                 perf_logger.log_span_ms("story.element_info", doc_id, ms);
                 perf_logger.log_counts(
                     "story.classes",
@@ -2805,7 +2820,7 @@ fn node_to_flowables_in_scope(
                     perf_logger.log_counts("story.inline_style", doc_id, &[("count", 1)]);
                 }
             }
-            let t_style = std::time::Instant::now();
+            let t_style = StoryTimer::start(perf);
             // DOM compilation is recursive and `ComputedStyle` is deliberately
             // wide. Heap-own the per-element style so nesting depth does not
             // multiply that value across the native thread stack.
@@ -2818,7 +2833,7 @@ fn node_to_flowables_in_scope(
             adopt_parent_subgrid_tracks(&mut style, parent_style);
             info.apply_computed_container_style(&style);
             if let Some(perf_logger) = perf {
-                let ms = t_style.elapsed().as_secs_f64() * 1000.0;
+                let ms = t_style.elapsed_ms();
                 perf_logger.log_span_ms("story.style.compute", doc_id, ms);
             }
             let parent_is_grid = matches!(
@@ -3272,7 +3287,7 @@ fn node_to_flowables_in_scope(
                                 pseudo_ancestors,
                                 crate::style::PseudoTarget::FirstLine,
                             );
-                            let t_extract = std::time::Instant::now();
+                            let t_extract = StoryTimer::start(perf);
                             let mut text = extract_rendered_text(
                                 node,
                                 resolver,
@@ -3281,7 +3296,7 @@ fn node_to_flowables_in_scope(
                                 style.white_space,
                             );
                             if let Some(perf_logger) = perf {
-                                let ms = t_extract.elapsed().as_secs_f64() * 1000.0;
+                                let ms = t_extract.elapsed_ms();
                                 perf_logger.log_span_ms("story.text.extract", doc_id, ms);
                             }
                             let before = pseudo_text_for(
@@ -3310,7 +3325,7 @@ fn node_to_flowables_in_scope(
                             if text.is_empty() {
                                 container_flowables_with_role(Vec::new(), &style, Some(role))
                             } else {
-                                let t_transform = std::time::Instant::now();
+                                let t_transform = StoryTimer::start(perf);
                                 let text = apply_text_transform(&text, style.text_transform);
                                 let text_style = text_style_for_flow_text(&style);
                                 let initial_letter =
@@ -3342,7 +3357,7 @@ fn node_to_flowables_in_scope(
                                         ))
                                     });
                                 if let Some(perf_logger) = perf {
-                                    let ms = t_transform.elapsed().as_secs_f64() * 1000.0;
+                                    let ms = t_transform.elapsed_ms();
                                     perf_logger.log_span_ms("story.text.transform", doc_id, ms);
                                 }
                                 let first_line =
@@ -3359,7 +3374,7 @@ fn node_to_flowables_in_scope(
                                                 pseudo_style.text_transform,
                                             ))
                                     });
-                                let t_glyph = std::time::Instant::now();
+                                let t_glyph = StoryTimer::start(perf);
                                 report_missing_glyphs(
                                     report.as_deref_mut(),
                                     font_registry.as_deref(),
@@ -3384,18 +3399,13 @@ fn node_to_flowables_in_scope(
                                     );
                                 }
                                 if let Some(perf_logger) = perf {
-                                    let ms = t_glyph.elapsed().as_secs_f64() * 1000.0;
+                                    let ms = t_glyph.elapsed_ms();
                                     perf_logger.log_span_ms("story.glyph.report", doc_id, ms);
                                 }
                                 let paragraph_text = initial_letter
                                     .as_ref()
                                     .map(|(_, remainder, _, _, _, _)| remainder.clone())
                                     .unwrap_or_else(|| text.clone());
-                                let round_baseline = css_direct_text_prefers_nearest_baseline_snap(
-                                    &text_style,
-                                    font_registry.as_deref(),
-                                );
-                                let block_owns_top_overflow = text_style.text_shadows.is_empty();
                                 let mut paragraph = Paragraph::new(paragraph_text)
                                     .with_style(text_style)
                                     .with_align(text_align_from_style(&style))
@@ -3482,14 +3492,7 @@ fn node_to_flowables_in_scope(
                                     }
                                 }
                                 let items = vec![LayoutItem::Block {
-                                    flowable: Box::new(
-                                        CssLineBoxFlowable::new(Box::new(paragraph))
-                                            .with_round_baseline(round_baseline)
-                                            .with_parent_positioned_top_overflow(
-                                                block_owns_top_overflow,
-                                            ),
-                                    )
-                                        as Box<dyn Flowable>,
+                                    flowable: Box::new(paragraph.into_css_block_line()),
                                     flex_grow: 0.0,
                                     flex_shrink: 1.0,
                                     width_spec: None,
@@ -3534,7 +3537,7 @@ fn node_to_flowables_in_scope(
                         }
                     })(),
                     "pre" => (|| {
-                        let t_extract = std::time::Instant::now();
+                        let t_extract = StoryTimer::start(perf);
                         let mut text = extract_rendered_text(
                             node,
                             resolver,
@@ -3543,7 +3546,7 @@ fn node_to_flowables_in_scope(
                             style.white_space,
                         );
                         if let Some(perf_logger) = perf {
-                            let ms = t_extract.elapsed().as_secs_f64() * 1000.0;
+                            let ms = t_extract.elapsed_ms();
                             perf_logger.log_span_ms("story.text.extract", doc_id, ms);
                         }
                         let before = pseudo_text_for(
@@ -3572,14 +3575,14 @@ fn node_to_flowables_in_scope(
                         if text.is_empty() {
                             container_flowables(Vec::new(), &style)
                         } else {
-                            let t_transform = std::time::Instant::now();
+                            let t_transform = StoryTimer::start(perf);
                             let text = apply_text_transform(&text, style.text_transform);
                             if let Some(perf_logger) = perf {
-                                let ms = t_transform.elapsed().as_secs_f64() * 1000.0;
+                                let ms = t_transform.elapsed_ms();
                                 perf_logger.log_span_ms("story.text.transform", doc_id, ms);
                             }
                             let text_style = text_style_for_flow_text(&style);
-                            let t_glyph = std::time::Instant::now();
+                            let t_glyph = StoryTimer::start(perf);
                             report_missing_glyphs(
                                 report.as_deref_mut(),
                                 font_registry.as_deref(),
@@ -3587,7 +3590,7 @@ fn node_to_flowables_in_scope(
                                 &text,
                             );
                             if let Some(perf_logger) = perf {
-                                let ms = t_glyph.elapsed().as_secs_f64() * 1000.0;
+                                let ms = t_glyph.elapsed_ms();
                                 perf_logger.log_span_ms("story.glyph.report", doc_id, ms);
                             }
                             let paragraph = Paragraph::new(text)
@@ -3651,7 +3654,7 @@ fn node_to_flowables_in_scope(
                             let raster_fallback =
                                 svg_raster_fallback && crate::svg::svg_needs_raster_fallback(&xml);
                             let xml_len = xml.len() as u64;
-                            let t_svg = std::time::Instant::now();
+                            let t_svg = StoryTimer::start(perf);
                             let svg = SvgFlowable::new_pt(width, height, xml)
                                 .with_form_enabled(svg_form)
                                 .with_replaced_raster_fallback(
@@ -3666,7 +3669,7 @@ fn node_to_flowables_in_scope(
                                 .with_tag_role("Figure")
                                 .with_alt(alt);
                             if let Some(perf_logger) = perf {
-                                let ms = t_svg.elapsed().as_secs_f64() * 1000.0;
+                                let ms = t_svg.elapsed_ms();
                                 perf_logger.log_span_ms("svg.compile", None, ms);
                                 perf_logger.log_counts("svg.compile", None, &[("bytes", xml_len)]);
                             }
@@ -3741,7 +3744,7 @@ fn node_to_flowables_in_scope(
                                 )
                             } else {
                                 let xml_len = xml.len() as u64;
-                                let t_svg = std::time::Instant::now();
+                                let t_svg = StoryTimer::start(perf);
                                 let svg = SvgFlowable::new_pt_with_font_context(
                                     width,
                                     height,
@@ -3753,7 +3756,7 @@ fn node_to_flowables_in_scope(
                                 .with_tag_role("Figure")
                                 .with_alt(alt);
                                 if let Some(perf_logger) = perf {
-                                    let ms = t_svg.elapsed().as_secs_f64() * 1000.0;
+                                    let ms = t_svg.elapsed_ms();
                                     perf_logger.log_span_ms("svg.compile", None, ms);
                                     perf_logger.log_counts(
                                         "svg.compile",
@@ -3770,7 +3773,7 @@ fn node_to_flowables_in_scope(
                             }
                         } else {
                             let xml_len = xml.len() as u64;
-                            let t_svg = std::time::Instant::now();
+                            let t_svg = StoryTimer::start(perf);
                             let svg = SvgFlowable::new_pt_with_font_context(
                                 width,
                                 height,
@@ -3782,7 +3785,7 @@ fn node_to_flowables_in_scope(
                             .with_tag_role("Figure")
                             .with_alt(alt);
                             if let Some(perf_logger) = perf {
-                                let ms = t_svg.elapsed().as_secs_f64() * 1000.0;
+                                let ms = t_svg.elapsed_ms();
                                 perf_logger.log_span_ms("svg.compile", None, ms);
                                 perf_logger.log_counts("svg.compile", None, &[("bytes", xml_len)]);
                             }
@@ -4395,11 +4398,6 @@ fn node_to_flowables_in_scope(
                             } else {
                                 let text = apply_text_transform(&text, style.text_transform);
                                 let text_style = text_style_for_flow_text(&style);
-                                let round_baseline = css_direct_text_prefers_nearest_baseline_snap(
-                                    &text_style,
-                                    font_registry.as_deref(),
-                                );
-                                let block_owns_top_overflow = text_style.text_shadows.is_empty();
                                 report_missing_glyphs(
                                     report.as_deref_mut(),
                                     font_registry.as_deref(),
@@ -4422,14 +4420,7 @@ fn node_to_flowables_in_scope(
                                     .with_font_registry(font_registry.clone())
                                     .with_tag_role(direct_text_role);
                                 let items = vec![LayoutItem::Block {
-                                    flowable: Box::new(
-                                        CssLineBoxFlowable::new(Box::new(paragraph))
-                                            .with_round_baseline(round_baseline)
-                                            .with_parent_positioned_top_overflow(
-                                                block_owns_top_overflow,
-                                            ),
-                                    )
-                                        as Box<dyn Flowable>,
+                                    flowable: Box::new(paragraph.into_css_block_line()),
                                     flex_grow: 0.0,
                                     flex_shrink: 1.0,
                                     width_spec: None,
@@ -6401,7 +6392,7 @@ fn pseudo_content_items(
                     .with_pagination(style.pagination),
                 )
             } else {
-                Box::new(paragraph)
+                Box::new(paragraph.into_css_block_line())
             };
             vec![LayoutItem::Block {
                 flowable: paragraph,
@@ -6413,12 +6404,10 @@ fn pseudo_content_items(
         };
         container_flowable_with_role(children, style, None)
             .expect("generated content with a styled box must produce a flowable")
+    } else if is_inline {
+        Box::new(paragraph.with_paint_offset_y(inline_paint_phase_y)) as Box<dyn Flowable>
     } else {
-        if is_inline {
-            Box::new(paragraph.with_paint_offset_y(inline_paint_phase_y)) as Box<dyn Flowable>
-        } else {
-            Box::new(paragraph) as Box<dyn Flowable>
-        }
+        Box::new(paragraph.into_css_block_line()) as Box<dyn Flowable>
     };
     if style_is_css_list_item(style) {
         if let Some((label, outside_gap)) = native_list_bullet_flowable(style, false) {
@@ -6971,8 +6960,15 @@ fn coerce_items_to_inline_run(
                     }
                 )
             })));
+    let fractional_baseline = if snap_baseline_phase && !preserve_nested_floor && ordinary_text_only
+    {
+        crate::flowable::css_fractional_paint_baseline(&parent_text_style, font_registry.as_deref())
+    } else {
+        None
+    };
     let wrap_line_box = |flowable: Box<dyn Flowable>| -> Box<dyn Flowable> {
         let line = CssLineBoxFlowable::new(flowable)
+            .with_fractional_baseline(fractional_baseline)
             .with_round_baseline(round_nested_baseline)
             .with_integral_baseline_rounding(round_integral_baseline)
             .with_nested_floor_compensation(preserve_nested_floor)
@@ -7252,6 +7248,13 @@ mod tests {
     use crate::canvas::{Canvas, Command};
 
     #[test]
+    fn story_timer_is_inactive_without_a_performance_log() {
+        let timer = StoryTimer::start(None);
+        assert!(timer.0.is_none());
+        assert_eq!(timer.elapsed_ms(), 0.0);
+    }
+
+    #[test]
     fn embedded_stylesheets_preserve_raw_text_types_order_and_inert_boundaries() {
         let document = parse_html(
             r#"<style>p::after {content: '&amp;'}</style>
@@ -7333,18 +7336,17 @@ mod tests {
 
     #[test]
     fn percentage_length_components_request_child_paint_snapping() {
-        assert!(length_has_percentage_component(LengthSpec::Percent(0.05)));
-        assert!(length_has_percentage_component(LengthSpec::Calc(
-            CalcLength {
+        assert!(LengthSpec::Percent(0.05).has_percentage_component());
+        assert!(
+            LengthSpec::Calc(CalcLength {
                 abs: Pt::from_f32(2.0),
                 percent: 0.05,
                 em: 0.0,
                 rem: 0.0,
-            }
-        )));
-        assert!(!length_has_percentage_component(LengthSpec::Absolute(
-            Pt::from_f32(3.5)
-        )));
+            })
+            .has_percentage_component()
+        );
+        assert!(!LengthSpec::Absolute(Pt::from_f32(3.5)).has_percentage_component());
     }
 
     fn resolved_clip_path_from_html(html: &str, css: &str) -> ClipPathShapeSpec {
@@ -12118,16 +12120,6 @@ fn normal_flow_container_width(style: &ComputedStyle) -> LengthSpec {
     }
 }
 
-fn length_has_percentage_component(length: LengthSpec) -> bool {
-    match length {
-        LengthSpec::Percent(value) => value.abs() > f32::EPSILON,
-        LengthSpec::Calc(value) => value.percent.abs() > f32::EPSILON,
-        LengthSpec::Clamped(value) => value.value.percent.abs() > f32::EPSILON,
-        LengthSpec::FontRelative(value) => value.base.percent.abs() > f32::EPSILON,
-        _ => false,
-    }
-}
-
 fn compiled_multicol_run(
     children: Vec<Box<dyn Flowable>>,
     style: &ComputedStyle,
@@ -12303,7 +12295,7 @@ fn container_flowable_with_role_options(
         flowables = compile_multicol_child_stream(flowables, style, options.clone());
     }
     if matches!(style.writing_mode, WritingModeMode::HorizontalTb)
-        && length_has_percentage_component(style.padding.left)
+        && style.padding.left.has_percentage_component()
     {
         // LayoutNG retains the fractional content origin created by percentage
         // padding, but snaps each in-flow child's painted border box to CSS
@@ -15694,7 +15686,7 @@ fn table_flowable(
     let mut row_count = 0u64;
     let mut cell_count = 0u64;
     let mut text_chars = 0u64;
-    let t_table = std::time::Instant::now();
+    let t_table = StoryTimer::start(perf);
 
     fn length_spec_is_zero(spec: LengthSpec) -> bool {
         match spec {
@@ -16347,11 +16339,11 @@ fn table_flowable(
             if let Some((mut section, inline_style)) = section_context {
                 can_cache_section =
                     section.id.is_none() && section.classes.is_empty() && inline_style.is_none();
-                let t_section_style = std::time::Instant::now();
+                let t_section_style = StoryTimer::start(perf);
                 let computed =
                     resolver.compute_style(&section, style, inline_style.as_deref(), ancestors);
                 section.apply_computed_container_style(&computed);
-                row_style_ms += t_section_style.elapsed().as_secs_f64() * 1000.0;
+                row_style_ms += t_section_style.elapsed_ms();
                 ancestors.push(section);
                 pushed_section = true;
                 Some(computed)
@@ -16381,7 +16373,7 @@ fn table_flowable(
             None
         } else {
             row.as_element().map(|_| {
-                let t_info = std::time::Instant::now();
+                let t_info = StoryTimer::start(perf);
                 let base_info =
                     element_info_basic(&row, row_child_index, row_child_count, false, Vec::new());
                 let info = if include_prev_siblings {
@@ -16392,7 +16384,7 @@ fn table_flowable(
                 } else {
                     base_info
                 };
-                row_info_ms += t_info.elapsed().as_secs_f64() * 1000.0;
+                row_info_ms += t_info.elapsed_ms();
                 row_info_calls = row_info_calls.saturating_add(1);
                 info
             })
@@ -16448,14 +16440,14 @@ fn table_flowable(
         let row_style_tmp = if can_cache_row {
             None
         } else {
-            let t_row_style = std::time::Instant::now();
+            let t_row_style = StoryTimer::start(perf);
             let computed = resolver.compute_style(
                 &row_info,
                 row_parent_style,
                 row_inline_style.as_deref(),
                 ancestors,
             );
-            row_style_ms += t_row_style.elapsed().as_secs_f64() * 1000.0;
+            row_style_ms += t_row_style.elapsed_ms();
             row_style_cache_miss = row_style_cache_miss.saturating_add(1);
             Some(computed)
         };
@@ -16470,11 +16462,11 @@ fn table_flowable(
             } else {
                 row_style_cache_miss = row_style_cache_miss.saturating_add(1);
             }
-            let t_row_style = std::time::Instant::now();
+            let t_row_style = StoryTimer::start(perf);
             let computed = slot.get_or_insert_with(|| {
                 resolver.compute_style(&row_info, row_parent_style, None, ancestors)
             });
-            row_style_ms += t_row_style.elapsed().as_secs_f64() * 1000.0;
+            row_style_ms += t_row_style.elapsed_ms();
             computed
         } else {
             row_style_tmp.as_ref().unwrap()
@@ -16594,7 +16586,7 @@ fn table_flowable(
             };
 
             let mut cell_info = {
-                let t_info = std::time::Instant::now();
+                let t_info = StoryTimer::start(perf);
                 let base_info =
                     element_info_basic(cell_child, cell_idx + 1, cell_total, false, Vec::new());
                 let info = if include_prev_siblings {
@@ -16605,7 +16597,7 @@ fn table_flowable(
                 } else {
                     base_info
                 };
-                cell_info_ms += t_info.elapsed().as_secs_f64() * 1000.0;
+                cell_info_ms += t_info.elapsed_ms();
                 cell_info_calls = cell_info_calls.saturating_add(1);
                 info
             };
@@ -16637,28 +16629,28 @@ fn table_flowable(
                     } else {
                         cell_style_cache_miss = cell_style_cache_miss.saturating_add(1);
                     }
-                    let t_cell_style = std::time::Instant::now();
+                    let t_cell_style = StoryTimer::start(perf);
                     let st = slot.get_or_insert_with(|| {
                         resolver.compute_style(&cell_info, row_style, None, ancestors)
                     });
-                    cell_style_ms += t_cell_style.elapsed().as_secs_f64() * 1000.0;
+                    cell_style_ms += t_cell_style.elapsed_ms();
                     StyleRef::Borrowed(st)
                 } else {
-                    let t_cell_style = std::time::Instant::now();
+                    let t_cell_style = StoryTimer::start(perf);
                     let computed = resolver.compute_style(&cell_info, row_style, None, ancestors);
-                    cell_style_ms += t_cell_style.elapsed().as_secs_f64() * 1000.0;
+                    cell_style_ms += t_cell_style.elapsed_ms();
                     cell_style_cache_miss = cell_style_cache_miss.saturating_add(1);
                     StyleRef::Owned(computed)
                 }
             } else {
-                let t_cell_style = std::time::Instant::now();
+                let t_cell_style = StoryTimer::start(perf);
                 let computed = resolver.compute_style(
                     &cell_info,
                     row_style,
                     inline_style.as_deref(),
                     ancestors,
                 );
-                cell_style_ms += t_cell_style.elapsed().as_secs_f64() * 1000.0;
+                cell_style_ms += t_cell_style.elapsed_ms();
                 cell_style_cache_miss = cell_style_cache_miss.saturating_add(1);
                 StyleRef::Owned(computed)
             };
@@ -16802,13 +16794,13 @@ fn table_flowable(
             }
 
             if cell_content.is_none() {
-                let t_cell_text = std::time::Instant::now();
+                let t_cell_text = StoryTimer::start(perf);
                 let text = if has_dom_elements {
                     rendered_text_contents(cell_child, resolver, cell_style, &cell_ancestors)
                 } else {
                     cell_child.text_contents()
                 };
-                cell_text_ms += t_cell_text.elapsed().as_secs_f64() * 1000.0;
+                cell_text_ms += t_cell_text.elapsed_ms();
                 // HTML collapsible whitespace does not include NBSP.  Keeping
                 // it here is also what makes `empty-cells: hide` treat a cell
                 // containing `&nbsp;` as non-empty.
@@ -16937,14 +16929,14 @@ fn table_flowable(
 
             let text_style = text_style_for_flow_text(&cell_style);
             if !cell_text.is_empty() {
-                let t_report = std::time::Instant::now();
+                let t_report = StoryTimer::start(perf);
                 report_missing_glyphs(
                     report.as_deref_mut(),
                     font_registry.as_deref(),
                     &text_style,
                     &cell_text,
                 );
-                cell_report_ms += t_report.elapsed().as_secs_f64() * 1000.0;
+                cell_report_ms += t_report.elapsed_ms();
                 cell_report_calls = cell_report_calls.saturating_add(1);
             }
             let cell = TableCell::new(
@@ -16971,6 +16963,7 @@ fn table_flowable(
             );
             let mut cell = cell
                 .with_table_semantics(counters.table_semantics.node(cell_child))
+                .with_border_radius(cell_style.border_radius)
                 .with_border_styles(
                     border_styles.top,
                     border_styles.right,
@@ -17190,7 +17183,7 @@ fn table_flowable(
     }
 
     if let Some(perf_logger) = perf {
-        let ms = t_table.elapsed().as_secs_f64() * 1000.0;
+        let ms = t_table.elapsed_ms();
         perf_logger.log_span_ms("story.table", doc_id, ms);
         perf_logger.log_span_ms("story.table.row_style", doc_id, row_style_ms);
         perf_logger.log_span_ms("story.table.cell_style", doc_id, cell_style_ms);

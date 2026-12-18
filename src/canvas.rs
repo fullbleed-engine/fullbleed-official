@@ -7,6 +7,8 @@ use std::sync::Arc;
 pub const META_FLOWABLE_BBOX_KEY: &str = "__fb_bbox";
 pub const META_HTML_CANVAS_BACKGROUND_KEY: &str = "__fb_html_canvas_background";
 pub const META_HTML_PAGE_AREA_KEY: &str = "__fb_html_page_area";
+pub(crate) const META_HTML_SHADOW_CLIP_KEY: &str = "__fb_html_shadow_clip";
+pub(crate) const META_PAGE_TEXT_LAYER_KEY: &str = "__fb_page_text_layer";
 pub const META_HTML_SCROLLABLE_BOTTOM_KEY: &str = "__fb_html_scrollable_bottom";
 pub const META_HTML_SCROLLABLE_RIGHT_KEY: &str = "__fb_html_scrollable_right";
 pub const META_HTML_SCROLLABLE_TOP_KEY: &str = "__fb_html_scrollable_top";
@@ -610,9 +612,11 @@ struct GraphicsState {
     line_cap: u8,
     line_join: u8,
     blend_mode: MixBlendMode,
+    opaque_paint: bool,
     font_size: Pt,
     font_name: String,
     text_rendering_mode: u8,
+    transformed: bool,
     projective_transform: Option<ProjectiveTransform>,
 }
 
@@ -632,11 +636,15 @@ pub struct Canvas {
     current_mcid: u32,
     // Nearest positioned-ancestor containing block stack for out-of-flow absolute placement.
     abs_containing_block_stack: Vec<Rect>,
+    // CSS fixed positioning uses the selected page's area, including when
+    // painting overlays before the first frame or after the last one.
+    css_page_area: Option<Rect>,
     // Raster effects are compositor layers. A normal container can defer a
     // child's completed layer until its vector content has been emitted while
     // keeping the layer inside the container's clip/opacity/transform state.
     compositor_scopes: Vec<CompositorScope>,
     fragmentainer_stack: Vec<Rect>,
+    filter_source: bool,
     perspective_context_stack: Vec<PerspectiveContext>,
     // Descendants of an inline-axis overflow clip do not contribute to the
     // document scrollable width used by the final HTML page-fit pass. Keep
@@ -645,6 +653,73 @@ pub struct Canvas {
     html_scrollable_right_clip_depth: usize,
     html_scrollable_bottom_clip_depth: usize,
     html_scrollable_top_clip_depth: usize,
+}
+
+/// Ordinary source-over paint can share the caller's backdrop. A clip still
+/// needs an isolated surface if any descendant can read or blend with it.
+/// Accept only self-contained vector paint, including per-paint alpha. For
+/// nested clips, require a local definition immediately followed by its use.
+fn simple_clip_paint(commands: &[Command]) -> bool {
+    use Command::*;
+    let mut iter = commands.iter();
+    while let Some(command) = iter.next() {
+        match command {
+            DefineForm {
+                resource_id,
+                commands,
+                ..
+            } => {
+                if !matches!(iter.next(), Some(DrawForm { resource_id: id, .. }) if id == resource_id)
+                    || !simple_clip_paint(commands)
+                {
+                    return false;
+                }
+            }
+            SaveState
+            | RestoreState
+            | Translate(..)
+            | CssTransformOrigin { .. }
+            | Scale(..)
+            | Rotate(_)
+            | ConcatMatrix { .. }
+            | Meta { .. }
+            | SetFillColor(_)
+            | SetStrokeColor(_)
+            | SetLineWidth(_)
+            | SetLineCap(_)
+            | SetLineJoin(_)
+            | SetMiterLimit(_)
+            | SetDash { .. }
+            | SetOpacity { .. }
+            | SetFontName(_)
+            | SetFontSize(_)
+            | SetTextRenderingMode(_)
+            | ClipRect { .. }
+            | ClipPath { .. }
+            | MoveTo { .. }
+            | LineTo { .. }
+            | CurveTo { .. }
+            | ClosePath
+            | Fill
+            | FillEvenOdd
+            | Stroke
+            | FillStroke
+            | FillStrokeEvenOdd
+            | DrawString { .. }
+            | DrawStringTransformed { .. }
+            | DrawGlyphRun { .. }
+            | DrawSyntheticBoldGlyphRun { .. }
+            | DrawRect { .. }
+            | BeginTag { .. }
+            | BeginTagActualText { .. }
+            | EndTag
+            | BeginArtifact { .. }
+            | BeginOptionalContent { .. }
+            | EndMarkedContent => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 impl Canvas {
@@ -662,15 +737,19 @@ impl Canvas {
                 line_cap: 0,
                 line_join: 0,
                 blend_mode: MixBlendMode::Normal,
+                opaque_paint: true,
                 font_size: Pt::from_f32(12.0),
                 font_name: "Helvetica".to_string(),
                 text_rendering_mode: 0,
+                transformed: false,
                 projective_transform: None,
             },
             current_mcid: 0,
             abs_containing_block_stack: Vec::new(),
+            css_page_area: None,
             compositor_scopes: Vec::new(),
             fragmentainer_stack: Vec::new(),
+            filter_source: false,
             perspective_context_stack: Vec::new(),
             html_scrollable_right_clip_depth: 0,
             html_scrollable_bottom_clip_depth: 0,
@@ -678,8 +757,27 @@ impl Canvas {
         }
     }
 
+    pub(crate) fn new_filter_source(page_size: Size) -> Self {
+        Self {
+            filter_source: true,
+            ..Self::new(page_size)
+        }
+    }
+
+    pub(crate) fn is_filter_source(&self) -> bool {
+        self.filter_source
+    }
+
     pub fn page_size(&self) -> Size {
         self.page_size
+    }
+
+    pub(crate) fn set_css_page_area(&mut self, area: Rect) {
+        self.css_page_area = Some(area);
+    }
+
+    pub(crate) fn css_page_area(&self) -> Option<Rect> {
+        self.css_page_area
     }
 
     /// Select the physical size for the current page. The metadata is ignored
@@ -687,6 +785,7 @@ impl Canvas {
     /// document mixes default and named-page geometries.
     pub fn set_page_size(&mut self, page_size: Size) {
         self.page_size = page_size.quantized();
+        self.css_page_area = None;
         self.current.commands.push(Command::Meta {
             key: META_PAGE_SIZE_KEY.to_string(),
             value: format!(
@@ -719,9 +818,11 @@ impl Canvas {
             line_cap: 0,
             line_join: 0,
             blend_mode: MixBlendMode::Normal,
+            opaque_paint: true,
             font_size: Pt::from_f32(12.0),
             font_name: "Helvetica".to_string(),
             text_rendering_mode: 0,
+            transformed: false,
             projective_transform: None,
         };
         self.current_mcid = 0;
@@ -747,6 +848,30 @@ impl Canvas {
         self.fragmentainer_stack.last().copied()
     }
 
+    /// Scope the clip to the finished outer shadow. The page area is in
+    /// page coordinates, so it cannot be applied inside a local transform.
+    pub(crate) fn paint_outer_shadow(&mut self, ink: Rect, paint: impl FnOnce(&mut Self)) {
+        let clip = !self.current_state.transformed
+            && self.current_state.projective_transform.is_none()
+            && self.current_fragmentainer().is_some_and(|area| {
+                (area.x > Pt::ZERO && ink.x < area.x)
+                    || (area.y > Pt::ZERO && ink.y < area.y)
+                    || (area.x + area.width < self.page_size.width
+                        && ink.x + ink.width > area.x + area.width)
+                    || (area.y + area.height < self.page_size.height
+                        && ink.y + ink.height > area.y + area.height)
+            });
+        if clip {
+            self.save_state();
+            // Only the document fit pass knows whether the page will shrink.
+            self.meta(META_HTML_SHADOW_CLIP_KEY, "");
+        }
+        paint(self);
+        if clip {
+            self.restore_state();
+        }
+    }
+
     pub(crate) fn push_perspective_context(&mut self, context: PerspectiveContext) {
         self.perspective_context_stack.push(context);
     }
@@ -766,6 +891,10 @@ impl Canvas {
                 .map(|current| current.multiply(transform))
                 .unwrap_or(transform),
         );
+    }
+
+    pub(crate) fn has_projective_transform(&self) -> bool {
+        self.current_state.projective_transform.is_some()
     }
 
     fn project_point(&self, x: Pt, y: Pt) -> (Pt, Pt) {
@@ -922,6 +1051,7 @@ impl Canvas {
             *transform = transform.multiply(ProjectiveTransform::translation(x, y, Pt::ZERO));
             return;
         }
+        self.current_state.transformed |= x != Pt::ZERO || y != Pt::ZERO;
         self.current.commands.push(Command::Translate(x, y));
     }
 
@@ -935,6 +1065,7 @@ impl Canvas {
             ));
             return;
         }
+        self.current_state.transformed = true;
         self.current
             .commands
             .push(Command::CssTransformOrigin { x, y, inverse });
@@ -945,6 +1076,7 @@ impl Canvas {
             *transform = transform.multiply(ProjectiveTransform::scale(x, y, 1.0));
             return;
         }
+        self.current_state.transformed = true;
         self.current.commands.push(Command::Scale(x, y));
     }
 
@@ -958,6 +1090,7 @@ impl Canvas {
             ));
             return;
         }
+        self.current_state.transformed = true;
         self.current.commands.push(Command::Rotate(angle_radians));
     }
 
@@ -974,6 +1107,7 @@ impl Canvas {
             *transform = transform.multiply(affine);
             return;
         }
+        self.current_state.transformed = true;
         self.current
             .commands
             .push(Command::ConcatMatrix { a, b, c, d, e, f });
@@ -1131,6 +1265,7 @@ impl Canvas {
     }
 
     pub fn set_opacity(&mut self, fill: f32, stroke: f32) {
+        self.current_state.opaque_paint = fill >= 1.0 && stroke >= 1.0;
         self.current.commands.push(Command::SetOpacity {
             fill: fill.clamp(0.0, 1.0),
             stroke: stroke.clamp(0.0, 1.0),
@@ -1467,6 +1602,19 @@ impl Canvas {
         });
     }
 
+    pub(crate) fn define_clip_form(&mut self, id: String, size: Size, commands: Vec<Command>) {
+        // Applying an inherited opacity to individual overlapping objects
+        // would change their colors. Keep the original group in that case.
+        if self.current_state.opaque_paint
+            && self.current_state.blend_mode == MixBlendMode::Normal
+            && simple_clip_paint(&commands)
+        {
+            self.define_form(id, size.width, size.height, commands);
+        } else {
+            self.define_isolated_form(id, size.width, size.height, commands);
+        }
+    }
+
     pub fn define_isolated_form(
         &mut self,
         resource_id: impl Into<String>,
@@ -1564,6 +1712,7 @@ impl Canvas {
         }
         let current = std::mem::replace(&mut self.current, Page::new());
         self.pages.push(current);
+        self.css_page_area = None;
         self.state_stack.clear();
         self.current_state = GraphicsState {
             fill_color: Color::BLACK,
@@ -1572,9 +1721,11 @@ impl Canvas {
             line_cap: 0,
             line_join: 0,
             blend_mode: MixBlendMode::Normal,
+            opaque_paint: true,
             font_size: Pt::from_f32(12.0),
             font_name: "Helvetica".to_string(),
             text_rendering_mode: 0,
+            transformed: false,
             projective_transform: None,
         };
         self.current_mcid = 0;
@@ -1800,6 +1951,29 @@ impl Canvas {
         self.current.commands.is_empty()
     }
 
+    /// A CSS layer moves page content into a Form for compositing only.
+    /// Keep the page font for synthetic bold so PDF selection geometry
+    /// stays fixed when opacity or clipping changes.
+    pub(crate) fn finish_page_layer(self) -> Vec<Command> {
+        let Some(page) = self.finish().pages.into_iter().next() else {
+            return Vec::new();
+        };
+        let mut commands = page.commands;
+        if commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::DrawSyntheticBoldGlyphRun { .. }))
+        {
+            commands.insert(
+                0,
+                Command::Meta {
+                    key: META_PAGE_TEXT_LAYER_KEY.into(),
+                    value: String::new(),
+                },
+            );
+        }
+        commands
+    }
+
     pub fn finish(mut self) -> Document {
         if !self.current.commands.is_empty() || self.pages.is_empty() {
             self.show_page();
@@ -1821,6 +1995,73 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_forms_respect_caller_paint_across_state_and_page_boundaries() {
+        let size = Size {
+            width: Pt::from_f32(100.0),
+            height: Pt::from_f32(100.0),
+        };
+        let mut canvas = Canvas::new(size);
+        let check = |canvas: &mut Canvas, isolated: bool| {
+            canvas.define_clip_form("clip".into(), size, vec![Command::Fill]);
+            assert_eq!(
+                matches!(
+                    canvas.current.commands.last(),
+                    Some(Command::DefineIsolatedForm { .. })
+                ),
+                isolated
+            );
+        };
+        check(&mut canvas, false);
+        canvas.save_state();
+        canvas.set_opacity(1.0, 0.5);
+        check(&mut canvas, true);
+        canvas.save_state();
+        canvas.set_opacity(1.0, 1.0);
+        check(&mut canvas, false);
+        canvas.restore_state();
+        check(&mut canvas, true);
+        canvas.restore_state();
+        check(&mut canvas, false);
+        canvas.set_blend_mode(MixBlendMode::Multiply);
+        check(&mut canvas, true);
+        canvas.set_opacity(0.5, 1.0);
+        canvas.show_page();
+        check(&mut canvas, false);
+        canvas.set_opacity(0.5, 1.0);
+        check(&mut canvas, true);
+        canvas.restart_current_page(size);
+        check(&mut canvas, false);
+    }
+
+    #[test]
+    fn nested_clip_paint_requires_an_adjacent_self_contained_form() {
+        let form = |commands| Command::DefineForm {
+            resource_id: "local".into(),
+            width: Pt::from_f32(10.0),
+            height: Pt::from_f32(10.0),
+            commands,
+        };
+        let draw = |id: &str| Command::DrawForm {
+            resource_id: id.into(),
+            x: Pt::ZERO,
+            y: Pt::ZERO,
+            width: Pt::from_f32(10.0),
+            height: Pt::from_f32(10.0),
+        };
+        let plain = form(vec![Command::Fill]);
+        assert!(simple_clip_paint(&[plain.clone(), draw("local")]));
+        assert!(!simple_clip_paint(&[plain.clone(), draw("external")]));
+        assert!(!simple_clip_paint(&[plain]));
+        assert!(!simple_clip_paint(&[draw("external")]));
+        assert!(!simple_clip_paint(&[
+            form(vec![Command::SetBlendMode {
+                mode: MixBlendMode::Difference,
+            }]),
+            draw("local"),
+        ]));
+    }
 
     #[test]
     fn inline_overflow_clip_excludes_descendants_from_html_scroll_width() {

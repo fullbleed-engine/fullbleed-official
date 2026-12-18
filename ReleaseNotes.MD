@@ -1,3 +1,32 @@
+# Fullbleed Release Notes - 2.5.54
+
+**Text that copies cleanly.** When a registered font lacks a bold face, the
+renderer can now paint eligible synthetic bold text as one searchable run.
+The PDF retains the source letters in ligatures such as `ffi` in `office`.
+Right-aligned amounts and centered labels use the painted widths of eligible
+shaped lines. This can move text and change PDF bytes.
+
+**Printed pages.** Fixed headers and footers use the selected page margins.
+Grid items that fit together on the next page stay together. The update also
+corrects generated labels, counters, shadow clipping, border tiles and
+decorations on split boxes. Separate-border table cells respect rounded
+corners when painting their backgrounds, borders and inset shadows.
+
+**Reading PDFs.** Fullbleed's text extractor follows placed Form XObjects in
+drawing order. A document can return more text than in 2.5.53. A repeated
+placement contributes text each time the form is drawn.
+
+**Timing.** The HTML compiler skips diagnostic clock reads when performance
+logging is off. The cause of the historical Node worker crash in
+[fullbleed-node #7](https://github.com/fullbleed-engine/fullbleed-node/issues/7)
+remains unconfirmed.
+
+Before updating a workflow that compares PDF bytes, review the rendered
+pages and extracted text. The [verification runbook](docs/release/2.5.54-runbook.md)
+describes the checks and [issue #54](https://github.com/fullbleed-engine/fullbleed-official/issues/54)
+tracks remaining CSS differences. Component authoring retains its existing
+alpha status.
+
 # Fullbleed Release Notes - 2.5.53
 
 **Photographs.** The default PDF writer can validate and embed a JPEG without

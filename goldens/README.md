@@ -78,3 +78,11 @@ headings, text content, and single-page layout remain intact. The old PDF had no
 embedded fonts; the corrected PDF embeds Inter. Both 144-DPI previews were
 reviewed, and the source-candidate output exactly matches the failed CI job's
 reported PDF and PNG hashes. The Acme invoice and bank statement are unchanged.
+
+The 2.5.54 review compared all four 144 dpi pages with the published 2.5.53
+wheel. The changed areas are the invoice number and date, the contact and
+amount columns of the statement, and two labels on the menu. The page counts
+are unchanged. MuPDF, PDFium and Fullbleed returned identical text for each
+pair. pypdf differed only in whitespace on the invoice. All three validation
+reports changed only in `bytes_written`. The tests for shaped alignment
+independently check the right edge using the embedded glyph advances.

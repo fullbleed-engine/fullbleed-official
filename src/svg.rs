@@ -2522,6 +2522,31 @@ impl SvgBounds {
     }
 }
 
+/// Prove a whole path-only tile is outside a page slice. Authoring bounds
+/// approximate glyphs and filter effects, so keep those on the clipped path.
+pub(crate) fn paths_outside_vertical_slice(items: &[CompiledItem], top: Pt, bottom: Pt) -> bool {
+    items.iter().all(|item| match item {
+        CompiledItem::Path(path) => {
+            // The control points bound the complete curve. Ignore clipping
+            // and include square caps and the full possible miter extension.
+            let Some((_, y, _, height)) = bbox_of_segs(&path.segs) else {
+                return false;
+            };
+            let stroke =
+                if path.style.stroke.color.is_some() || path.style.stroke.gradient_id.is_some() {
+                    path.style.stroke_width.max(0.0) * 0.5 * path.style.miter_limit.max(2.0)
+                } else {
+                    0.0
+                };
+            y + height + stroke < top.to_f32() || y - stroke > bottom.to_f32()
+        }
+        CompiledItem::Group(group) if group.filter.is_none() => {
+            paths_outside_vertical_slice(&group.items, top, bottom)
+        }
+        _ => false,
+    })
+}
+
 fn compiled_item_bounds(item: &CompiledItem) -> Option<SvgBounds> {
     match item {
         CompiledItem::Path(path) => {
@@ -4911,6 +4936,22 @@ mod tests {
             !svg_needs_raster_fallback(svg),
             "native features and fallback-equivalent foreignObject handling should stay native"
         );
+    }
+
+    #[test]
+    fn sliced_svg_keeps_strokes_curves_and_uncertain_bounds() {
+        let outside = |body: &str| {
+            let svg = format!(r#"<svg viewBox="0 0 100 100">{body}</svg>"#);
+            let paths = compile_svg(&svg, Pt::from_i32(100), Pt::from_i32(100));
+            assert!(!paths.is_empty());
+            paths_outside_vertical_slice(&paths, Pt::from_i32(50), Pt::from_i32(100))
+        };
+        assert!(outside(r#"<rect width="20" height="20"/>"#));
+        assert!(!outside(
+            r#"<path d="M0 49H90" stroke="red" stroke-width="6"/>"#
+        ));
+        assert!(!outside(r#"<path d="M0 0C0 90 90 90 90 0Z"/>"#));
+        assert!(!outside(r#"<text x="1" y="10">Name</text>"#));
     }
 
     #[test]

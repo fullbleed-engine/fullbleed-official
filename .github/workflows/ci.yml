@@ -1,7 +1,7 @@
 name: CI
 
 env:
-  FULLBLEED_CI_VERSION: "2.5.53"
+  FULLBLEED_CI_VERSION: "2.5.54"
   RUST_MIN_STACK: "4194304"
 
 on:
@@ -202,6 +202,31 @@ jobs:
         with:
           name: reported-feedback-${{ runner.os }}
           path: target/reported-feedback/
+          if-no-files-found: warn
+
+      - name: Verify printed layout and searchable text from the installed wheel
+        run: >-
+          python -I -m pytest --noconftest --import-mode=importlib
+          tests/test_fullbleed_border_image_tiling.py
+          tests/test_fullbleed_clip_groups.py
+          tests/test_fullbleed_fixed_page_area.py
+          tests/test_fullbleed_inline_line_height.py
+          tests/test_fullbleed_optional_html_timing.py
+          tests/test_fullbleed_outer_shadow_page_area.py
+          tests/test_fullbleed_searchable_bold.py
+          tests/test_fullbleed_shaped_alignment.py
+          tests/test_fullbleed_sliced_filter_edges.py
+          tests/test_fullbleed_sliced_svg_background.py
+          tests/test_fullbleed_synthetic_bold_slant.py
+          tests/test_fullbleed_table_cell_corners.py
+          -q -ra --basetemp target/print-layout --junitxml target/print-layout/results.xml
+
+      - name: Retain layout checks and generated pages
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: print-layout-${{ runner.os }}
+          path: target/print-layout/
           if-no-files-found: warn
 
       - name: Smoke-test installed wheel

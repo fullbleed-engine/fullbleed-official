@@ -326,6 +326,7 @@ struct CompiledTextConstraint {
     word_spacing: Pt,
     css_pixel_snap_metrics: bool,
     align: u8,
+    shaped_alignment: bool,
 }
 
 #[derive(Clone)]
@@ -378,6 +379,8 @@ impl CompiledFlowBoundRecord {
 
 impl CompiledTextConstraint {
     fn parse(value: &str) -> Option<Self> {
+        let shaped = value.strip_suffix(":shaped");
+        let value = shaped.unwrap_or(value);
         let mut fields = value.split(':');
         let origin_x = Pt::from_milli_i64(fields.next()?.parse().ok()?);
         let position_max_width = Pt::from_milli_i64(fields.next()?.parse().ok()?);
@@ -408,6 +411,7 @@ impl CompiledTextConstraint {
             word_spacing,
             css_pixel_snap_metrics,
             align,
+            shaped_alignment: shaped.is_some(),
         })
     }
 
@@ -858,6 +862,20 @@ impl CompiledFlowRecordProgram {
             let _ = prototype_text;
             let bound_x = match (patch.constraint, constrained_width) {
                 (Some(constraint), Some(width)) => {
+                    // Keep wrap guards on the layout estimate, but place each
+                    // replacement by its own advances. A kerning adjustment or
+                    // ligature in the prototype is not a constant offset.
+                    let width = if constraint.shaped_alignment {
+                        let (options, text) = text_shape::decode_shape_options(&new_text);
+                        registry.measure_shaped_text_width(
+                            &patch.font_name,
+                            patch.font_size,
+                            text,
+                            options,
+                        )
+                    } else {
+                        width
+                    };
                     let position_extra = constraint.old_position_width - constraint.old_width;
                     let target_position_width = (width + position_extra).max(Pt::ZERO);
                     constraint.aligned_x(target_position_width)
@@ -2968,6 +2986,31 @@ fn apply_html_page_shrink_to_fit(doc: &mut Document) {
         .filter(|scale| scale.is_finite() && *scale > 0.0)
         .fold(1.0_f32, f32::min);
     let should_scale = (0.0..1.0).contains(&scale);
+    // Fit already clips the entire content layer in physical page space.
+    // A second, pre-fit clip would cut off shadows that fit after scaling.
+    // At natural size only clip the shadow, leaving ordinary overflow and
+    // the template's margin boxes alone.
+    if !should_scale {
+        for (page, fit) in doc.pages.iter_mut().zip(&page_fits) {
+            for command in &mut page.commands[fit.content_start..] {
+                if matches!(command, Command::Meta { key, .. } if key == canvas::META_HTML_SHADOW_CLIP_KEY)
+                {
+                    let Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    } = fit.page_area;
+                    *command = Command::ClipRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    };
+                }
+            }
+        }
+    }
     let has_previous_fragment_overflow = page_fits.iter().skip(1).any(|fit| {
         fit.min_top_milli
             .is_some_and(|top| top < fit.page_area.y.to_milli_i64())
@@ -7297,7 +7340,20 @@ impl FullBleed {
             resolved.page_styles,
             self.font_registry.clone(),
             root_text,
-        );
+        )
+        .into_iter()
+        .map(|template| {
+            // Each HTML template has a single frame with the resolved page
+            // margins. Bind it when the template is selected, including a
+            // restart for a named first page. Native frames are independent.
+            match template.primary_frame_rect() {
+                Some(area) => {
+                    template.append_on_page(move |canvas, _| canvas.set_css_page_area(area))
+                }
+                None => template,
+            }
+        })
+        .collect();
         (page_templates, resolver)
     }
 
@@ -9576,7 +9632,10 @@ impl FullBleedBuilder {
         }
         validate_pdf_options(&self.pdf_options)?;
         let mut registry = FontRegistry::new();
-        registry.set_use_full_unicode_metrics(self.unicode_metrics);
+        registry.set_text_options(
+            self.unicode_metrics,
+            self.pdf_options.shape_text && self.pdf_options.unicode_support,
+        );
         for dir in &self.font_dirs {
             registry.register_dir(dir);
         }
@@ -10169,20 +10228,9 @@ fn with_page_margin_boxes(
                 let paragraph = Paragraph::new(text)
                     .with_style(text_style.clone())
                     .with_align(align)
-                    .with_font_registry(Some(registry.clone()));
-                let text_size = paragraph.wrap(content_rect.width, content_rect.height);
-                // CSS page-margin boxes use `vertical-align: middle` by
-                // default. Oversized line boxes therefore overflow equally
-                // above and below the margin area instead of being pinned to
-                // its top edge.
-                let y = content_rect.y + (content_rect.height - text_size.height) / 2;
-                paragraph.draw(
-                    canvas,
-                    content_rect.x,
-                    y,
-                    content_rect.width,
-                    content_rect.height,
-                );
+                    .with_font_registry(Some(registry.clone()))
+                    .into_css_block_line();
+                paragraph.draw_in_page_margin(canvas, content_rect);
             }
             canvas.end_marked_content();
             canvas.restore_state();
@@ -11837,6 +11885,80 @@ mod tests {
             .expect("grid body should split after its first fixed row");
         assert!(first.wrap(page_width, page_height).height <= page_height);
         assert!(remaining.wrap(page_width, page_height).height > Pt::ZERO);
+    }
+
+    #[test]
+    fn pagination_grid_avoids_splitting_a_pair_when_the_row_fits_on_a_fresh_page() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let html = "<div class='grid'><div class='row'><div class='lead'>START</div>\
+            <div class='lead'>VALUE</div></div><div class='row'><div>VERIFY</div>\
+            <div class='detail'>FIRST<br>SECOND<br>THIRD<br>LAST</div></div></div>";
+        for (rule, moved) in [
+            ("auto", false),
+            ("avoid-column", false),
+            ("avoid", true),
+            ("avoid-page", true),
+        ] {
+            let css = format!(
+                "@page {{ size: 240pt 120pt; margin: 0 }} \
+                 * {{ margin: 0; box-sizing: border-box; font: 10pt/16pt Courier }} \
+                 .grid {{ display: grid; grid-template-columns: 90pt 150pt; row-gap: 4pt }} \
+                 .row {{ display: contents }} .row > div {{ padding: 3pt }} \
+                 .lead {{ height: 70pt }} .detail {{ break-inside: {rule} }}"
+            );
+            let doc = engine.render_to_document(html, &css).expect("render");
+            assert_eq!(doc.pages.len(), 2, "{rule}");
+            assert!(page_contains_text(&doc.pages[0], "START"));
+            for word in ["VERIFY", "FIRST"] {
+                assert_eq!(
+                    page_contains_text(&doc.pages[0], word),
+                    !moved,
+                    "{rule} {word}"
+                );
+                assert_eq!(
+                    page_contains_text(&doc.pages[1], word),
+                    moved,
+                    "{rule} {word}"
+                );
+            }
+            assert!(page_contains_text(&doc.pages[1], "LAST"));
+        }
+    }
+
+    #[test]
+    fn pagination_grid_oversized_avoid_row_still_uses_space_after_earlier_rows() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let html = "<div class='grid'><div>START</div><div>VALUE</div><div>VERIFY</div>\
+            <div>FIRST<br>A<br>B<br>C<br>D<br>E<br>F<br>G<br>LAST</div></div>";
+        let css = "@page { size: 240pt 120pt; margin: 0 } \
+            * { margin: 0; font: 10pt/16pt Courier } \
+            .grid { display: grid; grid-template-columns: 90pt 150pt } \
+            .grid > div { break-inside: avoid; padding: 3pt }";
+        let doc = engine.render_to_document(html, css).expect("render");
+        assert_eq!(doc.pages.len(), 2);
+        for word in ["START", "VERIFY", "FIRST"] {
+            assert!(page_contains_text(&doc.pages[0], word), "{word}");
+            assert!(!page_contains_text(&doc.pages[1], word), "{word}");
+        }
+        assert!(page_contains_text(&doc.pages[1], "LAST"));
+    }
+
+    #[test]
+    fn pagination_grid_first_row_can_move_past_a_sibling() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let html = "<div class='lead'>INTRO</div><div class='grid'><div>LABEL</div>\
+            <div>FIRST<br>SECOND<br>THIRD<br>LAST</div></div>";
+        let css = "@page { size: 240pt 120pt; margin: 0 } \
+            * { margin: 0; font: 10pt/16pt Courier } .lead { height: 76pt } \
+            .grid { display: grid; grid-template-columns: 90pt 150pt } \
+            .grid > div { break-inside: avoid-page; padding: 3pt }";
+        let doc = engine.render_to_document(html, css).expect("render");
+        assert_eq!(doc.pages.len(), 2);
+        assert!(page_contains_text(&doc.pages[0], "INTRO"));
+        for word in ["LABEL", "FIRST", "LAST"] {
+            assert!(!page_contains_text(&doc.pages[0], word), "{word}");
+            assert!(page_contains_text(&doc.pages[1], word), "{word}");
+        }
     }
 
     #[test]
@@ -14494,6 +14616,97 @@ mod tests {
             ["L", "M", "R"]
         );
         assert!(draws[0].1 < draws[1].1 && draws[1].1 < draws[2].1);
+    }
+
+    #[test]
+    fn centered_page_margin_lines_preserve_both_overflow_and_extra_space() {
+        let engine = FullBleed::builder()
+            .register_font_file(repo_font_path("NotoSans-Regular.ttf"))
+            .build()
+            .expect("engine with bundled font");
+        let document = engine
+            .render_to_document(
+                "<html><body>BODY</body></html>",
+                r#"
+                    @page { size: 440px 360px; margin: 26px 0 34px;
+                        @top-left { content: "TOP" }
+                        @bottom-left { content: "END" counter(page) }
+                    }
+                    * { margin: 0 }
+                    html { font: 20px/30px 'Noto Sans' }
+                "#,
+            )
+            .expect("render centered margin labels");
+        assert_eq!(document.pages.len(), 1);
+        // The 30px line overflows by 2px on each side at the top and has
+        // 2px spare on each side at the bottom. Keep the 22.5px offset.
+        let mut labels = Vec::new();
+        for command in &document.pages[0].commands {
+            if let Command::DrawString { text, y, .. } = command {
+                if text == "TOP" || text == "END1" {
+                    labels.push((text.as_str(), *y + Pt::from_f32(15.0)));
+                }
+            }
+        }
+        labels.sort_by_key(|(_, y)| y.to_milli_i64());
+        assert_eq!(
+            labels,
+            [
+                ("TOP", Pt::from_f32(15.375)),
+                ("END1", Pt::from_f32(262.875)),
+            ]
+        );
+    }
+
+    #[test]
+    fn generated_block_and_margin_labels_share_the_body_text_baseline() {
+        let engine = FullBleed::builder()
+            .register_font_file(repo_font_path("NotoSans-Regular.ttf"))
+            .build()
+            .expect("engine with bundled font");
+        let document = engine
+            .render_to_document(
+                r#"<html><body><div data-title="TOP">PLAIN</div>
+                    <div class="before"></div><div class="after"></div>
+                    <table><tr><td><div class="cell"></div></td></tr></table>
+                </body></html>"#,
+                r#"
+                    @page { size: 440px 360px; margin: 30px 0;
+                        @top-left { content: string(title, start); }
+                        @bottom-left { content: "END" counter(page); }
+                    }
+                    * { margin: 0; padding: 0; border: 0 }
+                    html { font: 20px/30px 'Noto Sans' }
+                    [data-title] { string-set: title attr(data-title) }
+                    .before::before { display: block; content: 'BEFORE' }
+                    .after::after { display: block; content: 'AFTER'; background: yellow }
+                    table { border-collapse: collapse; width: 260px }
+                    td { vertical-align: top }
+                    .cell::before { display: block; content: 'CELL'; background: green }
+                "#,
+            )
+            .expect("render generated labels");
+        assert_eq!(document.pages.len(), 1);
+        // At 20px the registered face leaves an odd number of CSS pixels of
+        // leading. Paint each label at the same offset in its 30px line box.
+        let mut labels = Vec::new();
+        for command in &document.pages[0].commands {
+            if let Command::DrawString { text, y, .. } = command {
+                labels.push((text.as_str(), *y + Pt::from_f32(15.0)));
+            }
+        }
+        labels.sort_by_key(|(_, y)| y.to_milli_i64());
+        assert_eq!(
+            labels,
+            [
+                ("TOP", Pt::from_f32(16.5)),
+                ("PLAIN", Pt::from_f32(39.0)),
+                ("BEFORE", Pt::from_f32(61.5)),
+                ("AFTER", Pt::from_f32(84.0)),
+                ("CELL", Pt::from_f32(106.5)),
+                ("END1", Pt::from_f32(264.0)),
+            ]
+        );
     }
 
     #[test]
