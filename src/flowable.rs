@@ -6,7 +6,7 @@ use crate::canvas::{
     PerspectiveContext, ProjectiveTransform,
 };
 use crate::font::{FontRegistry, GlyphOutlineCommand, RegisteredPositionedGlyphOutline};
-use crate::perf::PerfLogger;
+use crate::perf::{PerfLogger, Timer};
 use crate::style::{
     ColumnFillMode, DirectionMode, FootnoteDisplay, FootnotePolicy, ImageRenderingMode,
     ObjectFitMode, OverflowMode, ScrollbarGutterMode, TextTransformMode, WritingModeMode,
@@ -18,7 +18,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path as FsPath;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 const SOFT_HYPHEN: char = '\u{00AD}';
 
@@ -256,15 +255,15 @@ fn perf_enabled() -> bool {
     PERF_CTX.with(|ctx| ctx.borrow().is_some())
 }
 
-fn perf_start() -> Option<Instant> {
+fn perf_start() -> Option<Timer> {
     if perf_enabled() {
-        Some(Instant::now())
+        Some(Timer::now())
     } else {
         None
     }
 }
 
-fn log_perf_span(name: &str, start: Instant) {
+fn log_perf_span(name: &str, start: Timer) {
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     PERF_CTX.with(|ctx| {
         if let Some(ctx) = ctx.borrow().as_ref() {
@@ -281,7 +280,7 @@ fn log_perf_counts(name: &str, counts: &[(&str, u64)]) {
     });
 }
 
-fn perf_end(name: &str, start: Option<Instant>) {
+fn perf_end(name: &str, start: Option<Timer>) {
     if let Some(start) = start {
         log_perf_span(name, start);
     }

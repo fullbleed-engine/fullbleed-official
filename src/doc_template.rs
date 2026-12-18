@@ -9,10 +9,10 @@ use crate::flowable::{BreakBefore, Flowable, FootnoteContinuationFlowable};
 use crate::frame::{AddResult, AddTrace};
 use crate::metrics::{DocumentMetrics, PageMetrics};
 use crate::page_template::{PageSelector, PageTemplate};
+use crate::perf::Timer;
 use crate::types::Pt;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
 
 fn bool_to_flag(value: bool) -> u8 {
     if value { 1 } else { 0 }
@@ -489,7 +489,7 @@ impl DocTemplate {
         let mut frame_index = 0usize;
         let mut placed_on_page = false;
         let mut metrics = DocumentMetrics::default();
-        let mut page_start = Instant::now();
+        let mut page_start = Timer::now();
         let mut page_flowables = 0usize;
         let mut source_order = 0usize;
 
@@ -554,7 +554,7 @@ impl DocTemplate {
                            page_number: usize,
                            page_flowables: &mut usize,
                            metrics: &mut DocumentMetrics,
-                           page_start: &mut Instant,
+                           page_start: &mut Timer,
                            fixed_overlays_front: &[Box<dyn Flowable>],
                            root_out_of_flow_front: &[Box<dyn Flowable>]| {
             if canvas.is_current_empty()
@@ -581,7 +581,7 @@ impl DocTemplate {
             });
             canvas.show_page();
             *page_flowables = 0;
-            *page_start = Instant::now();
+            *page_start = Timer::now();
         };
 
         macro_rules! advance_page {

@@ -1485,11 +1485,11 @@ pub fn html_to_story_with_resolver_and_fonts_and_report(
 
 // HTML compilation visits every element, text run and table cell. On WASI,
 // each clock read crosses the host boundary, even if the result is discarded.
-struct StoryTimer(Option<std::time::Instant>);
+struct StoryTimer(Option<crate::perf::Timer>);
 
 impl StoryTimer {
     fn start(perf: Option<&crate::perf::PerfLogger>) -> Self {
-        Self(perf.map(|_| std::time::Instant::now()))
+        Self(perf.map(|_| crate::perf::Timer::now()))
     }
 
     fn elapsed_ms(self) -> f64 {

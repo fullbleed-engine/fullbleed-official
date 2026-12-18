@@ -6,6 +6,14 @@
 //! it does not execute JavaScript or implement every browser CSS feature. See the
 //! [CSS coverage guide](https://docs.fullbleed.dev/css-coverage/).
 //!
+//! # Bare WebAssembly
+//!
+//! On `wasm32-unknown-unknown`, register fonts and images as bytes and use
+//! the in-memory APIs. Rendering runs on the calling thread. Elapsed times
+//! report zero because this target has no clock. Time-budgeted lazy layout
+//! and [the current timestamp](PdfTimestamp::current) return errors.
+//! Use an explicit [timestamp](PdfTimestamp::from_unix_seconds) for dated PDFs.
+//!
 //! # Create your first PDF
 //!
 //! Add the crate with `cargo add fullbleed`, then run this program with `cargo run`:
@@ -100,6 +108,10 @@
 //! For a standards requirement, select the appropriate [`PdfProfile`] and retain
 //! the output-specific validation evidence; selecting a profile is not itself a
 //! conformance result.
+
+// A Rust wasm32-unknown-unknown guest has neither a host clock nor
+// thread spawning. WASI is distinct and supplies its own clocks.
+const BARE_WASM: bool = cfg!(all(target_family = "wasm", target_os = "unknown"));
 
 mod assets;
 mod authoring;
@@ -241,7 +253,7 @@ pub use pdfinspect::{
     composition_compatibility_issues, inspect_pdf_bytes, inspect_pdf_path,
     require_pdf_composition_compatibility,
 };
-use perf::PerfLogger;
+use perf::{PerfLogger, Timer};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::f32::consts::PI;
 use std::sync::{Arc, Condvar, Mutex};
@@ -1011,7 +1023,7 @@ impl CompiledReflowPlan {
             drop(state);
         }
 
-        let started = std::time::Instant::now();
+        let started = Timer::now();
         let rendered = match document.materialize_flow_program_dom(columns, row) {
             Ok(()) => {
                 values = document.flow_dynamic_text().to_vec();
@@ -1169,6 +1181,7 @@ impl CompiledDocument {
         self.command_count
     }
 
+    /// Time spent compiling in milliseconds. Zero on clockless WebAssembly.
     pub fn compile_time_ms(&self) -> f64 {
         self.compile_nanos as f64 / 1_000_000.0
     }
@@ -1255,7 +1268,7 @@ impl CompiledDocument {
     /// of the finalized PDF. Bindings rendered separately do not modify this
     /// immutable template or its previews.
     pub fn render_image_pages(&self, dpi: u32) -> Result<Vec<Vec<u8>>, FullBleedError> {
-        let start = std::time::Instant::now();
+        let start = Timer::now();
         let pages = raster::document_to_png_pages(
             &self.document,
             dpi,
@@ -1810,7 +1823,7 @@ impl CompiledDocument {
         if cancellation.is_some_and(AuthoringCancellationToken::is_cancelled) {
             return Err(FullBleedError::Cancelled);
         }
-        let started = std::time::Instant::now();
+        let started = Timer::now();
         let page_size = plan
             .context
             .page_templates
@@ -7013,7 +7026,7 @@ impl FullBleed {
         let pass_limit = self
             .layout_pass_limit()
             .max(if uses_target_counters { 4 } else { 1 });
-        let started = std::time::Instant::now();
+        let started = Timer::now();
         let mut story_ms = 0.0;
         let mut layout_ms = 0.0;
         let mut passes = 0usize;
@@ -7092,7 +7105,7 @@ impl FullBleed {
             };
 
             passes += 1;
-            let t_story = std::time::Instant::now();
+            let t_story = Timer::now();
             let running_layouts = running_layout::RunningLayouts::new(
                 self.font_registry.clone(),
                 self.pdf_options.clone(),
@@ -7140,7 +7153,7 @@ impl FullBleed {
                 doc.add_flowable(flowable);
             }
 
-            let t_layout = std::time::Instant::now();
+            let t_layout = Timer::now();
             let _perf_guard = flowable::set_perf_context(self.perf.clone(), Some(doc_id));
             let mut next_built = doc.build()?;
             apply_html_page_shrink_to_fit(&mut next_built);
@@ -7428,7 +7441,7 @@ impl FullBleed {
         embedded: Vec<html::EmbeddedStylesheet>,
         doc_id: Option<usize>,
     ) -> RenderContext {
-        let t_css = std::time::Instant::now();
+        let t_css = Timer::now();
         let key = RenderContextKey {
             css: css.to_string(),
             embedded,
@@ -7758,7 +7771,7 @@ impl FullBleed {
             .as_ref()
             .map(|spec| page_data::compute_page_data_context(&built, spec));
 
-        let t_plan = std::time::Instant::now();
+        let t_plan = Timer::now();
         let planned = plan::plan_document_with_overlay(
             doc_id,
             &built,
@@ -7780,7 +7793,7 @@ impl FullBleed {
             .unwrap_or(0);
 
         if let Some(logger) = self.debug.as_deref() {
-            let t_finalize = std::time::Instant::now();
+            let t_finalize = Timer::now();
             let built = self.finalize_with_jit(
                 doc_id,
                 built,
@@ -7885,7 +7898,7 @@ impl FullBleed {
             .as_ref()
             .map(|spec| page_data::compute_page_data_context(&built, spec));
 
-        let t_plan = std::time::Instant::now();
+        let t_plan = Timer::now();
         let planned = plan::plan_document_with_overlay(
             doc_id,
             &built,
@@ -8013,7 +8026,7 @@ impl FullBleed {
         html: &str,
         css: &str,
     ) -> Result<CompiledDocument, FullBleedError> {
-        let started = std::time::Instant::now();
+        let started = Timer::now();
         let PreparedHtmlInput {
             document: parsed_template,
             context,
@@ -8456,7 +8469,7 @@ impl FullBleed {
             &context.page_templates,
             &context.resolver,
         )?;
-        let start = std::time::Instant::now();
+        let start = Timer::now();
         let pages = raster::document_to_png_pages(
             &document,
             dpi,
@@ -8533,7 +8546,7 @@ impl FullBleed {
         pdf_path: impl AsRef<std::path::Path>,
         dpi: u32,
     ) -> Result<Vec<Vec<u8>>, FullBleedError> {
-        let start = std::time::Instant::now();
+        let start = Timer::now();
         let pages = pdf_raster::pdf_path_to_png_pages(
             pdf_path.as_ref(),
             dpi,
@@ -8831,8 +8844,13 @@ impl FullBleed {
         css: &str,
         writer: &mut W,
     ) -> Result<usize, FullBleedError> {
+        // Even a one-worker scoped pipeline would spawn a thread. Use
+        // the ordered streaming writer when the target has no such host.
+        if !parallel::can_spawn_threads() {
+            return self.render_many_to_writer(html_list, css, writer);
+        }
         let perf = self.perf.as_deref();
-        let t_total = std::time::Instant::now();
+        let t_total = Timer::now();
         let page_size = self.initial_batch_page_size(html_list.first().map(String::as_str), css)?;
 
         // Streaming writer: avoids holding a merged mega-Document or a Vec<String> of PDF objects.
@@ -9013,7 +9031,7 @@ impl FullBleed {
         use std::sync::atomic::{AtomicU64, Ordering};
         use std::sync::mpsc;
         use std::thread;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
 
         let n = html_list.len();
         if n == 0 {
@@ -9052,7 +9070,7 @@ impl FullBleed {
                             .render_html_document_at(idx, html, css, None)
                             .map(|(doc, _page_data)| doc);
                         // If the receiver is gone (error), stop pushing.
-                        let t_send = Instant::now();
+                        let t_send = Timer::now();
                         let _ = tx.send((idx, res));
                         let waited = t_send.elapsed();
                         send_wait.fetch_add(waited.as_nanos() as u64, Ordering::Relaxed);
@@ -9069,7 +9087,7 @@ impl FullBleed {
             let mut next_idx: usize = 0;
 
             while next_idx < n {
-                let t0 = Instant::now();
+                let t0 = Timer::now();
                 let msg = rx.recv();
                 recv_wait += t0.elapsed();
                 match msg {
@@ -9080,7 +9098,7 @@ impl FullBleed {
                                 max_pending = pending.len();
                             }
                             while let Some(doc) = pending.remove(&next_idx) {
-                                let t1 = Instant::now();
+                                let t1 = Timer::now();
                                 if let Err(e) = pdf_stream.add_document(next_idx, &doc) {
                                     render_error = Some(FullBleedError::Io(e));
                                     break;
@@ -9641,6 +9659,11 @@ impl FullBleedBuilder {
         if self.layout_strategy == LayoutStrategy::Lazy && !self.accept_lazy_layout_cost {
             return Err(FullBleedError::InvalidConfiguration(
                 "layout_strategy=lazy requires accept_lazy_layout_cost(true)".to_string(),
+            ));
+        }
+        if BARE_WASM && self.layout_strategy == LayoutStrategy::Lazy {
+            return Err(FullBleedError::InvalidConfiguration(
+                "layout_strategy=lazy requires a monotonic clock for lazy_budget_ms".to_string(),
             ));
         }
         if self.layout_strategy == LayoutStrategy::Lazy && self.lazy_max_passes < 2 {

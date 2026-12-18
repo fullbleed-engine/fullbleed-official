@@ -123,6 +123,40 @@ jobs:
           RUSTUP_TOOLCHAIN: "1.85.0"
         run: python tools/smoke_crates_consumer.py --json
 
+  bare-wasm:
+    name: In-memory PDFs on bare WebAssembly
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/bare-wasm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: bare-wasm
+      - name: Build and compare native and import-free guest PDFs
+        run: |
+          cargo fetch --locked
+          cp Cargo.lock examples/wasm/
+          cd examples/wasm
+          cargo metadata --offline --format-version 1 > /dev/null
+          mkdir "$RUNNER_TEMP/badges"
+          cargo run --offline --locked --release --example verify -- "$RUNNER_TEMP/badges"
+          cargo build --offline --locked --release --target wasm32-unknown-unknown --lib --example verify
+          node verify.mjs "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release" "$RUNNER_TEMP/badges"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bare-wasm-badges
+          path: ${{ runner.temp }}/badges/*.pdf
+          if-no-files-found: error
+
   compiled-reflow-wasi:
     name: Compiled reflow on WASIp1
     runs-on: ubuntu-latest
