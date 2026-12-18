@@ -1646,7 +1646,7 @@ impl FontMetrics {
         self.symbolic
     }
 
-    fn glyph_id_for_char(&self, ch: char) -> u16 {
+    pub(crate) fn glyph_id_for_char(&self, ch: char) -> u16 {
         let code = ch as u32;
         let first = self.first_char as u32;
         let last = self.last_char as u32;

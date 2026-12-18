@@ -54,10 +54,19 @@ def test_inter_cli_matches_explicit_font_and_embeds_it(tmp_path, capsys, referen
     assert "Invoice 1042" in text and "Résumé" in text and "1,234.50" in text
     fonts = [font.get_object() for font in reader.pages[0]["/Resources"]["/Font"].values()]
     assert fonts and all("Inter" in str(font["/BaseFont"]) for font in fonts)
-    for font in fonts:
-        face = font["/DescendantFonts"][0].get_object() if "/DescendantFonts" in font else font
-        descriptor = face["/FontDescriptor"]
-        assert any(key in descriptor for key in ("/FontFile", "/FontFile2", "/FontFile3"))
+    # The regular face embeds the original subset. The bold heading uses
+    # Type 3 character procedures derived from that same embedded face.
+    [regular] = [font for font in fonts if font["/Subtype"] == "/Type0"]
+    [bold] = [font for font in fonts if font["/Subtype"] == "/Type3"]
+    assert len(fonts) == 2
+    descriptor = regular["/DescendantFonts"][0].get_object()["/FontDescriptor"]
+    assert descriptor["/FontFile2"].get_data()
+    family = str(regular["/BaseFont"]).split("+")[-1]
+    assert str(bold["/BaseFont"]).startswith(f"/{family}-T3-")
+    procedures = bold["/CharProcs"]
+    assert len(procedures) == len(set("Invoice 1042")) + 1  # plus .notdef
+    assert all(proc.get_object().get_data() for proc in procedures.values())
+    assert b"<20> <0020>" in bold["/ToUnicode"].get_data()
     assert json.loads(report.read_bytes()) == []
 
 

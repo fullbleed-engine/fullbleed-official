@@ -4818,8 +4818,7 @@ endcidrange"#;
         }
     }
 
-    #[test]
-    fn finalized_preview_paints_generated_synthetic_bold_forms() {
+    fn synthetic_bold_pdf(html: &str) -> Vec<u8> {
         let mut bundle = crate::AssetBundle::default();
         bundle.add(crate::Asset::new(
             "PreviewRegular".to_string(),
@@ -4832,12 +4831,34 @@ endcidrange"#;
             .register_bundle(bundle)
             .build()
             .expect("engine");
-        let pdf = engine
+        engine
             .render_to_buffer(
-                "<p>Synthetic Bold 2048</p>",
+                html,
                 "@page { size: 240pt 100pt; margin: 12pt; } body { margin: 0; font-family: PreviewRegular; font-size: 24pt; font-weight: 700; }",
             )
-            .expect("synthetic-bold PDF");
+            .expect("synthetic-bold PDF")
+    }
+
+    #[test]
+    fn finalized_preview_paints_generated_synthetic_bold_text() {
+        let pdf = synthetic_bold_pdf("<p>Synthetic Bold 2048</p>");
+        let doc = LoDocument::load_mem(&pdf).expect("parse PDF");
+        let (pages, fonts) = parse_pdf_pages(&doc).expect("lower PDF for preview");
+        assert!(!fonts.is_empty());
+        assert!(
+            pages[0].commands.iter().any(|cmd| matches!(
+                cmd,
+                Command::DrawSyntheticBoldGlyphRun { glyph_ids, stroke_width, .. }
+                    if *stroke_width > Pt::ZERO && !glyph_ids.is_empty() && !glyph_ids.contains(&0)
+            )),
+            "bold-only text needs its source subset and synthetic stroke on replay"
+        );
+    }
+
+    #[test]
+    fn finalized_preview_paints_generated_synthetic_bold_forms() {
+        // An accented run keeps the paint forms and the Unicode search layer.
+        let pdf = synthetic_bold_pdf("<p>Café 2048</p>");
         assert!(
             pdf.windows(b"/Subtype /Form".len())
                 .any(|window| window == b"/Subtype /Form"),
