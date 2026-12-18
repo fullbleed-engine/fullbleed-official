@@ -152,3 +152,19 @@ isolated local PDF/PNG outputs match the
 [original failed CI artifact](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/39947906567/artifacts/12500480859)
 byte for byte, and all three existing validation contracts pass. The original
 failed comparison remains retained; no comparator or tolerance changed.
+
+### Letter spacing on the Acme invoice
+
+The invoice number uses `letter-spacing: 0.03em`. Fullbleed paints the
+characters separately, so using a kerned width to right-align the run
+placed the number beyond its container. On the 612 pt page with 46 CSS px
+of right padding, the right edge is 577.5 pt. MuPDF reports a text bound of
+577.956 pt before this change and 577.500 pt after it.
+
+Only the number line moves. The 16 characters of `SAMPLE-2024-0042` move
+left by 0.456 pt and the prefix and its two paths move left by 0.481 pt.
+The 1,443 changed pixels in the reviewed 1224 × 1584 preview fall inside
+`(939, 155, 1155, 170)`. Text, font choices, sizes and vertical positions
+stay the same. The bank statement and coastal menu are byte-identical.
+All seven local PDF and PNG outputs match the
+[Windows CI artifact](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50392202306/artifacts/17271076760).
