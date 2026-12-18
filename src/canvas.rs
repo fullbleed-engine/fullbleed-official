@@ -645,6 +645,7 @@ pub struct Canvas {
     compositor_scopes: Vec<CompositorScope>,
     fragmentainer_stack: Vec<Rect>,
     filter_source: bool,
+    inline_text_paint_origin: Option<Pt>,
     perspective_context_stack: Vec<PerspectiveContext>,
     // Descendants of an inline-axis overflow clip do not contribute to the
     // document scrollable width used by the final HTML page-fit pass. Keep
@@ -750,6 +751,7 @@ impl Canvas {
             compositor_scopes: Vec::new(),
             fragmentainer_stack: Vec::new(),
             filter_source: false,
+            inline_text_paint_origin: None,
             perspective_context_stack: Vec::new(),
             html_scrollable_right_clip_depth: 0,
             html_scrollable_bottom_clip_depth: 0,
@@ -870,6 +872,14 @@ impl Canvas {
         if clip {
             self.restore_state();
         }
+    }
+
+    pub(crate) fn inline_text_paint_origin(&self) -> Option<Pt> {
+        self.inline_text_paint_origin
+    }
+
+    pub(crate) fn replace_inline_text_paint_origin(&mut self, origin: Option<Pt>) -> Option<Pt> {
+        std::mem::replace(&mut self.inline_text_paint_origin, origin)
     }
 
     pub(crate) fn push_perspective_context(&mut self, context: PerspectiveContext) {

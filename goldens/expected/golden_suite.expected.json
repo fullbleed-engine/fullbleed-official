@@ -1,14 +1,14 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-12-18T17:41:39.242735+00:00",
+  "generated_at_utc": "2026-12-18T22:26:59.317219+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
       "report": "examples/acme_invoice/report.py",
       "pdf": {
         "path": "examples/acme_invoice/output/acme_sample_invoice.pdf",
-        "bytes": 97733,
-        "sha256": "80c8dbafa07886f64ef4de9ed5c2e3d2717a9d9fcbd921cf681ab9d914926e60"
+        "bytes": 97738,
+        "sha256": "328a2102a4612684a3a7580538262722b625439f6b6dff3b673e9bc2da42472a"
       },
       "png": {
         "count": 1,
@@ -17,14 +17,14 @@
             "name": "acme_sample_invoice_page1.png",
             "path": "examples/acme_invoice/output/acme_sample_invoice_page1.png",
             "bytes": 164776,
-            "sha256": "9e6a81f22067b3853d2ca43b07c81f045f5023cea33bf5b25c7effa79295f937"
+            "sha256": "61c2cf5cd96975c1cc40870c0b402cd9654fe4d291fb8555caba82642de406d9"
           }
         ]
       },
       "validation": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "0a387630e310be0b8a5b2311cd7002869833eba93367b6a070a20082ee039300"
+        "sha256": "9bb848ca2011edc70da86bddc41b42bad4133dab89cdc72874e2cf23fe8ec49e"
       },
       "css_layers": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_css_layers.json",
@@ -36,8 +36,8 @@
       "report": "examples/bank_statement/report.py",
       "pdf": {
         "path": "examples/bank_statement/output/bank_statement.pdf",
-        "bytes": 19375,
-        "sha256": "aa0a0284ebce998fe5535571f05c8d54b9e9632bcbd01c72c017bac3ff31ac7d"
+        "bytes": 19371,
+        "sha256": "34b59621bfbd466cb226be40dfb04880dcbb3b4897c5e7734f87482efee18839"
       },
       "png": {
         "count": 2,
@@ -45,8 +45,8 @@
           {
             "name": "bank_statement_page1.png",
             "path": "examples/bank_statement/output/bank_statement_page1.png",
-            "bytes": 198335,
-            "sha256": "3687f6b4e06ed3fc699f0abb1a2a136212dcb7f8e71b57a3c21f26c71e6669f6"
+            "bytes": 198277,
+            "sha256": "945ee990bd57bf638b75eb024b3874d5d7478af48edf00b3391047b426c0849c"
           },
           {
             "name": "bank_statement_page2.png",
@@ -59,7 +59,7 @@
       "validation": {
         "path": "examples/bank_statement/output/bank_statement_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "e8323cf6380c5a3b0c2af9c0221e00d42a1fab8e63fa25714578f1112ea49148"
+        "sha256": "e23b8b3d2f6ffeeefab61aeb23cce90f793ac2da16c8bcaa494dd209091363aa"
       },
       "css_layers": {
         "path": "examples/bank_statement/output/bank_statement_css_layers.json",

@@ -176,7 +176,10 @@ It also verifies FastAPI's OpenAPI media type, literal markup and placeholder-li
 customer text, and the saved preview. CI runs it with a built wheel on Windows
 and Linux and retains the outputs.
 
-After editing the invoice, update the page's saved preview with:
+The pinned 2.5.11 demo and Docker image serve `static/invoice.png`.
+The current source build uses `static/invoice-source.png`. Run the following
+command in the environment you want to update. If you change the template,
+refresh and inspect both previews.
 
 ```bash
 python check_examples.py --out output/check --update-preview
