@@ -238,3 +238,24 @@ def test_compositing_preserves_bold_ligature_selection(profile, effect, tmp_path
         assert inks[0] == pytest.approx(inks[1], rel=0.01)
     else:
         assert inks[0] > inks[1] > inks[2] == 0
+
+
+@pytest.mark.parametrize("effect", ["", "opacity: .5", "opacity: .5; overflow: hidden"])
+@pytest.mark.parametrize("text", ["OO", "OOO", "WW", "OOA"])
+def test_tight_repeated_bold_letters_remain_distinct(tmp_path, text, effect):
+    # Separate text objects can make a reader discard a tightly spaced
+    # second copy of the same letter as a duplicate at the same position.
+    engine = _engine()
+    pdf = engine.render_pdf(
+        f"<p>{text}</p>",
+        CSS + f"p {{ font-size: 80px; letter-spacing: -0.44em; {effect} }}",
+    )
+    path = tmp_path / "tight.pdf"
+    path.write_bytes(pdf)
+    [page] = fullbleed.extract_pdf_page_texts(str(path))["pages"]
+    assert "".join(page["text"].split()) == text
+    assert PdfReader(path).pages[0].extract_text().strip() == text
+    with closing(pdfium.PdfDocument(pdf)) as doc:
+        with closing(doc[0]) as rendered:
+            with closing(rendered.get_textpage()) as tp:
+                assert tp.get_text_bounded().strip() == text
