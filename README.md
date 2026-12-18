@@ -15,7 +15,9 @@ Build invoices, reports, statements, and variable-data print jobs with a determi
   <a href="https://docs.fullbleed.dev/assets/showcase/report.pdf"><img src="https://docs.fullbleed.dev/assets/showcase/report-1.png" width="48%" alt="Common Ground community report rendered by Fullbleed, with a vector landscape illustration and editorial layout"></a>
 </p>
 
-Actual Fullbleed output. Open either preview for its PDF, or [explore the designed examples with HTML/CSS, data, and font setup](https://docs.fullbleed.dev/examples/).
+Open either preview for the PDF or [explore the HTML/CSS, data and fonts](https://docs.fullbleed.dev/examples/).
+
+**[Make your own invoice](https://docs.fullbleed.dev/invoice-generator/)** in your browser. Edit line items and tax, then download the PDF, save editable JSON or get the complete Node.js project. No sign-in or invoice upload.
 
 [Compare both designs in HTML/CSS and Python components](https://docs.fullbleed.dev/guides/showcase-authoring/), with matching page output and runnable source. The component versions use the opt-in 2.6 alpha.
 
@@ -63,7 +65,11 @@ Python 3.10–3.15 on Windows, macOS, or Linux:
 python -m pip install fullbleed
 ```
 
-Save this as `hello.py`, then run `python hello.py`:
+To reuse the invoice you made above, choose **Save JSON** in the generator.
+Run `python -m fullbleed new local invoice my-invoice`, replace `my-invoice/data.json` with your saved file and run `python my-invoice/report.py`.
+The Python starter uses its own layout and writes `my-invoice/output/invoice.pdf`.
+
+For a minimal example, save this as `hello.py` and run `python hello.py`.
 
 ```python
 from pathlib import Path
@@ -79,7 +85,16 @@ Open `invoice.pdf`. The [quickstart](https://docs.fullbleed.dev/getting-started/
 
 ### Node.js
 
-Use Node.js 22 or newer. Run `npm install fullbleed`, save this as `invoice.mjs`, then run `node invoice.mjs`:
+With Node.js 22 or newer, try a complete example in an empty directory.
+
+```bash
+npx fullbleed@0.11.0 demo
+```
+
+Open `fullbleed-demo/invoice.pdf`. The HTML, CSS and script are in the same folder.
+To keep your browser edits, choose **Download Node.js project** in the invoice generator.
+
+To start from a script, run `npm install fullbleed`, save the following as `invoice.mjs` and run `node invoice.mjs`.
 
 ```javascript
 import { writeFile } from 'node:fs/promises';
