@@ -10095,6 +10095,7 @@ fn glyph_outline_program(
     )
 }
 
+#[cfg(test)]
 fn glyph_ink_bounds(outline: &RegisteredGlyphOutline, synthetic_bold_millionths: u32) -> [f32; 4] {
     glyph_outline_program_observed(
         outline,
@@ -10107,6 +10108,7 @@ fn glyph_ink_bounds(outline: &RegisteredGlyphOutline, synthetic_bold_millionths:
 
 enum GlyphBounds {
     Clip,
+    #[cfg(test)]
     Ink,
 }
 
@@ -10204,6 +10206,7 @@ fn glyph_outline_program_observed(
     // Only the page-margin check needs to measure individual joins.
     let (padding, join_radius) = match bounds {
         GlyphBounds::Clip => (radius * f32::from(GLYPH_MITER_LIMIT), 0.0),
+        #[cfg(test)]
         GlyphBounds::Ink => (radius, f64::from(radius)),
     };
     let mut joins = GlyphJoins {
