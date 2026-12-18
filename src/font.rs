@@ -170,6 +170,7 @@ pub(crate) struct FontRegistry {
     family_aliases: BTreeSet<String>,
     family_faces: HashMap<String, Vec<usize>>,
     use_full_unicode_metrics: bool,
+    shape_text: bool,
     text_width_cache: Mutex<TextWidthCache>,
     font_subset_cache: Mutex<FontSubsetCache>,
 }
@@ -374,13 +375,19 @@ impl FontRegistry {
             family_aliases: BTreeSet::new(),
             family_faces: HashMap::new(),
             use_full_unicode_metrics: true,
+            shape_text: true,
             text_width_cache: Mutex::new(TextWidthCache::new(20_000)),
             font_subset_cache: Mutex::new(FontSubsetCache::new()),
         }
     }
 
-    pub(crate) fn set_use_full_unicode_metrics(&mut self, enabled: bool) {
-        self.use_full_unicode_metrics = enabled;
+    pub(crate) fn set_text_options(&mut self, unicode_metrics: bool, shape_text: bool) {
+        self.use_full_unicode_metrics = unicode_metrics;
+        self.shape_text = shape_text;
+    }
+
+    pub(crate) fn aligns_shaped_text(&self) -> bool {
+        self.use_full_unicode_metrics && self.shape_text
     }
 
     pub(crate) fn register_dir(&mut self, path: impl AsRef<Path>) {

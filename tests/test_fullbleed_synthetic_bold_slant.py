@@ -31,7 +31,8 @@ def test_slant_reuses_the_upright_outline_about_the_ink_baseline(
     style, shear, size, phase_x, phase_y
 ):
     engine = _engine()
-    html = "<p>AAAA</p><p>AAAA</p>"
+    # Non-ASCII runs retain the paint forms and separate text layer.
+    html = "<p>ÁÁÁÁ</p><p>ÁÁÁÁ</p>"
     css = f"""
         @page {{ size: 320px 200px; margin: 0 }}
         * {{ margin: 0 }}
@@ -42,7 +43,7 @@ def test_slant_reuses_the_upright_outline_about_the_ink_baseline(
     pdf = bytes(engine.render_pdf(html, css))
     assert bytes(engine.compile_pdf(html, css).render_pdf()) == pdf
     [page] = PdfReader(BytesIO(pdf)).pages
-    assert page.extract_text().split() == ["AAAA", "AAAA"]
+    assert page.extract_text().split() == ["ÁÁÁÁ", "ÁÁÁÁ"]
 
     # The previous direct outlines start slightly left of and above the
     # searchable text. Compute each origin independently in PDF space,

@@ -1,6 +1,6 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-12-18T13:05:38.971928+00:00",
+  "generated_at_utc": "2026-12-18T15:06:35.206320+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
@@ -36,8 +36,8 @@
       "report": "examples/bank_statement/report.py",
       "pdf": {
         "path": "examples/bank_statement/output/bank_statement.pdf",
-        "bytes": 19377,
-        "sha256": "191a7e862823d53fc50ebdffbf8a9a1e6aee9ddcb9add262ceb9df8aecf86618"
+        "bytes": 19385,
+        "sha256": "b0c92e0fd20af13b27082a287f444542d8759f8fa54e700aa6c953e10757d012"
       },
       "png": {
         "count": 2,
@@ -45,21 +45,21 @@
           {
             "name": "bank_statement_page1.png",
             "path": "examples/bank_statement/output/bank_statement_page1.png",
-            "bytes": 198484,
-            "sha256": "4a914484143150a8d15b62b16a1c74c37abca6b754ed306a002dcb518b8ca5cc"
+            "bytes": 198504,
+            "sha256": "a734fa5ac217ac6f5f011a506df910102d33fff3a1f4c9f265999a6d2d7a1c6a"
           },
           {
             "name": "bank_statement_page2.png",
             "path": "examples/bank_statement/output/bank_statement_page2.png",
-            "bytes": 106381,
-            "sha256": "7aba78c7aa652f6b0f1d930ff2735ed788e637b0c95c0e6cbaddab6b87b75749"
+            "bytes": 106245,
+            "sha256": "6f44cbc48f744fa9ac9dd376902ccecc7b023c2a66e5815afebc3cb791dc91a2"
           }
         ]
       },
       "validation": {
         "path": "examples/bank_statement/output/bank_statement_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "4e4fd240d9c81f6485d55c100949ef47aef7e7c344cb3558c50a1ed144da3c46"
+        "sha256": "82e505988ecdcad9c6f04f3fbf84512d71986d9068f7139448bbead74906bc15"
       },
       "css_layers": {
         "path": "examples/bank_statement/output/bank_statement_css_layers.json",
@@ -71,8 +71,8 @@
       "report": "examples/coastal_menu/report.py",
       "pdf": {
         "path": "examples/coastal_menu/output/coastal_menu.pdf",
-        "bytes": 15792,
-        "sha256": "a60a9a45af09839d203a84f3ee6767e160179702681742eacda57e0f956a492d"
+        "bytes": 15793,
+        "sha256": "544211c9c3b426c680dedc7bada1ec14e723654a430051c1fb58f65be8d0c63a"
       },
       "png": {
         "count": 1,
@@ -80,15 +80,15 @@
           {
             "name": "coastal_menu_page1.png",
             "path": "examples/coastal_menu/output/coastal_menu_page1.png",
-            "bytes": 245058,
-            "sha256": "4eba602260dbbc6a9d772394c28e0efef11e34ff9ceee51352864f40ac831340"
+            "bytes": 245067,
+            "sha256": "70e55e3552a21e368379b05afa4d0b5a3d3c16f1923e0d2e0c37b5f8938c917d"
           }
         ]
       },
       "validation": {
         "path": "examples/coastal_menu/output/coastal_menu_validation.json",
         "kind": "coastal_validation",
-        "sha256": "a16fb6eebeb8515f06cf63376b2406857372ee215b67b327433263e882a4d29c"
+        "sha256": "40a404a9f13e5fbe0fc6d6af5c8a6a380daebac72f08424f0fa6b952e284fd6d"
       },
       "css_layers": null
     }

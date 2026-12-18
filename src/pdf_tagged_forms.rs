@@ -329,9 +329,7 @@ impl<W: Write> PdfStreamWriter<'_, W> {
         let object_id = self.alloc_ids(1);
         // Collected inline fragments retain their originating stream's logical
         // groups. Independently placed forms always get a distinct identity.
-        let group_scope = if matches!(commands.first(), Some(Command::Meta { key, value })
-            if key == crate::inline_opacity::SHARE_GROUP_SCOPE && value == "parent")
-        {
+        let group_scope = if crate::inline_opacity::shares_group_scope(&commands) {
             parent_group_scope
         } else {
             Some(object_id)
