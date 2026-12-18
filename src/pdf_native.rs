@@ -2568,6 +2568,80 @@ mod tests {
     }
 
     #[test]
+    fn page_text_reads_only_placed_forms_in_order_and_restores_the_font() {
+        let mut doc = single_page_document();
+        let page_id = doc.get_pages()[&1];
+        let mut font = |mapping: &str| {
+            let cmap = doc.add_object(Stream::new(
+                Dictionary::new(),
+                format!("1 beginbfchar\n<0001> <{mapping}>\nendbfchar\n").into_bytes(),
+            ));
+            doc.add_object(dictionary! {
+                "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+                "Encoding" => "Identity-H", "ToUnicode" => cmap,
+            })
+        };
+        let outer = font("0041");
+        let inner = font("0042");
+        let leaf = doc.add_object(Stream::new(
+            dictionary! { "Subtype" => "Form" },
+            b"BT /F 12 Tf <0001> Tj ET".to_vec(),
+        ));
+        let wrapper = doc.add_object(Stream::new(
+            dictionary! {
+                "Subtype" => "Form",
+                "Resources" => dictionary! {
+                    "Font" => dictionary! { "F" => inner },
+                    "XObject" => dictionary! { "Child" => leaf },
+                },
+            },
+            b"/Child Do".to_vec(),
+        ));
+        let image = doc.add_object(Stream::new(
+            dictionary! { "Subtype" => "Image" },
+            b"BT (not text) Tj ET".to_vec(),
+        ));
+        let content = doc.add_object(Stream::new(
+            Dictionary::new(),
+            b"BT /F 12 Tf <0001> Tj ET /Wrap Do /Im Do /Wrap Do BT <0001> Tj ET".to_vec(),
+        ));
+        let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+        page.set("Contents", content);
+        page.set(
+            "Resources",
+            dictionary! {
+                "Font" => dictionary! { "F" => outer },
+                "XObject" => dictionary! { "Wrap" => wrapper, "Unused" => leaf, "Im" => image },
+            },
+        );
+        let chunks = doc
+            .extract_text_chunks(&[1])
+            .into_iter()
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(chunks.concat(), "A\nB\nB\nA\n");
+    }
+
+    #[test]
+    fn page_text_rejects_recursive_form_placement() {
+        let mut doc = single_page_document();
+        let page_id = doc.get_pages()[&1];
+        let form = doc.add_object(Stream::new(
+            dictionary! { "Subtype" => "Form" },
+            b"/Loop Do".to_vec(),
+        ));
+        let content = doc.add_object(Stream::new(Dictionary::new(), b"/Loop Do".to_vec()));
+        let page = doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap();
+        page.set("Contents", content);
+        page.set(
+            "Resources",
+            dictionary! { "XObject" => dictionary! { "Loop" => form } },
+        );
+        let chunks = doc.extract_text_chunks(&[1]);
+        assert!(matches!(&chunks[..], [Err(Error::Parse(msg))] if msg.contains("cyclic")));
+    }
+
+    #[test]
     fn lossless_stream_filters_decode_canonical_vectors() {
         assert_eq!(decode_ascii_hex(b"61 62 6>").unwrap(), b"ab`");
         assert_eq!(decode_ascii85(b"<~@:E_WAS,Rg~>").unwrap(), b"abcdefgh");

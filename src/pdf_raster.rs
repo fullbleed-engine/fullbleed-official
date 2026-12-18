@@ -1525,74 +1525,162 @@ pub(crate) fn extract_text_chunks(
 }
 
 fn extract_page_text_chunks(document: &LoDocument, page_id: ObjectId) -> PdfResult<Vec<String>> {
-    let mut embedded_fonts = HashMap::new();
-    let resources = resources_from_page(document, page_id, &mut embedded_fonts)
-        .map_err(text_extraction_error)?;
-    let content_bytes = document.get_page_content(page_id)?;
-    let content = decode_content_with_fallback(&content_bytes).map_err(text_extraction_error)?;
-    let mut output = Vec::new();
-    let mut current_font_name: Option<String> = None;
-    let mut current_text = String::new();
+    let mut text = PageText {
+        document,
+        chunks: Vec::new(),
+        shared: HashMap::new(),
+        active: Vec::new(),
+        paint_only: HashSet::new(),
+        form_bytes_left: 64 * 1024 * 1024,
+    };
+    let resources = match document.get_page_attribute(page_id, b"Resources") {
+        Ok(obj) => text.resources(obj)?,
+        Err(_) => Arc::default(),
+    };
+    let bytes = document.get_page_content(page_id)?;
+    let content = decode_content_with_fallback(&bytes).map_err(text_extraction_error)?;
+    text.read(&content, &resources, None)?;
+    Ok(text.chunks)
+}
 
-    for operation in &content.operations {
-        match operation.operator.as_str() {
-            "Tf" => {
-                flush_text_chunk(&mut output, &mut current_text);
-                current_font_name = operation
-                    .operands
+/// Walk only forms placed by Do, in paint order. An opacity group can own
+/// all the text on a page. A resource dictionary can also list unused forms
+/// or the form currently being read, so walking the dictionary is incorrect.
+struct PageText<'a> {
+    document: &'a LoDocument,
+    chunks: Vec<String>,
+    shared: HashMap<ObjectId, Arc<PdfResources>>,
+    active: Vec<ObjectId>,
+    paint_only: HashSet<ObjectId>,
+    form_bytes_left: usize,
+}
+
+impl PageText<'_> {
+    fn resources(&mut self, obj: &LoObject) -> PdfResult<Arc<PdfResources>> {
+        // Fullbleed pages and their isolated forms share a resources object.
+        // Decode its font maps once, including the Type 3 ToUnicode entries.
+        let id = obj.as_reference().ok();
+        if let Some(found) = id.and_then(|k| self.shared.get(&k)) {
+            return Ok(found.clone());
+        }
+        let resources = Arc::new(
+            resources_from_object(self.document, obj, &mut HashMap::new())
+                .map_err(text_extraction_error)?,
+        );
+        if let Some(id) = id {
+            self.shared.insert(id, resources.clone());
+        }
+        Ok(resources)
+    }
+
+    fn read<'a>(
+        &mut self,
+        content: &Content,
+        resources: &'a PdfResources,
+        mut font: Option<&'a PdfFontResource>,
+    ) -> PdfResult<()> {
+        let mut stack = Vec::new();
+        let mut text = String::new();
+        for op in &content.operations {
+            let name = || {
+                op.operands
                     .first()
                     .and_then(|object| object.as_name().ok())
-                    .map(name_bytes_to_string);
-            }
-            "Tj" => {
-                if let Some(object) = operation.operands.first() {
-                    collect_extracted_text(
-                        &mut current_text,
-                        object,
-                        current_font_name
-                            .as_ref()
-                            .and_then(|name| resources.fonts.get(name)),
-                    );
-                }
-            }
-            "TJ" => {
-                if let Some(object) = operation.operands.first() {
-                    collect_extracted_text(
-                        &mut current_text,
-                        object,
-                        current_font_name
-                            .as_ref()
-                            .and_then(|name| resources.fonts.get(name)),
-                    );
-                    if !current_text.ends_with(' ') {
-                        current_text.push(' ');
+                    .map(name_bytes_to_string)
+            };
+            match op.operator.as_str() {
+                "q" => stack.push(font),
+                "Q" => {
+                    if let Some(previous) = stack.pop() {
+                        font = previous;
                     }
                 }
-            }
-            "'" | "\"" => {
-                if !current_text.is_empty() && !current_text.ends_with('\n') {
-                    current_text.push('\n');
+                "Tf" => {
+                    flush_text_chunk(&mut self.chunks, &mut text);
+                    font = name().and_then(|key| resources.fonts.get(&key));
                 }
-                if let Some(object) = operation.operands.last() {
-                    collect_extracted_text(
-                        &mut current_text,
-                        object,
-                        current_font_name
-                            .as_ref()
-                            .and_then(|name| resources.fonts.get(name)),
-                    );
+                "Do" => {
+                    if let Some(&id) = name().and_then(|key| resources.xobjects.get(&key)) {
+                        self.form(id, resources, font, &mut text)?;
+                    }
                 }
-            }
-            "ET" => {
-                if !current_text.is_empty() && !current_text.ends_with('\n') {
-                    current_text.push('\n');
+                "Tj" | "TJ" => {
+                    if let Some(object) = op.operands.first() {
+                        collect_extracted_text(&mut text, object, font);
+                        if op.operator == "TJ" && !text.ends_with(' ') {
+                            text.push(' ');
+                        }
+                    }
                 }
+                "'" | "\"" => {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    if let Some(object) = op.operands.last() {
+                        collect_extracted_text(&mut text, object, font);
+                    }
+                }
+                "ET" => {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
+        flush_text_chunk(&mut self.chunks, &mut text);
+        Ok(())
     }
-    flush_text_chunk(&mut output, &mut current_text);
-    Ok(output)
+
+    fn form(
+        &mut self,
+        id: ObjectId,
+        parent: &PdfResources,
+        font: Option<&PdfFontResource>,
+        preceding: &mut String,
+    ) -> PdfResult<()> {
+        if self.paint_only.contains(&id) {
+            return Ok(());
+        }
+        let stream = self.document.get_object(id)?.as_stream()?;
+        if stream.dict.get(b"Subtype").and_then(LoObject::as_name).ok() != Some(b"Form") {
+            return Ok(());
+        }
+        if self.active.len() >= 64 || self.active.contains(&id) {
+            return Err(PdfError::Parse(
+                "cyclic or excessively deep form reference in page text".into(),
+            ));
+        }
+        let bytes = stream.get_plain_content()?;
+        // Depth alone cannot bound a tree of repeated placements. Charge
+        // each expansion to the page, including repeated uses of one object.
+        self.form_bytes_left = self
+            .form_bytes_left
+            .checked_sub(bytes.len())
+            .ok_or_else(|| PdfError::Parse("page text form expansion limit exceeded".into()))?;
+        let content = decode_content_with_fallback(&bytes).map_err(text_extraction_error)?;
+        if !content
+            .operations
+            .iter()
+            .any(|op| matches!(op.operator.as_str(), "Do" | "Tj" | "TJ" | "'" | "\""))
+        {
+            // Reusable glyph outlines have no text operators. Their paired
+            // text is in the parent stream and must be extracted only once.
+            self.paint_only.insert(id);
+            return Ok(());
+        }
+        let local = stream
+            .dict
+            .get(b"Resources")
+            .ok()
+            .map(|obj| self.resources(obj))
+            .transpose()?;
+        flush_text_chunk(&mut self.chunks, preceding);
+        self.active.push(id);
+        self.read(&content, local.as_deref().unwrap_or(parent), font)?;
+        self.active.pop();
+        Ok(())
+    }
 }
 
 fn collect_extracted_text(output: &mut String, object: &LoObject, font: Option<&PdfFontResource>) {

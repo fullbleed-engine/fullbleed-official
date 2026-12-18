@@ -203,7 +203,7 @@ def test_shared_bold_face_preserves_distinct_ligatures(profile):
 
 
 @pytest.mark.parametrize("profile", ["none", "tagged", "pdfua1", "pdfua2"])
-def test_inline_opacity_preserves_bold_ligature_selection(profile):
+def test_inline_opacity_preserves_bold_ligature_selection(profile, tmp_path):
     engine = _engine(profile)
     html = "<p><span><span>office</span></span></p>"
     css = CSS + "p { font-style: italic }"
@@ -213,6 +213,10 @@ def test_inline_opacity_preserves_bold_ligature_selection(profile):
         pdf = bytes(engine.render_pdf(html, css + f"span {{ opacity: {opacity} }}"))
         [page] = PdfReader(BytesIO(pdf), strict=True).pages
         assert page.extract_text().strip() == "office"
+        path = tmp_path / f"{profile}-{opacity}.pdf"
+        path.write_bytes(pdf)
+        report = fullbleed.extract_pdf_page_texts(str(path))
+        assert report["ok"] and report["pages"][0]["text"].strip() == "office"
         with pdfium.PdfDocument(pdf) as doc, closing(doc[0]) as rendered:
             with closing(rendered.get_textpage()) as tp:
                 assert tp.get_text_bounded().strip() == "office"
