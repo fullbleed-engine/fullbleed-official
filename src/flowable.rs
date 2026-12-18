@@ -213,21 +213,28 @@ fn emit_compiled_text_constraint(
         TextAlign::Right => 'r',
         TextAlign::Justify => 'j',
     };
-    let suffix = if shaped_alignment { ":shaped" } else { "" };
-    canvas.meta(
-        META_COMPILED_TEXT_CONSTRAINT_KEY,
-        format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}:{align}{suffix}",
-            origin_x.to_milli_i64(),
-            position_max_width.max(Pt::ZERO).to_milli_i64(),
-            position_width.max(Pt::ZERO).to_milli_i64(),
-            guard_max_width.max(Pt::ZERO).to_milli_i64(),
-            text_width.max(Pt::ZERO).to_milli_i64(),
-            letter_spacing.to_milli_i64(),
-            word_spacing.to_milli_i64(),
-            u8::from(css_pixel_snap_metrics),
-        ),
+    let mut constraint = format!(
+        "{}:{}:{}:{}:{}:{}:{}:{}:{align}",
+        origin_x.to_milli_i64(),
+        position_max_width.max(Pt::ZERO).to_milli_i64(),
+        position_width.max(Pt::ZERO).to_milli_i64(),
+        guard_max_width.max(Pt::ZERO).to_milli_i64(),
+        text_width.max(Pt::ZERO).to_milli_i64(),
+        letter_spacing.to_milli_i64(),
+        word_spacing.to_milli_i64(),
+        u8::from(css_pixel_snap_metrics),
     );
+    // Reflow must use the same source-run paint phase as ordinary drawing.
+    // The optional suffix preserves the existing constraint representation
+    // for runs that do not share an inline paint origin.
+    if let Some(origin) = canvas.inline_text_paint_origin() {
+        constraint.push(':');
+        constraint.push_str(&origin.to_milli_i64().to_string());
+    }
+    if shaped_alignment {
+        constraint.push_str(":shaped");
+    }
+    canvas.meta(META_COMPILED_TEXT_CONSTRAINT_KEY, constraint);
 }
 
 pub(crate) fn set_perf_context(perf: Option<Arc<PerfLogger>>, doc_id: Option<usize>) -> PerfGuard {
@@ -6369,7 +6376,12 @@ fn draw_registered_text_run(
         }
         (false, true) => canvas.draw_string_synthetic_italic(x, y, text, italic_shear),
         (false, false) if style.css_pixel_snap_metrics => {
-            canvas.draw_string(browser_registered_text_paint_x(x), y, text);
+            let origin = canvas.inline_text_paint_origin().unwrap_or(x);
+            canvas.draw_string(
+                x + browser_registered_text_paint_x(origin) - origin,
+                y,
+                text,
+            );
         }
         (false, false) => canvas.draw_string(x, y, text),
     }
@@ -20546,6 +20558,15 @@ impl Flowable for InlineBlockLayoutFlowable {
         let mut cursor_y = y;
         for line in &layout.lines {
             let mut paint_items: Vec<&InlineItemLayout> = line.items.iter().collect();
+            let mut run_origins = HashMap::<usize, Pt>::new();
+            for item in &line.items {
+                if let Some(run) = self.children[item.idx].0.inline_text_run_id() {
+                    run_origins
+                        .entry(run)
+                        .and_modify(|origin| *origin = (*origin).min(x + item.x_off))
+                        .or_insert(x + item.x_off);
+                }
+            }
             paint_items.sort_by(|a, b| {
                 let a_child = &self.children[a.idx].0;
                 let b_child = &self.children[b.idx].0;
@@ -20569,6 +20590,11 @@ impl Flowable for InlineBlockLayoutFlowable {
                 .then(|| child.with_propagated_text_decoration_baseline_shift(decoration_shift));
                 let child = rebased_decoration.as_deref().unwrap_or(child);
                 let item_x = x + item.x_off;
+                let run_origin = child
+                    .inline_text_run_id()
+                    .and_then(|run| run_origins.get(&run))
+                    .copied();
+                let previous_origin = canvas.replace_inline_text_paint_origin(run_origin);
                 let item_width = if child.uses_parent_content_width() {
                     avail_width
                 } else {
@@ -20603,6 +20629,7 @@ impl Flowable for InlineBlockLayoutFlowable {
                 } else {
                     child.draw(canvas, item_x, cursor_y + y_off, item_width, item_height);
                 }
+                canvas.replace_inline_text_paint_origin(previous_origin);
             }
             if line.reading_break_after {
                 canvas.meta(META_READING_TEXT_KEY, "\n");

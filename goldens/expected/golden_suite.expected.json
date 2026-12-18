@@ -1,14 +1,14 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-12-18T22:06:29.484128+00:00",
+  "generated_at_utc": "2026-12-18T22:26:59.317219+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
       "report": "examples/acme_invoice/report.py",
       "pdf": {
         "path": "examples/acme_invoice/output/acme_sample_invoice.pdf",
-        "bytes": 97736,
-        "sha256": "46f118870242dbe29f3ddad532cee28ddea335df5b8fd71ff57de49b3bc215d7"
+        "bytes": 97738,
+        "sha256": "328a2102a4612684a3a7580538262722b625439f6b6dff3b673e9bc2da42472a"
       },
       "png": {
         "count": 1,
@@ -16,15 +16,15 @@
           {
             "name": "acme_sample_invoice_page1.png",
             "path": "examples/acme_invoice/output/acme_sample_invoice_page1.png",
-            "bytes": 164779,
-            "sha256": "8b47bbb9665d886469fce33feaf28f958fcf1e56571913465d3fe0409a4decdb"
+            "bytes": 164776,
+            "sha256": "61c2cf5cd96975c1cc40870c0b402cd9654fe4d291fb8555caba82642de406d9"
           }
         ]
       },
       "validation": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "be8ecce53d3cb5fcfa427c0c62f27d270f954c9befe7b86adbc1eef2de1bbd37"
+        "sha256": "9bb848ca2011edc70da86bddc41b42bad4133dab89cdc72874e2cf23fe8ec49e"
       },
       "css_layers": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_css_layers.json",
@@ -37,7 +37,7 @@
       "pdf": {
         "path": "examples/bank_statement/output/bank_statement.pdf",
         "bytes": 19371,
-        "sha256": "c16d1ebd621dfa8741eefd37c5613cc1e18fdc56eebf2b36253bf8ff332320cf"
+        "sha256": "34b59621bfbd466cb226be40dfb04880dcbb3b4897c5e7734f87482efee18839"
       },
       "png": {
         "count": 2,
@@ -45,8 +45,8 @@
           {
             "name": "bank_statement_page1.png",
             "path": "examples/bank_statement/output/bank_statement_page1.png",
-            "bytes": 198349,
-            "sha256": "020450ea389ed59a4ffd5709c42fa1207df7f64010ffd1b1d010ff4ab53ad588"
+            "bytes": 198277,
+            "sha256": "945ee990bd57bf638b75eb024b3874d5d7478af48edf00b3391047b426c0849c"
           },
           {
             "name": "bank_statement_page2.png",

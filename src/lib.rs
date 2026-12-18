@@ -327,6 +327,7 @@ struct CompiledTextConstraint {
     css_pixel_snap_metrics: bool,
     align: u8,
     shaped_alignment: bool,
+    paint_origin: Option<Pt>,
 }
 
 #[derive(Clone)]
@@ -401,6 +402,10 @@ impl CompiledTextConstraint {
             "j" => b'j',
             _ => return None,
         };
+        let paint_origin = match fields.next() {
+            Some(value) => Some(Pt::from_milli_i64(value.parse().ok()?)),
+            None => None,
+        };
         fields.next().is_none().then_some(Self {
             origin_x,
             position_max_width,
@@ -412,6 +417,7 @@ impl CompiledTextConstraint {
             css_pixel_snap_metrics,
             align,
             shaped_alignment: shaped.is_some(),
+            paint_origin,
         })
     }
 
@@ -435,7 +441,8 @@ impl CompiledTextConstraint {
             _ => self.origin_x,
         };
         if self.css_pixel_snap_metrics {
-            flowable::browser_registered_text_paint_x(x)
+            let origin = self.paint_origin.unwrap_or(x);
+            x + flowable::browser_registered_text_paint_x(origin) - origin
         } else {
             x
         }
@@ -826,6 +833,14 @@ impl CompiledFlowRecordProgram {
                         if new_text.contains(['\n', '\r', '\t'])
                             || constrained_width? > constraint.guard_max_width + Pt::from_f32(0.01)
                         {
+                            return None;
+                        }
+                        if constraint.paint_origin.is_some()
+                            && constrained_width? != constraint.old_width
+                        {
+                            // A source run shares placement with its sibling
+                            // words. A changed advance needs the ordinary
+                            // reflow path to reposition those siblings as well.
                             return None;
                         }
                         let slack =

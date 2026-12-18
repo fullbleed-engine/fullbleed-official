@@ -90,14 +90,15 @@ independently check the right edge using the embedded glyph advances.
 ### Inline advances on the 2.5 branch
 
 I compared the installed 2.5.54 source build and the candidate with the same
-document inputs. Measuring inline words in the same way as the painter and
-rounding a line's text fragments together changes two first-page previews.
+document inputs. Matching the painter's word advances, rounding a text run
+as a unit and using one horizontal hinting offset per run on each line
+changes two first-page previews.
 
-- Acme's calendar icon moves right by 0.152 pt. The four characters in
-  `(8%)` after `Tax` move left by 0.879 pt. The 707 changed pixels are in
-  the calendar icon and tax label, within `(748, 188, 1044, 1194)`.
+- In Acme, the calendar icon moves right by 0.152 pt, four invoice digits
+  move right by 0.025 pt and `(8%)` after `Tax` moves left by 0.904 pt. The
+  813 changed pixels are within `(748, 155, 1154, 1194)`.
 - The bank statement's contact icons move left by 0.023 pt and its email
-  address moves left by 0.016 pt. All 395 changed pixels are within
+  address moves left by 0.041 pt. All 689 changed pixels are within
   `(906, 87, 1150, 187)`. Page two has the same preview bytes.
 
 I inspected both sets of changes on the 1224 × 1584 previews. Page sizes,
