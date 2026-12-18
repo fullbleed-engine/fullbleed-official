@@ -34130,20 +34130,9 @@ impl ContainerFlowable {
         {
             return;
         }
-        // Collapse a uniform authored gradient before nine-slice expansion.
-        // Besides avoiding nine redundant shader programs, this prevents
-        // antialiased clip boundaries between adjacent patches from creating
-        // hairline gaps in otherwise solid mask/border coverage.
-        if let Some(color) = Self::uniform_opaque_gradient_color(paint) {
+        if let Some(color) = Self::solid_border_image_patch(paint, raster_patch) {
             canvas.set_fill_color(color);
-            Self::rounded_rect_path(canvas, dest_x, dest_y, dest_width, dest_height, Pt::ZERO);
-            canvas.fill();
-            return;
-        }
-        if let Some(color) = raster_patch.solid_color {
-            canvas.set_fill_color(color);
-            Self::rounded_rect_path(canvas, dest_x, dest_y, dest_width, dest_height, Pt::ZERO);
-            canvas.fill();
+            canvas.draw_rect(dest_x, dest_y, dest_width, dest_height);
             return;
         }
         if let Some(source) = raster_patch.source.as_ref() {
@@ -34223,6 +34212,38 @@ impl ContainerFlowable {
             );
         }
         canvas.restore_state();
+    }
+
+    fn solid_border_image_patch(
+        paint: &BackgroundPaint,
+        patch: &BorderImageRasterPatch,
+    ) -> Option<Color> {
+        patch
+            .solid_color
+            .or_else(|| Self::uniform_opaque_gradient_color(paint))
+    }
+
+    fn border_image_paint_tiles(
+        paint: &BackgroundPaint,
+        patch: &BorderImageRasterPatch,
+        start: Pt,
+        length: Pt,
+        natural: Pt,
+        mode: BorderImageRepeatMode,
+    ) -> Vec<(Pt, Pt)> {
+        // Antialiasing adjacent opaque fills independently can show the
+        // background at fractional tile boundaries. A solid slice only needs
+        // separate fills on axes where `space` actually leaves gaps. Keep
+        // undersized `space` regions empty as well.
+        let spaced = mode == BorderImageRepeatMode::Space
+            && natural > Pt::ZERO
+            && length.to_milli_i64() % natural.to_milli_i64() != 0;
+        let paint_mode = if !spaced && Self::solid_border_image_patch(paint, patch).is_some() {
+            BorderImageRepeatMode::Stretch
+        } else {
+            mode
+        };
+        Self::border_image_axis_tiles(start, length, natural, paint_mode)
     }
 
     fn border_image_axis_tiles(
@@ -34316,7 +34337,8 @@ impl ContainerFlowable {
         let natural = source_patch_width * (dest_height.to_f32() / source_patch_height.to_f32());
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
-        for (tile_x, tile_width) in Self::border_image_axis_tiles(dest_x, dest_width, natural, mode)
+        for (tile_x, tile_width) in
+            Self::border_image_paint_tiles(paint, raster_patch, dest_x, dest_width, natural, mode)
         {
             Self::draw_border_image_patch(
                 canvas,
@@ -34361,7 +34383,7 @@ impl ContainerFlowable {
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
         for (tile_y, tile_height) in
-            Self::border_image_axis_tiles(dest_y, dest_height, natural, mode)
+            Self::border_image_paint_tiles(paint, raster_patch, dest_y, dest_height, natural, mode)
         {
             Self::draw_border_image_patch(
                 canvas,
@@ -34704,13 +34726,17 @@ impl ContainerFlowable {
             } else {
                 source_h[1]
             };
-            let x_tiles = Self::border_image_axis_tiles(
+            let x_tiles = Self::border_image_paint_tiles(
+                &paint,
+                &raster_patches[1][1],
                 dest_x[1],
                 dest_w[1],
                 natural_width,
                 self.state.border_image.repeat_x,
             );
-            let y_tiles = Self::border_image_axis_tiles(
+            let y_tiles = Self::border_image_paint_tiles(
+                &paint,
+                &raster_patches[1][1],
                 dest_y[1],
                 dest_h[1],
                 natural_height,
