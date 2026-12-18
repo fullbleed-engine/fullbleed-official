@@ -10362,6 +10362,9 @@ fn with_page_margin_boxes(
                 }
             }
         }
+        // The cascade and layout are complete. Paint each box as a unit,
+        // independently of the order of the margin rules in the stylesheet.
+        boxes.sort_by_key(|item| item.kind);
         for item in boxes {
             let content_rect = item.rect;
             canvas.save_state();
@@ -12760,7 +12763,7 @@ mod tests {
         assert_eq!(rects.len(), 6);
         assert_eq!(
             rects.iter().map(|r| r.x.to_milli_i64()).collect::<Vec<_>>(),
-            [24_000, 118_000, 212_000, 24_000, 118_000, 212_000]
+            [24_000, 118_000, 212_000, 212_000, 118_000, 24_000]
         );
         assert!(rects.iter().all(|r| r.width == Pt::from_i32(60)));
     }
@@ -12790,20 +12793,22 @@ mod tests {
         let document = engine
             .render_to_document("<p>BODY</p>", &css)
             .expect("render");
-        let rects = page_margin_background_rects(&document.pages[0]);
+        let mut rects = page_margin_background_rects(&document.pages[0]);
         assert_eq!(rects.len(), 10);
+        // Compare both sides from top to bottom, including the two corners.
+        rects.sort_by_key(|r| (r.x.to_milli_i64(), r.y.to_milli_i64()));
         for (items, x, width) in [(&rects[..5], -36, 60), (&rects[5..], 272, 12)] {
             assert!(
                 items
                     .iter()
                     .all(|r| r.x == Pt::from_i32(x) && r.width == Pt::from_i32(width))
             );
-            assert_eq!(items[0].y, Pt::from_i32(40));
-            assert_eq!(items[2].y + items[2].height, Pt::from_i32(200));
-            for adjacent in items[..3].windows(2) {
+            assert_eq!((items[0].y, items[0].height), (Pt::ZERO, Pt::from_i32(40)));
+            assert_eq!(items[1].y, Pt::from_i32(40));
+            assert_eq!(items[3].y + items[3].height, Pt::from_i32(200));
+            for adjacent in items.windows(2) {
                 assert_eq!(adjacent[0].y + adjacent[0].height, adjacent[1].y);
             }
-            assert_eq!((items[3].y, items[3].height), (Pt::ZERO, Pt::from_i32(40)));
             assert_eq!(
                 (items[4].y, items[4].height),
                 (Pt::from_i32(200), Pt::from_i32(40))
@@ -12842,8 +12847,8 @@ mod tests {
         let rects = page_margin_background_rects(&document.pages[0]);
         assert_eq!(rects.len(), 12);
         for (group, items) in rects.chunks_exact(3).enumerate() {
-            let horizontal = group < 2;
-            let intervals: Vec<_> = items
+            let horizontal = group == 0 || group == 2;
+            let mut intervals: Vec<_> = items
                 .iter()
                 .map(|r| {
                     if horizontal {
@@ -12853,6 +12858,10 @@ mod tests {
                     }
                 })
                 .collect();
+            if group >= 2 {
+                // Bottom and left paint toward the start of their axis.
+                intervals.reverse();
+            }
             assert_eq!(
                 intervals[0].0,
                 Pt::from_i32(if horizontal { 24 } else { 40 })
