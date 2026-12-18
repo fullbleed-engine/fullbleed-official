@@ -63,6 +63,17 @@ python goldens/run_golden_suite.py --cases acme_invoice,bank_statement verify
 
 ## Reviewed baseline changes
 
+The shaped-text alignment update changes the bank statement and coastal
+menu. The Acme invoice PDF and preview are byte-identical to the parent.
+Across 18 transactions, the amount and balance moved horizontally to align
+their right edges. On page one, the spread of right edges measured with
+PyMuPDF 1.26.5 (`get_texttrace`) fell from 1.364pt to 0.036pt for amounts
+and from 0.870pt to 0.034pt for balances. The menu's `$24` price moved
+right by 0.188pt and its tagline by 0.090pt. Page counts, vertical positions
+and the text extracted by Fullbleed, pypdf, PDFium and PyMuPDF stayed the
+same. The validation reports changed only in `bytes_written`. See
+`tests/test_fullbleed_shaped_alignment.py` for direct and batch controls.
+
 The 2.5.30 inline line-height correction moves only Acme's large heading up
 0.75 points. Its 54px Inter, weight 800, `line-height: 1` baseline is now 72pt,
 matching a Chrome 155 saved PDF using the same bundled font. At the golden's

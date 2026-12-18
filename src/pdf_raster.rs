@@ -1200,36 +1200,61 @@ fn emit_glyph_run(
     let mut glyph_ids = Vec::with_capacity(codes.len());
     let mut advances = Vec::with_capacity(codes.len());
     let combined = state.ctm.concat(state.text_matrix);
+    let bold = font.synthetic_bold_millionths > 0;
+    let transformed_bold = bold
+        && ((combined.a - 1.0).abs() >= 0.000001
+            || combined.b.abs() >= 0.000001
+            || combined.c.abs() >= 0.000001
+            || (combined.d - 1.0).abs() >= 0.000001);
     for code in codes {
         let Some(gid) = glyph_id_for_code(font, *code) else {
             return false;
         };
         glyph_ids.push(gid);
         let tx = glyph_advance_text_space(*code, state, font);
-        let ux = combined.a * tx;
-        let uy = combined.b * tx;
-        advances.push((Pt::from_f32(ux), Pt::from_f32(uy)));
+        if transformed_bold {
+            advances.push((Pt::from_f32(tx), Pt::ZERO));
+        } else {
+            let ux = combined.a * tx;
+            let uy = combined.b * tx;
+            advances.push((Pt::from_f32(ux), Pt::from_f32(uy)));
+        }
     }
 
     let (x_pdf, y_pdf) = combined.transform_point(0.0, state.text_rise);
     let y_top = page_height - y_pdf;
-    let generated_upright_type3 = font.synthetic_bold_millionths > 0
-        && (combined.a - 1.0).abs() < 0.001
-        && combined.b.abs() < 0.001
-        && combined.c.abs() < 0.001
-        && (combined.d - 1.0).abs() < 0.001;
-    if generated_upright_type3 {
+    if bold {
+        // Apply the full transform to both the pen and stroked outlines.
+        // DrawSyntheticBoldGlyphRun takes its origin in top-down coordinates.
+        if transformed_bold {
+            commands.push(Command::SaveState);
+            commands.push(Command::ConcatMatrix {
+                a: combined.a,
+                b: -combined.b,
+                c: -combined.c,
+                d: combined.d,
+                e: Pt::from_f32(x_pdf),
+                f: Pt::from_f32(-y_pdf),
+            });
+        }
         let stroke_width = Pt::from_f32(
             state.font_size.to_f32() * font.synthetic_bold_millionths as f32 / 1_000_000.0,
         );
         commands.push(Command::DrawSyntheticBoldGlyphRun {
-            x: Pt::from_f32(x_pdf),
-            y: Pt::from_f32(y_top),
+            x: if transformed_bold {
+                Pt::ZERO
+            } else {
+                Pt::from_f32(x_pdf)
+            },
+            y: Pt::from_f32(if transformed_bold { page_height } else { y_top }),
             offsets: vec![(Pt::ZERO, Pt::ZERO); glyph_ids.len()],
             glyph_ids,
             advances,
             stroke_width,
         });
+        if transformed_bold {
+            commands.push(Command::RestoreState);
+        }
     } else {
         commands.push(Command::DrawGlyphRun {
             x: Pt::from_f32(x_pdf),

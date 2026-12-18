@@ -347,6 +347,7 @@ struct CompiledTextConstraint {
     word_spacing: Pt,
     css_pixel_snap_metrics: bool,
     align: u8,
+    shaped_alignment: bool,
     paint_origin: Option<Pt>,
 }
 
@@ -400,6 +401,8 @@ impl CompiledFlowBoundRecord {
 
 impl CompiledTextConstraint {
     fn parse(value: &str) -> Option<Self> {
+        let shaped = value.strip_suffix(":shaped");
+        let value = shaped.unwrap_or(value);
         let mut fields = value.split(':');
         let origin_x = Pt::from_milli_i64(fields.next()?.parse().ok()?);
         let position_max_width = Pt::from_milli_i64(fields.next()?.parse().ok()?);
@@ -434,6 +437,7 @@ impl CompiledTextConstraint {
             word_spacing,
             css_pixel_snap_metrics,
             align,
+            shaped_alignment: shaped.is_some(),
             paint_origin,
         })
     }
@@ -896,6 +900,20 @@ impl CompiledFlowRecordProgram {
             let _ = prototype_text;
             let bound_x = match (patch.constraint, constrained_width) {
                 (Some(constraint), Some(width)) => {
+                    // Keep wrap guards on the layout estimate, but place each
+                    // replacement by its own advances. A kerning adjustment or
+                    // ligature in the prototype is not a constant offset.
+                    let width = if constraint.shaped_alignment {
+                        let (options, text) = text_shape::decode_shape_options(&new_text);
+                        registry.measure_shaped_text_width(
+                            &patch.font_name,
+                            patch.font_size,
+                            text,
+                            options,
+                        )
+                    } else {
+                        width
+                    };
                     let position_extra = constraint.old_position_width - constraint.old_width;
                     let target_position_width = (width + position_extra).max(Pt::ZERO);
                     constraint.aligned_x(target_position_width)
@@ -9680,7 +9698,10 @@ impl FullBleedBuilder {
         }
         validate_pdf_options(&self.pdf_options)?;
         let mut registry = FontRegistry::new();
-        registry.set_use_full_unicode_metrics(self.unicode_metrics);
+        registry.set_text_options(
+            self.unicode_metrics,
+            self.pdf_options.shape_text && self.pdf_options.unicode_support,
+        );
         for dir in &self.font_dirs {
             registry.register_dir(dir);
         }

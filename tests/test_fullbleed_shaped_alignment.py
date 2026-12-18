@@ -1,0 +1,111 @@
+"""CSS alignment must use the advances of the glyphs in the PDF."""
+from importlib.resources import files
+from io import BytesIO
+
+from fontTools.ttLib import TTFont
+from pypdf import PdfReader
+import pytest
+
+import fullbleed
+
+
+FONT = files("fullbleed_assets").joinpath("fonts/NotoSans-Regular.ttf")
+CSS = """
+    @page { size: 360pt 130pt; margin: 0 }
+    * { margin: 0; padding: 0 }
+    body { font: 30pt/42pt Example }
+    table { width: 100%; border-collapse: collapse }
+"""
+
+
+def _engine(font=FONT, **options):
+    engine = fullbleed.PdfEngine(**options)
+    bundle = fullbleed.AssetBundle()
+    bundle.add_file(str(font), fullbleed.AssetKind.Font, name="Example")
+    engine.register_bundle(bundle)
+    return engine
+
+
+def _runs(pdf):
+    for page in PdfReader(BytesIO(bytes(pdf)), strict=True).pages:
+        ops = page.get_contents().operations
+        [origin] = [float(args[0]) for args, op in ops if op == b"Td"]
+        [show] = [args[0] for args, op in ops if op in (b"TJ", b"Tj")]
+        yield page.extract_text().strip(), origin, show
+
+
+@pytest.mark.parametrize("align, factor", [("right", 1), ("center", 0.5)])
+@pytest.mark.parametrize("html", [
+    "<p>AVATAR</p>",
+    "<table><tr><td>AVATAR</td></tr></table>",
+])
+def test_align_kerned_advances(align, factor, html):
+    engine = _engine()
+    pdf = engine.render_pdf(html, CSS + f"p, td {{ text-align: {align} }}")
+    [(text, x, show)] = _runs(pdf)
+    assert text == "AVATAR"
+    # Compute the painted advance independently from the original font
+    # metrics and the actual PDF TJ adjustments, in thousandths of an em.
+    with TTFont(str(FONT)) as font:
+        cmap = font.getBestCmap()
+        units = sum(font["hmtx"][cmap[ord(c)]][0] for c in text)
+        nominal = 30 * units / font["head"].unitsPerEm
+    kerning = sum(float(item) for item in show if isinstance(item, (int, float))) * 0.03
+    assert kerning == pytest.approx(6.6)
+    # The existing CSS text paint phase can move the origin by 0.025 pt.
+    assert x == pytest.approx((360 - nominal + kerning) * factor, abs=0.026)
+
+
+def test_center_ligature_by_its_advance(tmp_path):
+    # Give the ffi ligature a different advance from three separate letters.
+    path = tmp_path / "sample.ttf"
+    with TTFont(str(FONT), recalcTimestamp=False) as face:
+        glyph = face.getBestCmap()[0xFB03]
+        width, bearing = face["hmtx"][glyph]
+        face["hmtx"][glyph] = (width + 200, bearing)
+        face.save(path)
+    engine = _engine(path)
+    html = "<p>office</p>"
+    css = CSS + "p { text-align: center }"
+    [(text, x, run)] = _runs(engine.render_pdf(html, css))
+    [(plain, unjoined, separate)] = _runs(engine.render_pdf(
+        html, css + "p { font-variant-ligatures: none }"
+    ))
+    assert text == plain == "office"
+    assert len(run) == 4 and len(separate) == 6
+    assert unjoined - x == pytest.approx(3, abs=0.026)
+
+
+@pytest.mark.parametrize("rule, options", [
+    ("font-kerning: none", {}),
+    ("", {"shape_text": False}),
+    ("", {"unicode_metrics": False}),
+])
+def test_explicit_metric_controls_keep_the_nominal_width(rule, options):
+    css = CSS + f"p {{ text-align: right; {rule} }}"
+    [(_, x, _)] = _runs(_engine(**options).render_pdf("<p>AVATAR</p>", css))
+    assert x == pytest.approx(360 - 110.85, abs=0.026)
+
+
+@pytest.mark.parametrize("rule", ["text-align: center", "text-align: right",
+                                  "text-align-last: right; text-indent: 8pt"])
+@pytest.mark.parametrize("values", [
+    ("AVATAR", "ABC"), ("ABC", "AVATAR"),
+    ("AVATAR", "AVÉ"), ("AVÉ", "AVATAR"),
+])
+def test_reflow_uses_each_replacement_advance(values, rule):
+    engine = _engine()
+    html = "<p>{{name}}</p>"
+    css = CSS + f"p {{ {rule} }}"
+    expected = []
+    for value in values:
+        [(text, x, _)] = _runs(engine.render_pdf(html.replace("{{name}}", value), css))
+        assert text == value
+        expected.append(x)
+    template = engine.compile_pdf(html, css)
+    records = {"name": list(values)}
+    batch = bytes(template.render_pdf_reflow_bindings(records))
+    assert bytes(template.render_pdf_reflow_bindings(records)) == batch
+    actual = list(_runs(batch))
+    assert [r[0] for r in actual] == list(values)
+    assert [r[1] for r in actual] == pytest.approx(expected, abs=0.001)

@@ -819,7 +819,57 @@ struct Type3StreamFont {
     font_id: usize,
     encoding: Type3Encoding,
     glyphs: BTreeMap<u8, u16>,
+    ligatures: BoldLigatures,
     synthetic_bold_millionths: u32,
+}
+
+/// Reserve codes 0x80..=0xff for multi-character ASCII clusters.
+/// Use the source and glyph together: a font can map distinct sequences to
+/// the same outline, or choose a different outline for the same text.
+#[derive(Clone, Default)]
+struct BoldLigatures(Vec<(u16, String)>);
+
+impl BoldLigatures {
+    fn source(&self, code: u8) -> String {
+        if code.is_ascii() {
+            char::from(code).to_string()
+        } else {
+            self.0[usize::from(code - 128)].1.clone()
+        }
+    }
+
+    fn intern(&mut self, gid: u16, source: &str) -> Option<u8> {
+        let slot = self.0.iter().position(|(id, s)| *id == gid && s == source);
+        let code = u8::try_from(128 + slot.unwrap_or(self.0.len())).ok()?;
+        if slot.is_none() {
+            self.0.push((gid, source.to_owned()));
+        }
+        Some(code)
+    }
+
+    // Verify the exact shape that supplied the paint commands. Only one
+    // glyph per strictly increasing cluster can carry its own text here.
+    fn encode(&mut self, data: &[u8], encoded: &str, glyph_ids: &[u16]) -> Option<Vec<u8>> {
+        let text = crate::text_shape::decode_shape_options(encoded).1;
+        let glyphs = crate::text_shape::shape(data, encoded)?.glyphs;
+        if glyphs.len() != glyph_ids.len() || glyphs.first()?.cluster != 0 {
+            return None;
+        }
+        let mut codes = Vec::with_capacity(glyphs.len());
+        for (i, glyph) in glyphs.iter().enumerate() {
+            let end = glyphs.get(i + 1).map_or(text.len(), |g| g.cluster as usize);
+            let source = text.get(glyph.cluster as usize..end)?;
+            if source.is_empty() || glyph.glyph_id != glyph_ids[i] {
+                return None;
+            }
+            codes.push(if source.len() == 1 {
+                source.as_bytes()[0]
+            } else {
+                self.intern(glyph.glyph_id, source)?
+            });
+        }
+        Some(codes)
+    }
 }
 
 impl StreamFont<'_> {
@@ -4249,7 +4299,6 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let mut current_fill = Color::BLACK;
         let mut current_text_rendering_mode = 0u8;
         let mut graphics_state_stack: Vec<(Pt, String, Color, u8)> = Vec::new();
-        let mut upright_page = None;
         let mut emitted_paired_text = false;
         let mut tag_stack: Vec<usize> = Vec::new();
         let mut link_scope_stack: Vec<(usize, usize)> = Vec::new();
@@ -4829,6 +4878,10 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     m10,
                     m11,
                 } => {
+                    if emitted_paired_text {
+                        emitted_paired_text = false;
+                        continue;
+                    }
                     let (x, text) = compiled_flow_override
                         .map(|value| (value.x, value.text.as_ref()))
                         .unwrap_or((*x, text.as_str()));
@@ -4932,21 +4985,17 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                         && self.options.unicode_support
                         && self.options.shape_text
                         && page_index.is_some()
-                        && !compiled_flow_overrides.get(next_override)
+                        && !compiled_flow_overrides
+                            .get(next_override)
                             .is_some_and(|slot| slot.command <= command_index + 4)
                         && synthetic_bold_millionths != 0
-                        // Use one representation throughout mixed upright and
-                        // slanted text. Both can then share the same paint forms.
-                        && *upright_page.get_or_insert_with(|| !commands.iter().any(|cmd| {
-                            matches!(cmd, Command::Scale(..) | Command::Rotate(..)
-                                | Command::ConcatMatrix { .. } | Command::DrawStringTransformed { .. })
-                        }))
                         && self.append_searchable_bold(
                             &mut out,
                             &current_font_name,
                             current_font_size,
                             page_height,
-                            &commands[command_index..],
+                            commands,
+                            command_index,
                             synthetic_bold_millionths,
                         )?
                     {
@@ -5887,9 +5936,10 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         size: Pt,
         page_height: Pt,
         commands: &[Command],
+        index: usize,
         weight: u32,
     ) -> io::Result<bool> {
-        // Match only the complete upright paint/text pair emitted by
+        // Match only the complete paint/text pair emitted by
         // draw_registered_text_run. A standalone paint has no semantics.
         let [
             Command::DrawSyntheticBoldGlyphRun {
@@ -5903,26 +5953,78 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             Command::RestoreState,
             Command::SaveState,
             Command::SetTextRenderingMode(3),
-            Command::DrawString {
-                text,
-                x: text_x,
-                y: text_y,
-            },
+            paired,
             Command::RestoreState,
             Command::SetTextRenderingMode(0),
             ..,
-        ] = commands
+        ] = &commands[index..]
         else {
             return Ok(false);
         };
-        let text = crate::text_shape::decode_shape_options(text).1;
-        let phase = *y - (*text_y + size);
-        if x != text_x
-            || !(phase == Pt::ZERO || phase == Pt::from_milli_i64(120))
-            || text.is_empty()
-            || text.len() != glyph_ids.len()
-            || offsets.len() != text.len()
-            || advances.len() != text.len()
+        let (encoded, origin, baseline) = match paired {
+            Command::DrawString { x: tx, y: ty, text } if tx == x => {
+                let phase = *y - (*ty + size);
+                if phase != Pt::ZERO && phase != Pt::from_milli_i64(120) {
+                    return Ok(false);
+                }
+                (text, *tx, page_height - *ty - size)
+            }
+            Command::DrawStringTransformed {
+                x: tx,
+                y: ty,
+                text,
+                m00: 1.0,
+                m01: 0.0,
+                m10,
+                m11: 1.0,
+            } => {
+                // The slant is already in the graphics state around the
+                // paint origin. Move back to the authored baseline in that
+                // coordinate system, without applying the shear twice.
+                let [
+                    ..,
+                    Command::CssTransformOrigin {
+                        x: ax,
+                        y: ay,
+                        inverse: false,
+                    },
+                    Command::ConcatMatrix {
+                        a: 1.0,
+                        b: 0.0,
+                        c,
+                        d: 1.0,
+                        e,
+                        f,
+                    },
+                    Command::CssTransformOrigin {
+                        x: bx,
+                        y: by,
+                        inverse: true,
+                    },
+                ] = &commands[..index]
+                else {
+                    return Ok(false);
+                };
+                if ax != x
+                    || ay != y
+                    || bx != x
+                    || by != y
+                    || *c != -*m10
+                    || *e != Pt::ZERO
+                    || *f != Pt::ZERO
+                {
+                    return Ok(false);
+                }
+                (text, *tx - (*ty - (page_height - *y)) * *m10, *ty)
+            }
+            _ => return Ok(false),
+        };
+        let text = crate::text_shape::decode_shape_options(encoded).1;
+        if text.is_empty()
+            || glyph_ids.is_empty()
+            || glyph_ids.len() > text.len()
+            || offsets.len() != glyph_ids.len()
+            || advances.len() != glyph_ids.len()
             || !text.bytes().all(|b| (b' '..=b'~').contains(&b))
             || offsets.iter().any(|&p| p != (Pt::ZERO, Pt::ZERO))
             || advances
@@ -5944,11 +6046,8 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let Some(face) = SfntFace::parse(&font.data, 0).ok() else {
             return Ok(false);
         };
-        // A one-byte character code represents exactly one original character.
-        // Preserve ligatures, marks, substitutions and missing glyphs via the
-        // ordinary Unicode text path. Verify the entire run before allocating.
         let mut tj = String::from("[<");
-        let mut checked = [false; 128];
+        let mut checked = [false; 256];
         let key = (
             normalize_font_key(&logical_name),
             Type3Encoding::Ascii,
@@ -5956,8 +6055,24 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         );
         let existing = self.type3_fonts.get(&key);
         let units = face.units_per_em().max(1);
-        for (i, (&gid, code)) in glyph_ids.iter().zip(text.bytes()).enumerate() {
-            if gid == 0 || font.metrics.glyph_id_for_char(char::from(code)) != gid {
+        // Stage new codes until the entire run is known to be paintable.
+        // Unsubstituted ASCII can borrow its original bytes without shaping again.
+        let mut ligatures = BoldLigatures::default();
+        let codes = if text.len() == glyph_ids.len() {
+            std::borrow::Cow::Borrowed(text.as_bytes())
+        } else {
+            if let Some(font) = existing {
+                ligatures.clone_from(&font.ligatures);
+            }
+            let Some(bytes) = ligatures.encode(&font.data, encoded, glyph_ids) else {
+                return Ok(false);
+            };
+            std::borrow::Cow::Owned(bytes)
+        };
+        for (i, (&gid, &code)) in glyph_ids.iter().zip(codes.iter()).enumerate() {
+            if gid == 0
+                || (code.is_ascii() && font.metrics.glyph_id_for_char(char::from(code)) != gid)
+            {
                 return Ok(false);
             }
             let Some(width) = face.glyph_hor_advance(GlyphId(gid)) else {
@@ -5973,7 +6088,8 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             }
             tj.push_str(&format!("{code:02X}"));
             let advance = advances[i].0;
-            if i + 1 != text.len() && advance != size.mul_ratio(i32::from(width), i32::from(units))
+            if i + 1 != glyph_ids.len()
+                && advance != size.mul_ratio(i32::from(width), i32::from(units))
             {
                 let kern = 1000.0
                     * (f64::from(width) / f64::from(units)
@@ -5989,24 +6105,24 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let Some(source) = self.fonts.get_mut(&key.0) else {
             return Ok(false);
         };
-        for (&gid, ch) in glyph_ids.iter().zip(text.chars()) {
+        for (&gid, &code) in glyph_ids.iter().zip(codes.iter()) {
             source
                 .glyph_map
                 .entry(gid)
-                .or_insert_with(|| ch.to_string());
+                .or_insert_with(|| ligatures.source(code));
         }
         let font = self.type3_font(logical_name, Type3Encoding::Ascii, weight);
+        if !ligatures.0.is_empty() {
+            font.ligatures = ligatures;
+        }
         font.glyphs
-            .extend(text.bytes().zip(glyph_ids.iter().copied()));
+            .extend(codes.iter().copied().zip(glyph_ids.iter().copied()));
         out.push_str(&format!(
             "BT\n/{} {} Tf\n{} {} Td\n{}ET\n",
             font.resource,
             fmt_pt(size),
-            fmt_pt(*x),
-            // The paint form compensates for its own raster phase. Here
-            // the font handles glyph placement. Preserve the authored
-            // text baseline for selection and inline layout.
-            fmt_pt(page_height - *text_y - size),
+            fmt_pt(origin),
+            fmt_pt(baseline),
             tj
         ));
         Ok(true)
@@ -6064,6 +6180,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     font_id,
                     encoding,
                     glyphs: BTreeMap::new(),
+                    ligatures: BoldLigatures::default(),
                     synthetic_bold_millionths,
                 },
             );
@@ -6203,7 +6320,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             .iter()
             .filter_map(|(code, gid, ..)| {
                 let value = if direct {
-                    char::from(*code).to_string()
+                    font_state.ligatures.source(*code)
                 } else {
                     glyph_map?.get(gid)?.clone()
                 };
@@ -11394,6 +11511,23 @@ mod tests {
         let cmap = to_unicode_cmap(&map);
         assert!(cmap.contains("<0003> <0041>"));
         assert!(cmap.contains("<0004> <D83DDE00>"));
+    }
+
+    #[test]
+    fn bold_ligature_codes_preserve_aliases_and_stop_before_wrapping() {
+        let mut codes = BoldLigatures::default();
+        assert_eq!(codes.source(b'A'), "A");
+        assert_eq!(codes.intern(42, "ffi"), Some(128));
+        assert_eq!(codes.intern(42, "fi"), Some(129));
+        assert_eq!(codes.intern(43, "ffi"), Some(130));
+        for n in 3..128 {
+            assert_eq!(codes.intern(n, "ff"), Some(n as u8 + 128));
+        }
+        assert_eq!(codes.intern(1, "fl"), None);
+        assert_eq!(codes.intern(42, "ffi"), Some(128));
+        assert_eq!(codes.source(128), "ffi");
+        assert_eq!(codes.source(129), "fi");
+        assert_eq!(codes.source(255), "ff");
     }
 
     #[test]

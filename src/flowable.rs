@@ -198,6 +198,7 @@ fn emit_compiled_text_constraint(
     word_spacing: Pt,
     css_pixel_snap_metrics: bool,
     align: TextAlign,
+    shaped_alignment: bool,
 ) {
     if !compiled_flow_capture_enabled() {
         return;
@@ -228,6 +229,9 @@ fn emit_compiled_text_constraint(
     if let Some(origin) = canvas.inline_text_paint_origin() {
         constraint.push(':');
         constraint.push_str(&origin.to_milli_i64().to_string());
+    }
+    if shaped_alignment {
+        constraint.push_str(":shaped");
     }
     canvas.meta(META_COMPILED_TEXT_CONSTRAINT_KEY, constraint);
 }
@@ -9958,7 +9962,13 @@ impl Flowable for Paragraph {
             } else if self.ceil_each_css_line_baseline {
                 draw_y = ceil_to_css_pixel(draw_y + style.font_size) - style.font_size;
             }
-            let offset = text_align_offset(align, avail_width, line_width);
+            let shaped_width =
+                shaped_alignment_width(align, style, renderer.font_registry.as_deref(), &line.text);
+            let text_width = shaped_width.unwrap_or(line.text_width);
+            let paint_width = shaped_width
+                .map(|width| line_width_with_indent(width, line.indent))
+                .unwrap_or(line_width);
+            let offset = text_align_offset(align, avail_width, paint_width);
             let text_x = x + offset + line.indent;
             if idx == 0 {
                 if let Some(first) = self.active_first_line_style() {
@@ -9971,7 +9981,7 @@ impl Flowable for Paragraph {
                         if first.background_opacity < 1.0 {
                             canvas.set_opacity(first.background_opacity, first.background_opacity);
                         }
-                        canvas.draw_rect(text_x, background_y, line.text_width, ascent + descent);
+                        canvas.draw_rect(text_x, background_y, text_width, ascent + descent);
                         canvas.fill();
                         canvas.restore_state();
                     }
@@ -9986,7 +9996,7 @@ impl Flowable for Paragraph {
                 continue;
             }
             let decoration_y = draw_y + renderer.propagated_decoration_baseline_shift;
-            let decoration_width = renderer.text_decoration_paint_width(line.text_width);
+            let decoration_width = renderer.text_decoration_paint_width(text_width);
             renderer.draw_text_shadows_for_line(
                 canvas,
                 text_x,
@@ -10013,6 +10023,7 @@ impl Flowable for Paragraph {
                 style.word_spacing,
                 style.css_pixel_snap_metrics,
                 align,
+                shaped_width.is_some(),
             );
             renderer.draw_text_with_fallbacks(canvas, text_x, draw_y, &line.text);
             renderer.draw_text_emphasis_for_line(canvas, text_x, draw_y, &line.text);
@@ -13607,6 +13618,39 @@ pub enum TextAlign {
     Center,
     Right,
     Justify,
+}
+
+/// The Basic Latin wrap estimate can omit ligatures and pair adjustments.
+/// Once the breaks are fixed, align a single CSS run by the glyphs it paints.
+/// Spaced text, tabs, small caps and multiple fonts have separate pen moves.
+fn shaped_alignment_width(
+    align: TextAlign,
+    style: &TextStyle,
+    registry: Option<&FontRegistry>,
+    text: &str,
+) -> Option<Pt> {
+    if !matches!(align, TextAlign::Right | TextAlign::Center)
+        || !style.css_pixel_snap_metrics
+        || text_style_has_spacing(style)
+        || style.small_caps
+        || text.contains('\t')
+        || text.is_empty()
+    {
+        return None;
+    }
+    let registry = registry.filter(|r| r.aligns_shaped_text())?;
+    let (primary, fallbacks, ranges) = resolve_font_stack_with_ranges(Some(registry), style);
+    let runs = registry.split_text_by_fallbacks_with_ranges(&primary, &fallbacks, &ranges, text);
+    let [run] = runs.as_slice() else {
+        return None;
+    };
+    registry.resolve(&run.font_name)?;
+    Some(registry.measure_shaped_text_width(
+        &run.font_name,
+        style.font_size,
+        text,
+        text_shape_options(style),
+    ))
 }
 
 fn text_align_offset(align: TextAlign, avail_width: Pt, line_width: Pt) -> Pt {
@@ -17817,7 +17861,14 @@ impl TableFlowable {
                     });
                     let mut cursor_y = text_y;
                     for line in lines.iter() {
-                        let line_width = line.width.min(content_width);
+                        let line_width = shaped_alignment_width(
+                            cell.align,
+                            &cell.style,
+                            cell.font_registry.as_deref(),
+                            &line.text,
+                        )
+                        .unwrap_or(line.width)
+                        .min(content_width);
                         let text_x = cell_x
                             + pad_left
                             + text_align_offset(cell.align, content_width, line_width);
@@ -17887,6 +17938,7 @@ impl TableFlowable {
                             cell.style.word_spacing,
                             cell.style.css_pixel_snap_metrics,
                             cell.align,
+                            false, // table edits already require reflow
                         );
                         cell.draw_text_line(canvas, text_x, draw_y, &line.text);
                         draw_text_decorations_after_glyphs(
