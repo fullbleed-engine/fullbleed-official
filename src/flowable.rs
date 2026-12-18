@@ -6560,8 +6560,7 @@ fn draw_registered_synthetic_bold_outline_run(
 
     // Chromium serializes synthetic browser bold as unhinted Type 3 outlines.
     // Compile the shaped run into reusable paint-only glyph programs, keeping
-    // the same font-space transform. The correction used by direct page paths
-    // would apply that phase twice. This replaces
+    // the same font-space transform. This replaces
     // O(occurrences × outline commands) display lists with O(unique glyphs)
     // vector programs plus compact run references.
     canvas.save_state();
@@ -6569,12 +6568,27 @@ fn draw_registered_synthetic_bold_outline_run(
     // foreground color. Text shadows deliberately override the fill before
     // reaching this path and otherwise acquired a dark fringe.
     canvas.set_stroke_color_to_fill();
-    if shear == 0.0 {
-        let (shader_strength, shader_phase_y) = browser_synthetic_bold_shader_paint(
-            style.font_size,
-            strength,
-            style.font_weight_authored,
-        );
+    if shear == 0.0 || !canvas.has_projective_transform() {
+        let (paint_x, baseline, shader_strength) = if shear == 0.0 {
+            let (weight, phase_y) = browser_synthetic_bold_shader_paint(
+                style.font_size,
+                strength,
+                style.font_weight_authored,
+            );
+            (x, y + style.font_size + phase_y, weight)
+        } else {
+            // Preserve the ink origin used by directly outlined slanted text.
+            // Adjust before shearing so the vertical snap cannot introduce
+            // additional horizontal displacement. Keep the searchable text
+            // and the layout advances at their original positions.
+            let (phase_x, phase_y) = browser_synthetic_bold_outline_phase(style.font_size);
+            let paint_x = x - phase_x;
+            let baseline = y + style.font_size - phase_y;
+            canvas.translate_css_transform_origin(paint_x, baseline, false);
+            canvas.concat_matrix(1.0, 0.0, -shear, 1.0, Pt::ZERO, Pt::ZERO);
+            canvas.translate_css_transform_origin(paint_x, baseline, true);
+            (paint_x, baseline, strength)
+        };
         let mut glyph_ids = Vec::with_capacity(outlines.len());
         let mut advances = Vec::with_capacity(outlines.len());
         let mut offsets = Vec::with_capacity(outlines.len());
@@ -6591,8 +6605,8 @@ fn draw_registered_synthetic_bold_outline_run(
             ));
         }
         canvas.draw_synthetic_bold_glyph_run(
-            x,
-            y + style.font_size + shader_phase_y,
+            paint_x,
+            baseline,
             glyph_ids,
             advances,
             offsets,
@@ -6602,9 +6616,8 @@ fn draw_registered_synthetic_bold_outline_run(
         return true;
     }
 
-    // Oblique synthesis retains the direct path until the reusable shader grows
-    // a full affine font matrix; this preserves existing combined bold/italic
-    // geometry without weakening the common reusable upright path.
+    // A perspective projection needs the individual path points. An affine
+    // transform of a reusable Form cannot express it.
     let (phase_x, phase_y) = browser_synthetic_bold_outline_phase(style.font_size);
     let mut cursor_x = x - phase_x;
     let mut cursor_y = y + style.font_size - phase_y;

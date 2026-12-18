@@ -899,6 +899,10 @@ impl Canvas {
         );
     }
 
+    pub(crate) fn has_projective_transform(&self) -> bool {
+        self.current_state.projective_transform.is_some()
+    }
+
     fn project_point(&self, x: Pt, y: Pt) -> (Pt, Pt) {
         self.current_state
             .projective_transform
