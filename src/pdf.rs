@@ -4923,14 +4923,17 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                         synthetic_bold_ratio_millionths(*stroke_width, current_font_size);
                     // CSS pairs paint-only outlines with a searchable text run.
                     // A simple horizontal run can instead carry its own text.
-                    // Keep the original pair for transforms, forms, conformance
-                    // profiles and bound text that must remain patchable.
+                    // Tagging must leave visible glyphs unchanged. Preserve
+                    // the original pair in forms and print/archive profiles.
+                    // Compiled-flow substitutions must still reach DrawString.
                     if current_text_rendering_mode == 0
-                        && self.options.pdf_profile == PdfProfile::None
+                        && matches!(self.options.pdf_profile,
+                            PdfProfile::None | PdfProfile::Tagged | PdfProfile::PdfUa1 | PdfProfile::PdfUa2)
                         && self.options.unicode_support
                         && self.options.shape_text
                         && page_index.is_some()
-                        && compiled_flow_overrides.is_empty()
+                        && !compiled_flow_overrides.get(next_override)
+                            .is_some_and(|slot| slot.command <= command_index + 4)
                         && synthetic_bold_millionths != 0
                         // Use one representation throughout mixed upright and
                         // slanted text. Both can then share the same paint forms.
@@ -5983,7 +5986,9 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         // the matching embedded source subset. Keep it complete even on
         // pages with no ordinary text, but emit no second text operation.
         self.ensure_font(&logical_name)?;
-        let source = self.fonts.get_mut(&key.0).expect("registered source font");
+        let Some(source) = self.fonts.get_mut(&key.0) else {
+            return Ok(false);
+        };
         for (&gid, ch) in glyph_ids.iter().zip(text.chars()) {
             source
                 .glyph_map
@@ -5998,7 +6003,10 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             font.resource,
             fmt_pt(size),
             fmt_pt(*x),
-            fmt_pt(page_height - *y),
+            // The paint form compensates for its own raster phase. Here
+            // the font handles glyph placement. Preserve the authored
+            // text baseline for selection and inline layout.
+            fmt_pt(page_height - *text_y - size),
             tj
         ));
         Ok(true)

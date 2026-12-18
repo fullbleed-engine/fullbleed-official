@@ -79,8 +79,8 @@ def test_bold_only_page_paints_and_extracts_one_text_run(tmp_path, text):
         ("none", "Faux bold", "transform: rotate(4deg)"),
         ("none", "Faux bold", "font-style: italic"),
         ("none", "Café", ""),
-        ("tagged", "Faux bold", ""),
-        ("pdfua-1", "Faux bold", ""),
+        ("pdfua-1", "Café", ""),
+        ("tagged", "Café", ""),
     ],
 )
 def test_transforms_unicode_and_profiles_retain_the_search_layer(profile, text, style):
@@ -89,3 +89,24 @@ def test_transforms_unicode_and_profiles_retain_the_search_layer(profile, text, 
     assert page.extract_text().strip() == text
     assert b"/GlyphPaint" in page.get_contents().get_data()
     assert b"/Subtype /Type3" not in pdf
+
+
+def test_tagging_keeps_the_same_visible_text_and_searchable_heading(tmp_path):
+    images = []
+    for profile in ("none", "tagged", "pdfua1", "pdfua2"):
+        pdf = bytes(_engine(profile).render_pdf("<p>Faux bold 72</p>", CSS))
+        [page] = PdfReader(BytesIO(pdf)).pages
+        assert page.extract_text().strip() == "Faux bold 72"
+        stream = page.get_contents().get_data()
+        assert stream.count(b" TJ") == 1 and b"/T3F" in stream
+        if profile != "none":
+            assert "/StructTreeRoot" in page.pdf.trailer["/Root"]
+            assert b"/MCID" in stream
+        path = tmp_path / f"{profile}.pdf"
+        path.write_bytes(pdf)
+        report = fullbleed.extract_pdf_page_texts(str(path))
+        assert report["ok"] and report["pages"][0]["text"].strip() == "Faux bold 72"
+        with pdfium.PdfDocument(pdf) as doc, closing(doc[0]) as rendered:
+            with closing(rendered.render(scale=2)) as bitmap:
+                images.append(bitmap.to_pil().convert("RGB").tobytes())
+    assert len(set(images)) == 1
