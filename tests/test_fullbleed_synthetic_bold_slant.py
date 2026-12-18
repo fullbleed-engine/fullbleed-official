@@ -1,4 +1,4 @@
-"""Synthetic slant must preserve the bold glyph baseline and searchable text."""
+"""Synthetic slant must preserve ink placement and searchable text."""
 
 from importlib import resources
 from io import BytesIO
@@ -23,13 +23,19 @@ def _engine():
     [("italic", 0.25), ("oblique 20deg", math.tan(math.radians(20))),
      ("oblique -14deg", math.tan(math.radians(-14)))],
 )
-def test_slant_reuses_the_upright_outline_about_the_text_baseline(style, shear):
+@pytest.mark.parametrize(
+    "size, phase_x, phase_y",
+    [(16, 0.125, 0.175), (28, 0.200, 0.200)],
+)
+def test_slant_reuses_the_upright_outline_about_the_ink_baseline(
+    style, shear, size, phase_x, phase_y
+):
     engine = _engine()
     html = "<p>AAAA</p><p>AAAA</p>"
     css = f"""
         @page {{ size: 320px 200px; margin: 0 }}
         * {{ margin: 0 }}
-        body {{ padding: 20px; font: 32px/1.5 Example }}
+        body {{ padding: 20px; font: {size}px/1.5 Example }}
         p {{ font-weight: 700 }}
         p:first-child {{ font-style: {style} }}
     """
@@ -38,8 +44,9 @@ def test_slant_reuses_the_upright_outline_about_the_text_baseline(style, shear):
     [page] = PdfReader(BytesIO(pdf)).pages
     assert page.extract_text().split() == ["AAAA", "AAAA"]
 
-    # Compose the PDF matrices independently. At the glyph origin, the
-    # slanted ink and the single searchable run must share a baseline.
+    # The previous direct outlines start slightly left of and above the
+    # searchable text. Compute each origin independently in PDF space,
+    # where the positive Y axis points up.
     matrix = (1, 0, 0, 1, 0, 0)
     stack, forms, text = [], [], []
 
@@ -69,9 +76,10 @@ def test_slant_reuses_the_upright_outline_about_the_text_baseline(style, shear):
     assert len({name for name, _ in forms}) == 1
     [slanted] = text
     assert slanted[2] == pytest.approx(shear, abs=1e-6)
-    assert forms[0][1][4:] == pytest.approx(slanted[4:], abs=0.001)
+    expected = (slanted[4] - phase_x, slanted[5] + phase_y)
+    assert forms[0][1][4:] == pytest.approx(expected, abs=0.001)
     for (_, top), (_, bottom) in zip(forms[:4], forms[4:]):
         assert top[2] / top[3] == pytest.approx(shear, abs=1e-6)
         assert bottom[2] == 0
-        assert top[4] == pytest.approx(bottom[4], abs=0.001)
-        assert top[5] == pytest.approx(slanted[5], abs=0.001)
+        assert top[4] + phase_x == pytest.approx(bottom[4], abs=0.001)
+        assert top[5] == pytest.approx(expected[1], abs=0.001)
