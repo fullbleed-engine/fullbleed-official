@@ -7365,7 +7365,20 @@ impl FullBleed {
             resolved.page_styles,
             self.font_registry.clone(),
             root_text,
-        );
+        )
+        .into_iter()
+        .map(|template| {
+            // Each HTML template has a single frame with the resolved page
+            // margins. Bind it when the template is selected, including a
+            // restart for a named first page. Native frames are independent.
+            match template.primary_frame_rect() {
+                Some(area) => {
+                    template.append_on_page(move |canvas, _| canvas.set_css_page_area(area))
+                }
+                None => template,
+            }
+        })
+        .collect();
         (page_templates, resolver)
     }
 
