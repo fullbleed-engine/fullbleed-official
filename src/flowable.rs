@@ -2523,6 +2523,12 @@ pub trait Flowable: FlowableClone + Send + Sync {
         None
     }
 
+    /// Identity shared by word/space fragments from one source text run.
+    /// This is an in-memory grouping key, never an emitted command or ID.
+    fn inline_text_run_id(&self) -> Option<usize> {
+        None
+    }
+
     /// Resolved vertical margins for an in-flow block that can participate in
     /// sibling margin collapsing. Inline, replaced, floating, and positioned
     /// flowables return `None`.
@@ -6808,6 +6814,7 @@ pub struct Paragraph {
     break_spaces: bool,
     no_wrap: bool,
     measure_inline_word: bool,
+    inline_text_run: Option<Arc<()>>,
     intrinsic_first_letter_indent: bool,
     suppress_first_line_indent: bool,
     snap_each_line_baseline: bool,
@@ -6838,6 +6845,7 @@ impl Paragraph {
             break_spaces: false,
             no_wrap: false,
             measure_inline_word: false,
+            inline_text_run: None,
             intrinsic_first_letter_indent: false,
             suppress_first_line_indent: false,
             snap_each_line_baseline: false,
@@ -6885,6 +6893,11 @@ impl Paragraph {
 
     pub(crate) fn with_inline_word_measurement(mut self, enabled: bool) -> Self {
         self.measure_inline_word = enabled;
+        self
+    }
+
+    pub(crate) fn with_inline_text_run(mut self, run: Option<Arc<()>>) -> Self {
+        self.inline_text_run = run;
         self
     }
 
@@ -7162,6 +7175,26 @@ impl Paragraph {
         &self.style
     }
 
+    // An inline word positions the next fragment. Match the pen used to paint
+    // each font run, including kerning and ligatures. Explicit spacing paints
+    // individual characters, and ordinary paragraphs use the wrap estimate.
+    fn measure_font_run(&self, registry: &FontRegistry, name: &str, text: &str) -> Pt {
+        let options = text_shape_options(&self.style);
+        if self.measure_inline_word
+            && registry.aligns_shaped_text()
+            && !text_style_has_spacing(&self.style)
+        {
+            registry.measure_shaped_text_width(name, self.style.font_size, text, options)
+        } else {
+            registry.measure_text_width_with_shape_options(
+                name,
+                self.style.font_size,
+                text,
+                options,
+            )
+        }
+    }
+
     fn measure_text_width(&self, text: &str) -> Pt {
         if let Some(stripped) = strip_soft_hyphens(text) {
             return self.measure_text_width(&stripped);
@@ -7208,31 +7241,20 @@ impl Paragraph {
             let (primary, fallbacks, unicode_ranges) =
                 resolve_font_stack_with_ranges(Some(registry), &self.style);
             let unrestricted = unicode_ranges.iter().all(Option::is_none);
-            let shape_options = text_shape_options(&self.style);
             let base = if fallbacks.is_empty() && unrestricted {
-                registry.measure_text_width_with_shape_options(
-                    &primary,
-                    self.style.font_size,
-                    text,
-                    shape_options,
-                )
-            } else if unrestricted {
-                registry.measure_text_width_with_fallbacks_and_shape_options(
-                    &primary,
-                    &fallbacks,
-                    self.style.font_size,
-                    text,
-                    shape_options,
-                )
+                self.measure_font_run(registry, &primary, text)
             } else {
-                registry.measure_text_width_with_fallbacks_ranges_and_shape_options(
-                    &primary,
-                    &fallbacks,
-                    &unicode_ranges,
-                    self.style.font_size,
-                    text,
-                    shape_options,
-                )
+                registry
+                    .split_text_by_fallbacks_with_ranges(
+                        &primary,
+                        &fallbacks,
+                        &unicode_ranges,
+                        text,
+                    )
+                    .iter()
+                    .fold(Pt::ZERO, |total, run| {
+                        total + self.measure_font_run(registry, &run.font_name, &run.text)
+                    })
             };
             let value = text_width_with_spacing(base, &self.style, text);
             if let Ok(mut cache) = self.width_cache.lock() {
@@ -7849,12 +7871,7 @@ impl Paragraph {
                 if !text_style_has_spacing(&self.style) {
                     let run_text = run.text;
                     let run_len = run_text.chars().count();
-                    let w = registry.measure_text_width_with_shape_options(
-                        &run.font_name,
-                        self.style.font_size,
-                        &run_text,
-                        shape_options,
-                    );
+                    let w = self.measure_font_run(registry, &run.font_name, &run_text);
                     let paint_text = force_text_shaping_direction(run_text, forced_direction);
                     draw_registered_text_run_browser_fallback(
                         canvas,
@@ -9215,6 +9232,12 @@ fn split_word_by_hard_hyphen(
 }
 
 impl Flowable for Paragraph {
+    fn inline_text_run_id(&self) -> Option<usize> {
+        self.inline_text_run
+            .as_ref()
+            .map(|run| Arc::as_ptr(run) as usize)
+    }
+
     fn with_inline_bidi_levels(&self, levels: &[unicode_bidi::Level]) -> Option<Box<dyn Flowable>> {
         let logical = self.inline_bidi_text()?;
         if levels.len() != logical.len() {
@@ -9570,6 +9593,7 @@ impl Flowable for Paragraph {
             break_spaces: self.break_spaces,
             no_wrap: self.no_wrap,
             measure_inline_word: self.measure_inline_word,
+            inline_text_run: self.inline_text_run.clone(),
             intrinsic_first_letter_indent: self.intrinsic_first_letter_indent,
             suppress_first_line_indent: self.suppress_first_line_indent,
             snap_each_line_baseline: self.snap_each_line_baseline,
@@ -9605,6 +9629,7 @@ impl Flowable for Paragraph {
             break_spaces: self.break_spaces,
             no_wrap: self.no_wrap,
             measure_inline_word: self.measure_inline_word,
+            inline_text_run: self.inline_text_run.clone(),
             intrinsic_first_letter_indent: self.intrinsic_first_letter_indent,
             suppress_first_line_indent: true,
             snap_each_line_baseline: self.snap_each_line_baseline,
@@ -10686,6 +10711,10 @@ impl Flowable for CssLineBoxFlowable {
         self.child.inline_text_edge_letter_spacing()
     }
 
+    fn inline_text_run_id(&self) -> Option<usize> {
+        self.child.inline_text_run_id()
+    }
+
     fn out_of_flow(&self) -> bool {
         self.child.out_of_flow()
     }
@@ -11005,6 +11034,10 @@ impl Flowable for CssPixelHeightFlowable {
 
     fn inline_text_edge_letter_spacing(&self) -> Option<Pt> {
         self.child.inline_text_edge_letter_spacing()
+    }
+
+    fn inline_text_run_id(&self) -> Option<usize> {
+        self.child.inline_text_run_id()
     }
 
     fn collapsible_block_margins(&self, avail_width: Pt) -> Option<(Pt, Pt)> {
@@ -11383,6 +11416,7 @@ impl Flowable for ScreenReaderTextFlowable {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CollapsibleSpaceFlowable {
+    inline_text_run: Option<Arc<()>>,
     width: Pt,
     letter_spacing: Pt,
     height: Pt,
@@ -11394,6 +11428,11 @@ pub(crate) struct CollapsibleSpaceFlowable {
 }
 
 impl CollapsibleSpaceFlowable {
+    pub(crate) fn with_inline_text_run(mut self, run: Option<Arc<()>>) -> Self {
+        self.inline_text_run = run;
+        self
+    }
+
     pub(crate) fn new(style: TextStyle, font_registry: Option<Arc<FontRegistry>>) -> Self {
         let letter_spacing = style.letter_spacing;
         let probe = Paragraph::new(" ")
@@ -11414,6 +11453,7 @@ impl CollapsibleSpaceFlowable {
         // at line edges before drawing these children.
         let decoration_renderer = (!probe.style.text_decoration.is_none()).then(|| Box::new(probe));
         Self {
+            inline_text_run: None,
             width,
             letter_spacing,
             height,
@@ -11427,6 +11467,12 @@ impl CollapsibleSpaceFlowable {
 }
 
 impl Flowable for CollapsibleSpaceFlowable {
+    fn inline_text_run_id(&self) -> Option<usize> {
+        self.inline_text_run
+            .as_ref()
+            .map(|run| Arc::as_ptr(run) as usize)
+    }
+
     fn inline_bidi_text(&self) -> Option<Cow<'_, str>> {
         Some(Cow::Borrowed(" "))
     }
@@ -19493,6 +19539,10 @@ impl Flowable for InlineBackgroundFlowable {
         self.child.inline_text_edge_letter_spacing()
     }
 
+    fn inline_text_run_id(&self) -> Option<usize> {
+        self.child.inline_text_run_id()
+    }
+
     fn pagination(&self) -> Pagination {
         self.pagination
     }
@@ -19596,6 +19646,8 @@ impl InlineBlockLayoutFlowable {
         let mut max_width = Pt::ZERO;
         let mut previous: Option<&dyn Flowable> = None;
         let mut last_positive_is_space = None;
+        let mut run_id = None;
+        let mut run_start = Pt::ZERO;
         for (child, _) in &self.children {
             if child.out_of_flow() {
                 continue;
@@ -19607,10 +19659,15 @@ impl InlineBlockLayoutFlowable {
                 content_width = Pt::ZERO;
                 previous = None;
                 last_positive_is_space = None;
+                run_id = None;
                 continue;
             }
             if space && last_positive_is_space.is_none_or(|was_space| was_space) {
                 continue;
+            }
+            let next_run = child.inline_text_run_id();
+            if self.css_pixel_snap && run_id.is_some() && next_run != run_id {
+                line_width = run_start + ceil_to_css_layout_unit(line_width - run_start);
             }
             let mut width = if contributions {
                 let minimum = child.min_content_contribution(avail_width)?;
@@ -19625,11 +19682,12 @@ impl InlineBlockLayoutFlowable {
                 child.intrinsic_width()?
             }
             .max(Pt::ZERO);
-            // Intrinsic sizing must reserve the advances the shared line
-            // builder will actually use, including fragment-edge spacing and
-            // its CSS layout-unit rounding. Otherwise an exact-fit flex item
-            // wraps again when drawn into its own max-content width.
-            if self.css_pixel_snap && child.inline_text_edge_letter_spacing().is_some() {
+            // Word fragments retain their source run's advances. Quantize at
+            // the run boundary, exactly as the line builder does below.
+            if self.css_pixel_snap
+                && next_run.is_none()
+                && child.inline_text_edge_letter_spacing().is_some()
+            {
                 width = ceil_to_css_layout_unit(width);
             }
             if let Some(prior) = previous {
@@ -19642,9 +19700,17 @@ impl InlineBlockLayoutFlowable {
                     .unwrap_or(Pt::ZERO);
                 line_width += self.gap + boundary_spacing;
             }
+            if next_run != run_id || previous.is_none() {
+                run_start = line_width;
+            }
+            run_id = next_run;
             line_width += width;
             if !space {
-                content_width = line_width;
+                content_width = if self.css_pixel_snap && run_id.is_some() {
+                    run_start + ceil_to_css_layout_unit(line_width - run_start)
+                } else {
+                    line_width
+                };
             }
             if width > Pt::ZERO {
                 last_positive_is_space = Some(space);
@@ -19652,6 +19718,23 @@ impl InlineBlockLayoutFlowable {
             previous = Some(child.as_ref());
         }
         Some(max_width.max(content_width).max(Pt::ZERO))
+    }
+
+    fn finish_inline_text_run(&self, items: &mut [InlineItemLayout]) -> Option<Pt> {
+        let last = items.last()?;
+        let run_id = self.children[last.idx].0.inline_text_run_id()?;
+        let start = items
+            .iter()
+            .rev()
+            .take_while(|item| self.children[item.idx].0.inline_text_run_id() == Some(run_id))
+            .last()?
+            .x_off;
+        let end = last.x_off + last.size.width;
+        let rounded_end = start + ceil_to_css_layout_unit(end - start);
+        // Put only the final layout-unit remainder on the terminal fragment.
+        // Reordering and intrinsic sizing then see the same total advance.
+        items.last_mut()?.size.width += rounded_end - end;
+        Some(rounded_end)
     }
 
     fn compute_layout(&self, avail_width: Pt) -> InlineLayoutCache {
@@ -19729,6 +19812,9 @@ impl InlineBlockLayoutFlowable {
             }
             if line_items.is_empty() {
                 return;
+            }
+            if css_pixel_snap {
+                self.finish_inline_text_run(line_items);
             }
             if let Some(last) = line_items.last() {
                 line_width = last.x_off + last.size.width;
@@ -20041,8 +20127,19 @@ impl InlineBlockLayoutFlowable {
                 }
             }
             let raw_width = size.width;
-            if css_pixel_snap && child.inline_text_edge_letter_spacing().is_some() {
-                size.width = ceil_to_css_layout_unit(size.width);
+            let run_id = child.inline_text_run_id();
+            if css_pixel_snap {
+                let previous_run = line_items
+                    .last()
+                    .and_then(|item| self.children[item.idx].0.inline_text_run_id());
+                if previous_run.is_some() && previous_run != run_id {
+                    if let Some(end) = self.finish_inline_text_run(&mut line_items) {
+                        line_width = end;
+                    }
+                }
+                if run_id.is_none() && child.inline_text_edge_letter_spacing().is_some() {
+                    size.width = ceil_to_css_layout_unit(size.width);
+                }
             }
             let text_boundary_spacing = line_items
                 .last()
@@ -40096,6 +40193,10 @@ impl Flowable for MetaFlowable {
         self.child.inline_text_edge_letter_spacing()
     }
 
+    fn inline_text_run_id(&self) -> Option<usize> {
+        self.child.inline_text_run_id()
+    }
+
     fn authoring_paint_bounds(
         &self,
         x: Pt,
@@ -41016,6 +41117,10 @@ impl Flowable for RelativePositionedFlowable {
 
     fn inline_text_edge_letter_spacing(&self) -> Option<Pt> {
         self.child.inline_text_edge_letter_spacing()
+    }
+
+    fn inline_text_run_id(&self) -> Option<usize> {
+        self.child.inline_text_run_id()
     }
 
     fn has_out_of_flow_descendant(&self) -> bool {

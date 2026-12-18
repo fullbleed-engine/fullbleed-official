@@ -2114,7 +2114,8 @@ fn collect_children(
         _ => false,
     });
     let inline_context = (matches!(parent_style.display, DisplayMode::Inline)
-        || has_boundary_space_candidate)
+        || has_boundary_space_candidate
+        || children.iter().any(|child| child.as_element().is_some()))
         && !matches!(
             parent_style.display,
             DisplayMode::Flex
@@ -2284,14 +2285,6 @@ fn text_node_to_flowables(
             }
         }
     };
-    let mut items = Vec::new();
-    let has_text = !cleaned.is_empty();
-    if leading_space || (!has_text && trailing_space) {
-        items.push(inline_item(Box::new(CollapsibleSpaceFlowable::new(
-            text_style.clone(),
-            font_registry.clone(),
-        ))));
-    }
     let word_fragments = inline_context
         && fragment_inline_words
         && split_boundary_spaces
@@ -2315,6 +2308,17 @@ fn text_node_to_flowables(
                     | unicode_bidi::BidiClass::PDI
             )
         });
+    // The line builder can break here, but the source text is still a
+    // single run for CSS layout-unit rounding.
+    let inline_text_run = word_fragments.then(|| Arc::new(()));
+    let mut items = Vec::new();
+    let has_text = !cleaned.is_empty();
+    if leading_space || (!has_text && trailing_space) {
+        items.push(inline_item(Box::new(
+            CollapsibleSpaceFlowable::new(text_style.clone(), font_registry.clone())
+                .with_inline_text_run(inline_text_run.clone()),
+        )));
+    }
     let fragments: Vec<&str> = if word_fragments {
         cleaned.split(' ').collect()
     } else {
@@ -2322,16 +2326,17 @@ fn text_node_to_flowables(
     };
     for (index, fragment) in fragments.into_iter().enumerate() {
         if index > 0 {
-            items.push(inline_item(Box::new(CollapsibleSpaceFlowable::new(
-                text_style.clone(),
-                font_registry.clone(),
-            ))));
+            items.push(inline_item(Box::new(
+                CollapsibleSpaceFlowable::new(text_style.clone(), font_registry.clone())
+                    .with_inline_text_run(inline_text_run.clone()),
+            )));
         }
         if fragment.is_empty() {
             continue;
         }
         let paragraph = Paragraph::new(fragment)
             .with_inline_word_measurement(word_fragments)
+            .with_inline_text_run(inline_text_run.clone())
             .with_style(text_style.clone())
             .with_align(text_align_from_style(parent_style))
             .with_last_align(text_align_last_from_style(parent_style))
@@ -2349,10 +2354,10 @@ fn text_node_to_flowables(
         items.push(inline_item(Box::new(paragraph)));
     }
     if trailing_space && has_text {
-        items.push(inline_item(Box::new(CollapsibleSpaceFlowable::new(
-            text_style,
-            font_registry,
-        ))));
+        items.push(inline_item(Box::new(
+            CollapsibleSpaceFlowable::new(text_style, font_registry)
+                .with_inline_text_run(inline_text_run),
+        )));
     }
     annotate_reading_layout(items)
 }
