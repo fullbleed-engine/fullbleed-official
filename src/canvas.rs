@@ -8,6 +8,7 @@ pub const META_FLOWABLE_BBOX_KEY: &str = "__fb_bbox";
 pub const META_HTML_CANVAS_BACKGROUND_KEY: &str = "__fb_html_canvas_background";
 pub const META_HTML_PAGE_AREA_KEY: &str = "__fb_html_page_area";
 pub(crate) const META_HTML_SHADOW_CLIP_KEY: &str = "__fb_html_shadow_clip";
+pub(crate) const META_PAGE_TEXT_LAYER_KEY: &str = "__fb_page_text_layer";
 pub const META_HTML_SCROLLABLE_BOTTOM_KEY: &str = "__fb_html_scrollable_bottom";
 pub const META_HTML_SCROLLABLE_RIGHT_KEY: &str = "__fb_html_scrollable_right";
 pub const META_HTML_SCROLLABLE_TOP_KEY: &str = "__fb_html_scrollable_top";
@@ -2127,6 +2128,29 @@ impl Canvas {
 
     pub fn is_current_empty(&self) -> bool {
         self.current.commands.is_empty()
+    }
+
+    /// A CSS layer moves page content into a Form for compositing only.
+    /// Keep the page font for synthetic bold so PDF selection geometry
+    /// stays fixed when opacity or clipping changes.
+    pub(crate) fn finish_page_layer(self) -> Vec<Command> {
+        let Some(page) = self.finish().pages.into_iter().next() else {
+            return Vec::new();
+        };
+        let mut commands = page.commands;
+        if commands
+            .iter()
+            .any(|cmd| matches!(cmd, Command::DrawSyntheticBoldGlyphRun { .. }))
+        {
+            commands.insert(
+                0,
+                Command::Meta {
+                    key: META_PAGE_TEXT_LAYER_KEY.into(),
+                    value: String::new(),
+                },
+            );
+        }
+        commands
     }
 
     pub fn finish(mut self) -> Document {
