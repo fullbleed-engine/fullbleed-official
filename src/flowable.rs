@@ -13732,6 +13732,8 @@ pub struct TableCell {
     pub padding: EdgeSizes,
     pub background: Option<Color>,
     pub border: BorderSpec,
+    // Keep the eight length specifications out of every square cell.
+    border_radius: Option<Arc<BorderRadiiSpec>>,
     border_colors: ResolvedEdgeColors,
     border_opacities: ResolvedEdgeOpacities,
     border_styles: ResolvedEdgeStyles,
@@ -13815,6 +13817,7 @@ impl TableCell {
             padding,
             background,
             pagination: Pagination::default(),
+            border_radius: None,
             border_colors: ResolvedEdgeColors::uniform(border.color),
             border_opacities: ResolvedEdgeOpacities::uniform(1.0),
             border,
@@ -13945,6 +13948,7 @@ impl TableCell {
         let mut placeholder = self.clone();
         placeholder.text.clear();
         placeholder.background = None;
+        placeholder.border_radius = None;
         placeholder.box_shadow = None;
         placeholder.tag_role = None;
         placeholder.scope = None;
@@ -13992,6 +13996,11 @@ impl TableCell {
 
     pub(crate) fn with_establishes_abs_containing_block(mut self, enabled: bool) -> Self {
         self.establishes_abs_containing_block = enabled;
+        self
+    }
+
+    pub(crate) fn with_border_radius(mut self, radius: BorderRadiiSpec) -> Self {
+        self.border_radius = (radius != BorderRadiiSpec::zero()).then(|| Arc::new(radius));
         self
     }
 
@@ -14457,7 +14466,15 @@ impl TableCell {
             .resolve(avail_width, self.style.font_size, self.root_font_size)
     }
 
-    fn draw_inset_box_shadow(&self, canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, height: Pt) {
+    fn draw_inset_box_shadow(
+        &self,
+        canvas: &mut Canvas,
+        x: Pt,
+        y: Pt,
+        width: Pt,
+        height: Pt,
+        radii: Option<ResolvedClipPathRadii>,
+    ) {
         let Some(shadow) = self.box_shadow.as_ref() else {
             return;
         };
@@ -14487,7 +14504,7 @@ impl TableCell {
             y,
             width,
             height,
-            ResolvedClipPathRadii {
+            radii.unwrap_or(ResolvedClipPathRadii {
                 top_left_x: Pt::ZERO,
                 top_left_y: Pt::ZERO,
                 top_right_x: Pt::ZERO,
@@ -14496,7 +14513,7 @@ impl TableCell {
                 bottom_right_y: Pt::ZERO,
                 bottom_left_x: Pt::ZERO,
                 bottom_left_y: Pt::ZERO,
-            },
+            }),
             offset_x,
             offset_y,
             spread,
@@ -17276,6 +17293,29 @@ impl TableFlowable {
                 continue;
             }
 
+            // Resolve percentages against the final spanned border box. Collapsed
+            // borders share grid lines and must keep their square corner joins.
+            let separate = matches!(self.border_collapse, BorderCollapseMode::Separate);
+            let radii = cell
+                .border_radius
+                .as_ref()
+                .filter(|_| separate)
+                .map(|radius| {
+                    radius.resolve(
+                        col_width,
+                        cell_height,
+                        cell.style.font_size,
+                        cell.root_font_size,
+                    )
+                })
+                .filter(|radius| ContainerFlowable::clip_radii_have_rounding(*radius));
+            let inner_radii =
+                radii.map(|radius| ContainerFlowable::inset_clip_radii_edges(radius, border));
+            let inner_x = cell_x + layout_border.left;
+            let inner_y = cell_y + layout_border.top;
+            let inner_width = (col_width - layout_border.left - layout_border.right).max(Pt::ZERO);
+            let inner_height =
+                (cell_height - layout_border.top - layout_border.bottom).max(Pt::ZERO);
             let paint_self = cell.self_visible;
             if paint_self {
                 if let Some(bg) = cell.background {
@@ -17314,14 +17354,43 @@ impl TableFlowable {
                             (cell_x, cell_y, col_width, cell_height)
                         };
                     canvas.set_fill_color(bg);
-                    canvas.draw_rect(
-                        background_x,
-                        background_y,
-                        background_width,
-                        background_height,
+                    if let Some(radius) = radii {
+                        ContainerFlowable::draw_rounded_rect_corners_fill(
+                            canvas,
+                            cell_x,
+                            cell_y,
+                            col_width,
+                            cell_height,
+                            radius,
+                        );
+                    } else {
+                        canvas.draw_rect(
+                            background_x,
+                            background_y,
+                            background_width,
+                            background_height,
+                        );
+                    }
+                }
+                if separate {
+                    cell.draw_inset_box_shadow(
+                        canvas,
+                        inner_x,
+                        inner_y,
+                        inner_width,
+                        inner_height,
+                        inner_radii,
+                    );
+                } else {
+                    cell.draw_inset_box_shadow(
+                        canvas,
+                        cell_x,
+                        cell_y,
+                        col_width,
+                        cell_height,
+                        None,
                     );
                 }
-                cell.draw_inset_box_shadow(canvas, cell_x, cell_y, col_width, cell_height);
 
                 if border.top > Pt::ZERO
                     || border.right > Pt::ZERO
@@ -17348,18 +17417,33 @@ impl TableFlowable {
                         } else {
                             (cell_x, cell_y, col_width, cell_height)
                         };
-                    Self::draw_cell_border(
-                        canvas,
-                        border_x,
-                        border_y,
-                        border_box_width,
-                        border_box_height,
-                        border,
-                        border_colors,
-                        border_opacities,
-                        border_styles,
-                        !matches!(self.border_collapse, BorderCollapseMode::Collapse),
-                    );
+                    if let Some(radius) = radii {
+                        ContainerFlowable::draw_border_with_opacities_and_radii(
+                            canvas,
+                            cell_x,
+                            cell_y,
+                            col_width,
+                            cell_height,
+                            border,
+                            border_colors,
+                            border_opacities,
+                            border_styles,
+                            Some(radius),
+                        );
+                    } else {
+                        Self::draw_cell_border(
+                            canvas,
+                            border_x,
+                            border_y,
+                            border_box_width,
+                            border_box_height,
+                            border,
+                            border_colors,
+                            border_opacities,
+                            border_styles,
+                            separate,
+                        );
+                    }
                     if self.uses_centered_collapsed_edges() {
                         // Collapsed-border corner joins are resolved by the
                         // winning edge, not by a fixed vertical-over-horizontal
@@ -17610,12 +17694,18 @@ impl TableFlowable {
                 );
             if cell.overflow_hidden {
                 canvas.save_state();
-                canvas.clip_rect(
-                    cell_x + layout_border.left,
-                    cell_y + layout_border.top,
-                    (col_width - layout_border.left - layout_border.right).max(Pt::ZERO),
-                    (cell_height - layout_border.top - layout_border.bottom).max(Pt::ZERO),
-                );
+                if let Some(radius) = inner_radii {
+                    ContainerFlowable::apply_clip_path_reference_box(
+                        canvas,
+                        inner_x,
+                        inner_y,
+                        inner_width,
+                        inner_height,
+                        radius,
+                    );
+                } else {
+                    canvas.clip_rect(inner_x, inner_y, inner_width, inner_height);
+                }
             }
             let content_start = canvas.current_command_count();
             if let Some(content) = cell.content.as_ref() {

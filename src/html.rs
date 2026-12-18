@@ -2022,6 +2022,7 @@ fn anonymous_table_cell_run_flowables(
             preserve_whitespace(cell_style.white_space),
             no_wrap(&cell_style),
         )
+        .with_border_radius(cell_style.border_radius)
         .with_border_styles(
             border_styles.top,
             border_styles.right,
@@ -17858,6 +17859,7 @@ fn table_flowable(
                     row_destinations.clone(),
                     group_destinations.clone(),
                 )
+                .with_border_radius(cell_style.border_radius)
                 .with_border_styles(
                     border_styles.top,
                     border_styles.right,

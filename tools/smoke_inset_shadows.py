@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Verify signed spread, translated holes and blur support in inset shadows.
 
-Interior color probes follow CSS Backgrounds 3 section 6.1.1 and have also been
-checked against printed browser output. The blurred straight edge is compared
-with an independent Gaussian CDF, using the authored blur radius / 2 as sigma.
+Interior color probes follow CSS Backgrounds 3 section 6.1.1. For blurred
+shadows, integrate a Gaussian over the straight edge or rounded hole with
+half the blur radius as sigma.
 Whole-region comparisons at 300 DPI reject stray paint on unshadowed edges.
 https://www.w3.org/TR/css-backgrounds-3/#shadow-shape
 https://www.w3.org/TR/css-backgrounds-3/#shadow-blur
@@ -46,6 +46,7 @@ CASES = [
     ("collapsed-hole", "20px 0 0 50px", "20px", [(25, 60, "shadow"), (80, 60, "shadow"), (135, 60, "shadow"), (21, 21, "white")]),
     ("translated-away", "160px 0 0 0", "20px", [(25, 60, "shadow"), (80, 60, "shadow"), (135, 60, "shadow"), (21, 21, "white")]),
     ("blur-translated-away", "160px 0 12px 0", "20px", [(25, 60, "shadow"), (80, 60, "shadow"), (135, 60, "shadow"), (80, 25, "shadow"), (21, 21, "white")]),
+    ("blur-rounded", "0 0 12px 12px", "24px", [(24, 24, "white"), (135, 95, "white")]),
     ("blur-negative", "24px 0 12px -12px", "0", [(80, 60, "background"), (135, 60, "background")]),
     ("empty-control", "0 0 0 0", "20px", [(25, 60, "background"), (80, 25, "background"), (80, 60, "background"), (21, 21, "white")]),
 ]
@@ -54,6 +55,7 @@ CASES = [
 def fixture(case, element="block"):
     name, shadow, radius, _ = case
     content = '<table><tbody><tr><td class="box"></td></tr></tbody></table>' if element == "cell" else '<div class="box"></div>'
+    color = "rgba(1, 87, 155, 0.85)" if name == "blur-rounded" else "#01579b"
     inset = 0 if element == "page-start" else 40 if element == "page-end" else 20
     html = f'<!doctype html><html><body><div class="stage">{content}</div></body></html>'
     css = f'''@page {{ size: 160px 120px; margin: 0; }}
@@ -62,17 +64,50 @@ html, body {{ background: white; }}
 .stage {{ padding: {inset}px; width: 160px; height: 120px; }}
 table {{ border-collapse: separate; border-spacing: 0; }}
 .box {{ width: 120px; height: 80px; background: #90caf9; border-radius: {radius};
-  box-shadow: inset {shadow} #01579b; }}
+  box-shadow: inset {shadow} {color}; }}
 '''
     if element in ("page-start", "page-end"):
         css += f'.box {{ position: absolute; left: {inset}px; top: {inset}px; }}\n'
     return html, css
 
 
+def rounded_blur_rgb(x, y):
+    """Integrate the clear hole at a pixel center, independently of the paint filter."""
+    # Inset the 120 x 80 box by the 12px spread. Its 24px corners shrink to
+    # 12px. The shadow extends outside the box during blur and is clipped last.
+    left, top, right, bottom = 32, 32, 128, 88
+    radius = 12
+    scale = 6 * math.sqrt(2)
+
+    def mass(lo, hi, center):
+        return (math.erf((hi - center) / scale) - math.erf((lo - center) / scale)) / 2
+
+    # Integrate each vertical strip exactly in y at its midpoint in x.
+    clear = 0.0
+    strips = 8 * (right - left)
+    step = (right - left) / strips
+    for i in range(strips):
+        x0 = left + i * step
+        mid = x0 + step / 2
+        dx = max(left + radius - mid, mid - (right - radius), 0)
+        cut = radius - math.sqrt(radius**2 - dx**2)
+        clear += mass(x0, x0 + step, x + 0.5) * mass(top + cut, bottom - cut, y + 0.5)
+    alpha = 0.85 * (1 - clear)
+    return [round(bg + alpha * (fg - bg))
+            for bg, fg in zip(COLORS["background"], COLORS["shadow"])]
+
+
 def probes_for(case, element="block"):
     probes = [dict(x=x, y=y, expected=COLORS[color], tolerance=3) for x, y, color in case[3]]
     probes.extend(dict(x=x, y=y, expected=COLORS["white"], tolerance=3)
                   for x, y in [(10, 60), (150, 60), (80, 10), (80, 110)])
+    if case[0] == "blur-rounded":
+        # Sample the falloff on all four sides and across the rounded hole.
+        # Stay clear of the antialiased outer clip.
+        for x, y in [(80, 21), (80, 27), (80, 32), (80, 38), (21, 60),
+                     (30, 30), (33, 33), (36, 36), (39, 39), (80, 60)]:
+            for px, py in [(x, y), (159 - x, y), (x, 119 - y), (159 - x, 119 - y)]:
+                probes.append(dict(x=px, y=py, expected=rounded_blur_rgb(px, py), tolerance=6))
     if case[0] == "blur-negative":
         # The unblurred left edge is x=32, with sigma=6. Other hole boundaries
         # are over six sigma away from these center-line probes.
@@ -89,9 +124,9 @@ def probes_for(case, element="block"):
 def selected_cases():
     selected = [(case, "block") for case in CASES]
     selected += [(case, "cell") for case in CASES if case[0] in
-                 ("negative-hidden", "negative-left", "positive-offset", "large-left", "large-down", "blur-negative")]
+                 ("negative-hidden", "negative-left", "positive-offset", "large-left", "large-down", "blur-negative", "blur-rounded")]
     selected += [(case, edge) for edge in ("page-start", "page-end") for case in CASES
-                 if case[0] in ("blur-translated-away", "blur-negative")]
+                 if case[0] in ("blur-translated-away", "blur-negative", "blur-rounded")]
     return selected
 
 
@@ -156,7 +191,7 @@ def check(output: Path, *, pdfium=False):
     output.mkdir(parents=True, exist_ok=True)
     engine = fullbleed.PdfEngine()
     report = dict(schema="fullbleed.inset_shadows.v1", version=metadata.version("fullbleed"), ok=False,
-                  scope="Interior shadow geometry, straight-edge blur, clear regions at 300 DPI, clipping and deterministic output; not complete CSS parity.", cases=[])
+                  scope="Interior shadow geometry, straight and rounded blur profiles, clear regions at 300 DPI, clipping and deterministic output.", cases=[])
     for case, element in selected_cases():
         name = case[0] + "-" + element
         folder = output / name
