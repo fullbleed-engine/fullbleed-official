@@ -807,6 +807,79 @@ struct StreamFont<'a> {
     font_data: Option<&'a [u8]>,
 }
 
+// Negative letter spacing can make readers treat separate, overlapping
+// text objects for a repeated character as one duplicate mark. Keep the
+// exact origins in a single text object. Cross only identical, balanced
+// paint/text pairs with no font, color, tag or transformation changes.
+fn overlapping_bold_copy(commands: &[Command], index: usize) -> Option<(usize, Pt)> {
+    use Command::*;
+    let [
+        DrawSyntheticBoldGlyphRun {
+            x,
+            y,
+            glyph_ids,
+            advances,
+            offsets,
+            stroke_width,
+        },
+        RestoreState,
+        SaveState,
+        SetTextRenderingMode(3),
+        DrawString { x: tx, y: ty, text },
+        RestoreState,
+        SetTextRenderingMode(0),
+        SaveState,
+        rest @ ..,
+    ] = &commands[index..]
+    else {
+        return None;
+    };
+    let rest = match (&commands[..index], rest) {
+        ([.., SaveState, SetStrokeColor(a)], [SetStrokeColor(b), tail @ ..]) if a == b => tail,
+        ([.., SaveState], tail) => tail,
+        _ => return None,
+    };
+    let [
+        DrawSyntheticBoldGlyphRun {
+            x: right,
+            y: top,
+            glyph_ids: ids,
+            advances: steps,
+            offsets: shifts,
+            stroke_width: weight,
+        },
+        RestoreState,
+        SaveState,
+        SetTextRenderingMode(3),
+        DrawString {
+            x: next_x,
+            y: next_y,
+            text: next_text,
+        },
+        RestoreState,
+        SetTextRenderingMode(0),
+        ..,
+    ] = rest
+    else {
+        return None;
+    };
+    if x != tx
+        || right != next_x
+        || y != top
+        || ty != next_y
+        || text != next_text
+        || glyph_ids != ids
+        || advances != steps
+        || offsets != shifts
+        || stroke_width != weight
+        || right <= x
+        || *right - *x >= advances.first()?.0
+    {
+        return None;
+    }
+    Some((commands.len() - rest.len(), *right))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Type3Encoding {
     GlyphPage(u8),
@@ -4300,6 +4373,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let mut current_text_rendering_mode = 0u8;
         let mut graphics_state_stack: Vec<(Pt, String, Color, u8)> = Vec::new();
         let mut emitted_paired_text = false;
+        let mut resume_at = 0;
         let page_text = page_index.is_some()
             || crate::inline_opacity::shares_group_scope(commands)
             || matches!(commands.first(), Some(Command::Meta { key, .. })
@@ -4342,6 +4416,9 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         }
         let mut next_override = 0usize;
         for (command_index, cmd) in commands.iter().enumerate() {
+            if command_index < resume_at {
+                continue;
+            }
             let compiled_flow_override = compiled_flow_overrides
                 .get(next_override)
                 .filter(|value| value.command == command_index);
@@ -4998,18 +5075,24 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                             .get(next_override)
                             .is_some_and(|slot| slot.command <= command_index + 4)
                         && synthetic_bold_millionths != 0
-                        && self.append_searchable_bold(
+                    {
+                        // A compiled substitution ends the available paint span.
+                        let limit = compiled_flow_overrides
+                            .get(next_override)
+                            .map_or(commands.len(), |slot| slot.command);
+                        if let Some(last) = self.append_searchable_bold(
                             &mut out,
                             &current_font_name,
                             current_font_size,
                             page_height,
-                            commands,
+                            &commands[..limit],
                             command_index,
                             synthetic_bold_millionths,
-                        )?
-                    {
-                        emitted_paired_text = true;
-                        continue;
+                        )? {
+                            resume_at = last + 1;
+                            emitted_paired_text = true;
+                            continue;
+                        }
                     }
                     let mut pen_x = *x;
                     let mut pen_y = *y;
@@ -5938,6 +6021,8 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         Ok(())
     }
 
+    /// Return the index of the final paint command represented by this
+    /// text object. The caller still restores its state and skips its text copy.
     fn append_searchable_bold(
         &mut self,
         out: &mut String,
@@ -5947,7 +6032,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         commands: &[Command],
         index: usize,
         weight: u32,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<usize>> {
         // Match only the complete paint/text pair emitted by
         // draw_registered_text_run. A standalone paint has no semantics.
         let [
@@ -5968,13 +6053,13 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             ..,
         ] = &commands[index..]
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let (encoded, origin, baseline) = match paired {
             Command::DrawString { x: tx, y: ty, text } if tx == x => {
                 let phase = *y - (*ty + size);
                 if phase != Pt::ZERO && phase != Pt::from_milli_i64(120) {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 (text, *tx, page_height - *ty - size)
             }
@@ -6012,7 +6097,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     },
                 ] = &commands[..index]
                 else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 if ax != x
                     || ay != y
@@ -6022,11 +6107,11 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     || *e != Pt::ZERO
                     || *f != Pt::ZERO
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 (text, *tx - (*ty - (page_height - *y)) * *m10, *ty)
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
         let text = crate::text_shape::decode_shape_options(encoded).1;
         if text.is_empty()
@@ -6040,21 +6125,23 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                 .iter()
                 .any(|&(dx, dy)| dx <= Pt::ZERO || dy != Pt::ZERO)
         {
-            return Ok(false);
+            return Ok(None);
         }
         let logical_name = self.canonical_font_name(name);
         let Some(registry) = self.registry else {
-            return Ok(false);
+            return Ok(None);
         };
         if uses_win_ansi(registry, &self.options, &logical_name) {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(font) = registry.resolve(&logical_name) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(face) = SfntFace::parse(&font.data, 0).ok() else {
-            return Ok(false);
+            return Ok(None);
         };
+        let mut last = index;
+        let mut tracking = None;
         let mut tj = String::from("[<");
         let mut checked = [false; 256];
         let key = (
@@ -6074,7 +6161,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                 ligatures.clone_from(&font.ligatures);
             }
             let Some(bytes) = ligatures.encode(&font.data, encoded, glyph_ids) else {
-                return Ok(false);
+                return Ok(None);
             };
             std::borrow::Cow::Owned(bytes)
         };
@@ -6082,20 +6169,38 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             if gid == 0
                 || (code.is_ascii() && font.metrics.glyph_id_for_char(char::from(code)) != gid)
             {
-                return Ok(false);
+                return Ok(None);
             }
             let Some(width) = face.glyph_hor_advance(GlyphId(gid)) else {
-                return Ok(false);
+                return Ok(None);
             };
             if !checked[code as usize] && !existing.is_some_and(|f| f.glyphs.contains_key(&code)) {
                 if registry.glyph_outline_for_id(&logical_name, gid).is_none()
                     && !(code == b' ' && face.glyph_has_empty_truetype_program(GlyphId(gid)))
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 checked[code as usize] = true;
             }
             tj.push_str(&format!("{code:02X}"));
+            if glyph_ids.len() == 1 && code.is_ascii() {
+                let mut left = *x;
+                let mut step = None;
+                while let Some((next, right)) = overlapping_bold_copy(commands, last) {
+                    let stride = right - left;
+                    if step.is_some_and(|value| value != stride) {
+                        break;
+                    }
+                    step = Some(stride);
+                    tj.push_str(&format!("{code:02X}"));
+                    last = next;
+                    left = right;
+                }
+                tracking = step.map(|stride| {
+                    f64::from(stride.to_f32())
+                        - f64::from(size.to_f32()) * f64::from(width) / f64::from(units)
+                });
+            }
             let advance = advances[i].0;
             if i + 1 != glyph_ids.len()
                 && advance != size.mul_ratio(i32::from(width), i32::from(units))
@@ -6112,7 +6217,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         // pages with no ordinary text, but emit no second text operation.
         self.ensure_font(&logical_name)?;
         let Some(source) = self.fonts.get_mut(&key.0) else {
-            return Ok(false);
+            return Ok(None);
         };
         for (&gid, &code) in glyph_ids.iter().zip(codes.iter()) {
             source
@@ -6127,14 +6232,23 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         font.glyphs
             .extend(codes.iter().copied().zip(glyph_ids.iter().copied()));
         out.push_str(&format!(
-            "BT\n/{} {} Tf\n{} {} Td\n{}ET\n",
+            "BT\n/{} {} Tf\n{} {} Td\n",
             font.resource,
             fmt_pt(size),
             fmt_pt(origin),
             fmt_pt(baseline),
-            tj
         ));
-        Ok(true)
+        // Uniform tracking belongs to the text state. A large TJ
+        // correction between letters can be read as a word separator.
+        if let Some(spacing) = tracking {
+            out.push_str(&format!("{} Tc\n", fmt_pdf_f64(spacing, 6)));
+        }
+        out.push_str(&tj);
+        if tracking.is_some() {
+            out.push_str("0 Tc\n");
+        }
+        out.push_str("ET\n");
+        Ok(Some(last))
     }
 
     fn ensure_type3_glyph(
