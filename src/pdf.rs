@@ -9,7 +9,7 @@ use crate::font::{
 use crate::metrics::{DocumentMetrics, PageMetrics};
 use crate::pdf_identity::{IdentityWriter, PdfIdentity, PdfTimestamp};
 use crate::pdf_links::{DocumentLinks, Link, Target};
-use crate::perf::PerfLogger;
+use crate::perf::{PerfLogger, Timer};
 use crate::sfnt::{Face as SfntFace, GlyphId};
 use crate::types::{
     Color, ColorSpace, MixBlendMode, PageOrientation, Pt, Shading, ShadingStop, Size,
@@ -2519,7 +2519,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             node.kids.push(page_id);
         }
 
-        let shader_started = std::time::Instant::now();
+        let shader_started = Timer::now();
         let cached_program = if !self.options.pdf_profile.emits_tagged_structure() {
             self.compiled_flow_page_programs
                 .programs
@@ -2631,7 +2631,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                 compressed,
             }
         };
-        let pipeline_started = std::time::Instant::now();
+        let pipeline_started = Timer::now();
         let encoded = if pending
             .iter()
             .all(|page| matches!(page.content, PendingCompiledFlowContent::Encoded(_)))
@@ -2662,7 +2662,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         );
         let encoded = encoded.into_iter().collect::<io::Result<Vec<_>>>()?;
 
-        let write_started = std::time::Instant::now();
+        let write_started = Timer::now();
         for (page, encoded) in pending.into_iter().zip(encoded) {
             self.content_stream_raw_bytes = self
                 .content_stream_raw_bytes
@@ -2805,7 +2805,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
     }
 
     pub(crate) fn finish(&mut self) -> io::Result<usize> {
-        let t_finish = std::time::Instant::now();
+        let t_finish = Timer::now();
         self.flush_compiled_flow_pages()?;
         if let Some(node) = self.current_node.take() {
             self.page_nodes.push(node);
@@ -6027,7 +6027,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         if let Some(name) = self.image_name_map.get(source) {
             return Ok(Some(name.clone()));
         }
-        let t_decode = std::time::Instant::now();
+        let t_decode = Timer::now();
         let image = load_image(source, &self.options);
         if let Some(perf) = self.perf.as_deref() {
             let ms = t_decode.elapsed().as_secs_f64() * 1000.0;
@@ -6083,7 +6083,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             return Ok(Some((name.clone(), crop)));
         }
 
-        let t_decode = std::time::Instant::now();
+        let t_decode = Timer::now();
         let loaded = load_image_variant(source, source_clip, target_width, target_height);
         if let Some(perf) = self.perf.as_deref() {
             perf.log_span_ms(

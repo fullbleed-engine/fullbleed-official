@@ -4,7 +4,6 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Instant;
 
 use fullbleed_audit_contract::sha256::Sha256;
 
@@ -15,6 +14,7 @@ use crate::canvas::{
 };
 use crate::css_native::{AtRuleBlock, Rule};
 use crate::html_dom::{NodeData, parse_html};
+use crate::perf::Timer;
 use crate::types::PageOrientation;
 use crate::{Document, DocumentMetrics, FullBleed, FullBleedError, PageMetrics, pdf, raster};
 
@@ -1045,7 +1045,7 @@ fn count_css_rules(rules: &[Rule], rule_count: &mut usize, declaration_count: &m
 pub fn inspect_authoring_source(
     request: AuthoringLanguageRequest<'_>,
 ) -> AuthoringLanguageReportV1 {
-    let started = Instant::now();
+    let started = Timer::now();
     let mut diagnostics = Vec::new();
     let mut facts = AuthoringLanguageFacts::default();
     let (parser, valid, recovery_enabled) = match request.language {
@@ -1152,7 +1152,7 @@ impl FullBleed {
             })
         });
         let _asset_scope = crate::assets::AssetReadScope::enter(asset_audit.clone());
-        let started = Instant::now();
+        let started = Timer::now();
         check_cancelled(cancellation)?;
         progress(AuthoringPreviewProgress {
             phase: AuthoringPreviewPhase::Layout,
@@ -1160,25 +1160,31 @@ impl FullBleed {
             total: 1,
             elapsed_ms: 0.0,
         });
-        let layout_started = Instant::now();
+        let layout_started = Timer::now();
         // Windows executables have a comparatively small default main-thread stack. Complex
         // layout paths (notably tables) legitimately need more space, so the authoring boundary
         // makes that resource explicit instead of inheriting an arbitrary host stack size.
-        let document = std::thread::scope(|scope| -> Result<_, FullBleedError> {
-            let worker = std::thread::Builder::new()
-                .name("fullbleed-authoring-layout".into())
-                .stack_size(AUTHORING_LAYOUT_STACK_BYTES)
-                .spawn_scoped(scope, || {
-                    let _asset_scope = crate::assets::AssetReadScope::enter(asset_audit.clone());
-                    self.render_to_document(request.html, request.css)
-                })
-                .map_err(FullBleedError::Io)?;
-            worker.join().map_err(|_| {
-                FullBleedError::InvalidConfiguration(
-                    "authoring layout worker terminated unexpectedly".into(),
-                )
+        let document = if crate::parallel::can_spawn_threads() {
+            std::thread::scope(|scope| -> Result<_, FullBleedError> {
+                let worker = std::thread::Builder::new()
+                    .name("fullbleed-authoring-layout".into())
+                    .stack_size(AUTHORING_LAYOUT_STACK_BYTES)
+                    .spawn_scoped(scope, || {
+                        let _asset_scope =
+                            crate::assets::AssetReadScope::enter(asset_audit.clone());
+                        self.render_to_document(request.html, request.css)
+                    })
+                    .map_err(FullBleedError::Io)?;
+                worker.join().map_err(|_| {
+                    FullBleedError::InvalidConfiguration(
+                        "authoring layout worker terminated unexpectedly".into(),
+                    )
+                })?
             })?
-        })?;
+        } else {
+            // The calling thread already has the requested asset scope.
+            self.render_to_document(request.html, request.css)?
+        };
         let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
         check_cancelled(cancellation)?;
         progress(AuthoringPreviewProgress {

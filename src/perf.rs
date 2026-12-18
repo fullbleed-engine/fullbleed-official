@@ -6,6 +6,26 @@ use std::sync::{Arc, Mutex};
 
 use crate::debug::json_escape;
 
+// Elapsed time is diagnostic only. Bare Wasm has no clock, and even calling
+// Instant::now() traps. Keep the native and WASI implementation unchanged.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub(crate) use std::time::Instant as Timer;
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+#[derive(Clone, Copy)]
+pub(crate) struct Timer;
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+impl Timer {
+    pub(crate) fn now() -> Self {
+        Self
+    }
+
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PerfLogger {
     inner: Arc<Mutex<PerfState>>,

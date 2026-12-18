@@ -27,7 +27,13 @@ impl PdfTimestamp {
     }
 
     /// Resolve the clock once for a job; reuse this value for reproducible replay.
+    /// Bare WebAssembly has no system clock. Supply an explicit timestamp there.
     pub fn current() -> Result<Self, PdfTimestampError> {
+        if crate::BARE_WASM {
+            return Err(PdfTimestampError(
+                "system clock unavailable on bare WebAssembly",
+            ));
+        }
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| PdfTimestampError("clock precedes the Unix epoch"))?

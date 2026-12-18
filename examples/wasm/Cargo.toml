@@ -1,0 +1,16 @@
+[package]
+name = "fullbleed-badge"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[example]]
+name = "verify"
+path = "verify.rs"
+
+[dependencies]
+fullbleed = { path = "../.." }
