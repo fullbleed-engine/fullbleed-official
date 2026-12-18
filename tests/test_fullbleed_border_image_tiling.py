@@ -1,9 +1,12 @@
+import base64
+import io
 from pathlib import Path
 import runpy
 
 import fullbleed
 import pypdfium2 as pdfium
 import pytest
+from PIL import Image
 
 
 def test_border_image_space_tiles_and_center_scale_fallbacks(tmp_path):
@@ -63,3 +66,61 @@ def test_repeating_linear_gradient_is_resolved_before_border_slicing(angle, stop
         doc.close()
     colors = [image.getpixel((round(3 * x), round(3 * y))) for x, y in points]
     assert colors == [(255, 0, 0), (0, 0, 255)] * (len(points) // 2)
+
+
+def _solid_slices(repeat, width=111, height=79, border=6):
+    image = Image.new("RGB", (9, 9), "#176349")
+    # A uniform middle slice bordered by contrasting opaque slices.
+    image.paste("#e8a042", (3, 3, 6, 6))
+    image.paste("#d93648", (3, 0, 6, 3))
+    image.paste("#105a93", (3, 6, 6, 9))
+    stream = io.BytesIO()
+    image.save(stream, "PNG")
+    encoded = base64.b64encode(stream.getvalue()).decode("ascii")
+    css = f"""
+        @page {{ size: {width}px {height}px; margin: 0 }}
+        * {{ margin: 0; box-sizing: border-box }}
+        div {{ width: {width}px; height: {height}px; background: white;
+               border: {border}px solid transparent;
+               border-image: url(data:image/png;base64,{encoded}) 3 fill / 1 / 0 {repeat}; }}
+    """
+    return "<div></div>", css
+
+
+@pytest.mark.parametrize("repeat", ["repeat", "round", "round repeat", "repeat round"])
+def test_solid_border_slices_have_no_internal_seams(repeat):
+    # At 96 dpi the center is 99x67 pixels. Six-pixel tiles have fractional
+    # boundaries for both centered repetition and rescaling to fit.
+    html, css = _solid_slices(repeat)
+    engine = fullbleed.PdfEngine()
+    data = bytes(engine.render_pdf(html, css))
+    assert data == bytes(engine.compile_pdf(html, css).render_pdf())
+    native = Image.open(io.BytesIO(bytes(engine.render_image_pages(html, css, 96)[0]))).convert("RGB")
+    with pdfium.PdfDocument(data) as document:
+        page = document[0]
+        bitmap = page.render(scale=4)
+        try:
+            pdf = bitmap.to_pil().convert("RGB")
+        finally:
+            bitmap.close()
+            page.close()
+    for image, scale in [(native, 1), (pdf, 3)]:
+        assert image.size == (111 * scale, 79 * scale)
+        for bounds, color in [
+            ((7, 7, 104, 72), (232, 160, 66)),
+            ((7, 1, 104, 5), (217, 54, 72)),
+            ((1, 7, 5, 72), (23, 99, 73)),
+        ]:
+            region = image.crop(tuple(x * scale for x in bounds))
+            assert region.getcolors(1) == [(region.width * region.height, color)]
+
+
+@pytest.mark.parametrize("repeat,axis", [("space round", 0), ("repeat space", 1)])
+def test_solid_border_slice_keeps_intentional_gaps(repeat, axis):
+    # Distribute nine pixels of free space around three larger center tiles.
+    html, css = _solid_slices(repeat, width=109, height=109, border=20)
+    engine = fullbleed.PdfEngine()
+    image = Image.open(io.BytesIO(bytes(engine.render_image_pages(html, css, 96)[0]))).convert("RGB")
+    for offset, expected in [(31, (232, 160, 66)), (43, (255, 255, 255)), (54, (232, 160, 66))]:
+        point = (offset, 54) if axis == 0 else (54, offset)
+        assert image.getpixel(point) == expected
