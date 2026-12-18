@@ -109,3 +109,39 @@ def test_reflow_uses_each_replacement_advance(values, rule):
     actual = list(_runs(batch))
     assert [r[0] for r in actual] == list(values)
     assert [r[1] for r in actual] == pytest.approx(expected, abs=0.001)
+
+
+def _inline_origins(pdf):
+    [page] = PdfReader(BytesIO(bytes(pdf)), strict=True).pages
+    return [(float(args[0]), float(args[1]))
+            for args, op in page.get_contents().operations if op == b"Td"]
+
+
+@pytest.mark.parametrize("rule, options, adjustment", [
+    ("", {}, -6.6),
+    ("font-family: Example, serif", {}, -6.6),
+    ("font-kerning: none", {}, 0),
+    ("", {"shape_text": False}, 0),
+    ("", {"unicode_metrics": False}, 0),
+    ("letter-spacing: 1pt", {}, 6),
+])
+def test_inline_sibling_starts_at_painted_advance(rule, options, adjustment):
+    html = '<p>AVATAR<span style="color: red">X</span></p>'
+    pdf = _engine(**options).render_pdf(html, CSS + f"p {{ {rule} }}")
+    origins = _inline_origins(pdf)
+    # Noto Sans at 30 pt advances 110.85 pt before four kerning pairs.
+    # Tracking instead advances each character separately, including before X.
+    start, end = origins[0], origins[-1]
+    assert end[1] == start[1]
+    assert end[0] - start[0] == pytest.approx(110.85 + adjustment, abs=0.026)
+
+
+def test_kerning_can_keep_the_next_inline_on_the_same_line():
+    html = '<p>AVATAR <span style="color: red">X</span></p>'
+    engine = _engine()
+    css = CSS + "p { width: 133pt }"
+    # AVATAR, a space and X fit only when the word's kerning is honored.
+    first, last = _inline_origins(engine.render_pdf(html, css))
+    assert first[1] == last[1]
+    first, last = _inline_origins(engine.render_pdf(html, css + "p { font-kerning: none }"))
+    assert first[1] != last[1]

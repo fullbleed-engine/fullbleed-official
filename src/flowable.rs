@@ -7301,6 +7301,26 @@ impl Paragraph {
         &self.style
     }
 
+    // An inline word positions the next fragment. Match the pen used to paint
+    // each font run, including kerning and ligatures. Explicit spacing paints
+    // individual characters, and ordinary paragraphs use the wrap estimate.
+    fn measure_font_run(&self, registry: &FontRegistry, name: &str, text: &str) -> Pt {
+        let options = text_shape_options(&self.style);
+        if self.measure_inline_word
+            && registry.aligns_shaped_text()
+            && !text_style_has_spacing(&self.style)
+        {
+            registry.measure_shaped_text_width(name, self.style.font_size, text, options)
+        } else {
+            registry.measure_text_width_with_shape_options(
+                name,
+                self.style.font_size,
+                text,
+                options,
+            )
+        }
+    }
+
     fn measure_text_width(&self, text: &str) -> Pt {
         if let Some(stripped) = strip_soft_hyphens(text) {
             return self.measure_text_width(&stripped);
@@ -7347,58 +7367,20 @@ impl Paragraph {
             let (primary, fallbacks, unicode_ranges) =
                 resolve_font_stack_with_ranges(Some(registry), &self.style);
             let unrestricted = unicode_ranges.iter().all(Option::is_none);
-            let shape_options = text_shape_options(&self.style);
-            let base = if self.measure_inline_word {
-                if fallbacks.is_empty() && unrestricted {
-                    registry.measure_shaped_text_width(
-                        &primary,
-                        self.style.font_size,
-                        text,
-                        shape_options,
-                    )
-                } else {
-                    registry
-                        .split_text_by_fallbacks_with_ranges(
-                            &primary,
-                            &fallbacks,
-                            &unicode_ranges,
-                            text,
-                        )
-                        .iter()
-                        .fold(Pt::ZERO, |total, run| {
-                            total
-                                + registry.measure_shaped_text_width(
-                                    &run.font_name,
-                                    self.style.font_size,
-                                    &run.text,
-                                    shape_options,
-                                )
-                        })
-                }
-            } else if fallbacks.is_empty() && unrestricted {
-                registry.measure_text_width_with_shape_options(
-                    &primary,
-                    self.style.font_size,
-                    text,
-                    shape_options,
-                )
-            } else if unrestricted {
-                registry.measure_text_width_with_fallbacks_and_shape_options(
-                    &primary,
-                    &fallbacks,
-                    self.style.font_size,
-                    text,
-                    shape_options,
-                )
+            let base = if fallbacks.is_empty() && unrestricted {
+                self.measure_font_run(registry, &primary, text)
             } else {
-                registry.measure_text_width_with_fallbacks_ranges_and_shape_options(
-                    &primary,
-                    &fallbacks,
-                    &unicode_ranges,
-                    self.style.font_size,
-                    text,
-                    shape_options,
-                )
+                registry
+                    .split_text_by_fallbacks_with_ranges(
+                        &primary,
+                        &fallbacks,
+                        &unicode_ranges,
+                        text,
+                    )
+                    .iter()
+                    .fold(Pt::ZERO, |total, run| {
+                        total + self.measure_font_run(registry, &run.font_name, &run.text)
+                    })
             };
             let value = text_width_with_spacing(base, &self.style, text);
             if let Ok(mut cache) = self.width_cache.lock() {
@@ -8015,12 +7997,7 @@ impl Paragraph {
                 if !text_style_has_spacing(&self.style) {
                     let run_text = run.text;
                     let run_len = run_text.chars().count();
-                    let w = registry.measure_text_width_with_shape_options(
-                        &run.font_name,
-                        self.style.font_size,
-                        &run_text,
-                        shape_options,
-                    );
+                    let w = self.measure_font_run(registry, &run.font_name, &run_text);
                     let paint_text = force_text_shaping_direction(run_text, forced_direction);
                     draw_registered_text_run_browser_fallback(
                         canvas,
