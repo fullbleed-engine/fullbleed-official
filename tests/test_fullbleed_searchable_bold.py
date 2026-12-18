@@ -203,17 +203,23 @@ def test_shared_bold_face_preserves_distinct_ligatures(profile):
 
 
 @pytest.mark.parametrize("profile", ["none", "tagged", "pdfua1", "pdfua2"])
-def test_inline_opacity_preserves_bold_ligature_selection(profile, tmp_path):
+@pytest.mark.parametrize("effect", ["span", "p", "div, p", "clip", "isolation"])
+def test_compositing_preserves_bold_ligature_selection(profile, effect, tmp_path):
     engine = _engine(profile)
-    html = "<p><span><span>office</span></span></p>"
+    html = "<div><p><span><span>office</span></span></p></div>"
     css = CSS + "p { font-style: italic }"
     placements = []
     inks = []
-    for opacity in (1, 0.5, 0):
-        pdf = bytes(engine.render_pdf(html, css + f"span {{ opacity: {opacity} }}"))
+    effects = {
+        "clip": ["", "p { clip-path: inset(0) }"],
+        "isolation": ["", "p { isolation: isolate }"],
+    }
+    rules = effects.get(effect, [f"{effect} {{ opacity: {alpha} }}" for alpha in (1, 0.5, 0)])
+    for index, rule in enumerate(rules):
+        pdf = bytes(engine.render_pdf(html, css + rule))
         [page] = PdfReader(BytesIO(pdf), strict=True).pages
         assert page.extract_text().strip() == "office"
-        path = tmp_path / f"{profile}-{opacity}.pdf"
+        path = tmp_path / f"{profile}-{index}.pdf"
         path.write_bytes(pdf)
         report = fullbleed.extract_pdf_page_texts(str(path))
         assert report["ok"] and report["pages"][0]["text"].strip() == "office"
@@ -228,4 +234,28 @@ def test_inline_opacity_preserves_bold_ligature_selection(profile, tmp_path):
         assert len(actual) == len(placements[0])
         for box, control in zip(actual, placements[0]):
             assert box == pytest.approx(control, abs=0.001)
-    assert inks[0] > inks[1] > inks[2] == 0
+    if effect in effects:
+        assert inks[0] == pytest.approx(inks[1], rel=0.01)
+    else:
+        assert inks[0] > inks[1] > inks[2] == 0
+
+
+@pytest.mark.parametrize("effect", ["", "opacity: .5", "opacity: .5; overflow: hidden"])
+@pytest.mark.parametrize("text", ["OO", "OOO", "WW", "OOA"])
+def test_tight_repeated_bold_letters_remain_distinct(tmp_path, text, effect):
+    # Separate text objects can make a reader discard a tightly spaced
+    # second copy of the same letter as a duplicate at the same position.
+    engine = _engine()
+    pdf = engine.render_pdf(
+        f"<p>{text}</p>",
+        CSS + f"p {{ font-size: 80px; letter-spacing: -0.44em; {effect} }}",
+    )
+    path = tmp_path / "tight.pdf"
+    path.write_bytes(pdf)
+    [page] = fullbleed.extract_pdf_page_texts(str(path))["pages"]
+    assert "".join(page["text"].split()) == text
+    assert PdfReader(path).pages[0].extract_text().strip() == text
+    with closing(pdfium.PdfDocument(pdf)) as doc:
+        with closing(doc[0]) as rendered:
+            with closing(rendered.get_textpage()) as tp:
+                assert tp.get_text_bounded().strip() == text

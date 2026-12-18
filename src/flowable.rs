@@ -38320,12 +38320,7 @@ impl Flowable for ContainerFlowable {
             let mut temp = Canvas::new(page_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -38365,12 +38360,7 @@ impl Flowable for ContainerFlowable {
             let mut temp = Canvas::new(page_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -38563,12 +38553,7 @@ impl Flowable for ContainerFlowable {
             let mut temp = Canvas::new(page_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_clip_form(form_id.clone(), page_size, commands);
             canvas.draw_form(
@@ -38645,12 +38630,7 @@ impl Flowable for ContainerFlowable {
             let mut temp = Canvas::new(page_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -38684,12 +38664,7 @@ impl Flowable for ContainerFlowable {
             let mut temp = Canvas::new(page_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
@@ -38898,12 +38873,7 @@ impl Flowable for ContainerFlowable {
             let mut temp = Canvas::new(page_size);
             temp.inherit_navigation_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
-            let doc = temp.finish();
-            let commands = doc
-                .pages
-                .first()
-                .map(|page| page.commands.clone())
-                .unwrap_or_default();
+            let commands = temp.finish_page_layer();
 
             canvas.define_isolated_form(
                 form_id.clone(),
