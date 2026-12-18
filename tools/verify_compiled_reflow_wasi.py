@@ -40,7 +40,7 @@ def main() -> None:
     cargo = [args.cargo, *(['+' + args.toolchain] if args.toolchain else [])]
     report = dict(status='starting', startedAt=datetime.now(timezone.utc).isoformat(), steps=[],
                   sourceSha256={name: sha256((repo / name).read_bytes()).hexdigest() for name in (
-                      'src/lib.rs', 'src/parallel.rs', 'src/pdf.rs', 'src/compiled_report.rs', 'Cargo.toml', 'Cargo.lock',
+                      'src/html.rs', 'src/perf.rs', 'src/lib.rs', 'src/parallel.rs', 'src/pdf.rs', 'src/compiled_report.rs', 'Cargo.toml', 'Cargo.lock',
                       'tools/compiled_reflow_wasi/probe.rs', 'tools/compiled_reflow_wasi/host.mjs')})
 
     def save() -> None:
@@ -99,6 +99,29 @@ def main() -> None:
             manifests[mode] = {p.name: dict(bytes=p.stat().st_size, sha256=sha256(p.read_bytes()).hexdigest())
                                for p in sorted(directory.iterdir()) if p.suffix in ('.pdf', '.png', '.json')}
         assert manifests['native-1'] == manifests['native-4'] == manifests['wasi-8'], 'Native/WASI output differs'
+        # A fresh WASI instance for each input keeps startup and page count
+        # constant. Timers for per-cell work must stay off without a log.
+        tables = report['tableTiming'] = {}
+        for rows in (1, 32):
+            for logging in ('plain', 'logged'):
+                case = f'table-{rows}-{logging}'
+                directory = out / case
+                directory.mkdir()
+                shutil.copyfile(out / 'native-1/NotoSans-Regular.ttf', directory / 'NotoSans-Regular.ttf')
+                run(case, [args.node, str(fixture / 'host.mjs'), str(wasm), str(directory), str(rows), logging],
+                    cwd=directory)
+                calls = json.loads((directory / 'clock.json').read_bytes())['clock_time_get']
+                timings = directory / 'performance.jsonl'
+                assert timings.is_file() == (logging == 'logged')
+                if timings.is_file():
+                    events = [json.loads(line) for line in timings.read_bytes().splitlines()]
+                    counts = [e['counts'] for e in events if e['type'] == 'perf.counts' and e['name'] == 'story.table']
+                    assert counts and all((c['rows'], c['cells']) == (rows, 2 * rows) for c in counts)
+                tables[case] = dict(clockCalls=calls, pdfSha256=sha256((directory / 'table.pdf').read_bytes()).hexdigest())
+            assert tables[f'table-{rows}-plain']['pdfSha256'] == tables[f'table-{rows}-logged']['pdfSha256']
+        assert tables['table-1-plain']['pdfSha256'] != tables['table-32-plain']['pdfSha256']
+        assert tables['table-1-plain']['clockCalls'] == tables['table-32-plain']['clockCalls'], tables
+        assert tables['table-1-logged']['clockCalls'] < tables['table-32-logged']['clockCalls'], tables
         for name, expected in report['sourceSha256'].items():
             assert sha256((repo / name).read_bytes()).hexdigest() == expected, 'Source changed during verification: ' + name
         report.update(status='passed', outputs=manifests, exactComparedFiles=len(manifests['native-1']),

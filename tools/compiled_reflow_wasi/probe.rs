@@ -45,7 +45,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         true,
     ));
-    let engine = FullBleed::builder().register_bundle(fonts).build()?;
+    let builder = FullBleed::builder().register_bundle(fonts);
+    if let Some(count) = std::env::args().nth(1) {
+        // Keep page metrics constant while changing only the number of cells.
+        let rows: usize = count.parse()?;
+        assert!(matches!(rows, 1 | 32));
+        let engine = match std::env::args().nth(2).as_deref() {
+            Some("logged") => builder.perf_log("performance.jsonl"),
+            Some("plain") => builder,
+            _ => panic!("expected plain or logged"),
+        }
+        .build()?;
+        let lines = "<tr><td>Envelope</td><td>12</td></tr>".repeat(rows);
+        let pdf = engine.render_to_buffer(
+            &format!("<table><tbody>{lines}</tbody></table>"),
+            "@page { size: 340pt 900pt; margin: 12pt; } body { font: 9pt ProbeFont; }
+             table { width: 100%; } td { padding: 1pt; }",
+        )?;
+        assert_eq!(inspect_pdf_bytes(&pdf)?.page_count, 1);
+        std::fs::write("table.pdf", pdf)?;
+        return Ok(());
+    }
+    let engine = builder.build()?;
     let template = engine.compile_document(
         "<h1>Account {{account}}</h1><p>{{message}}</p><p>END {{account}}</p>",
         "@page { size: 220pt 160pt; margin: 16pt; } body { font: 10pt ProbeFont; line-height: 12pt; } h1 { font-size: 14pt; }",
