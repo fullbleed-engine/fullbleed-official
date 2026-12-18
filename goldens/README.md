@@ -86,3 +86,20 @@ are unchanged. MuPDF, PDFium and Fullbleed returned identical text for each
 pair. pypdf differed only in whitespace on the invoice. All three validation
 reports changed only in `bytes_written`. The tests for shaped alignment
 independently check the right edge using the embedded glyph advances.
+
+### Inline advances on the 2.5 branch
+
+I compared the installed 2.5.54 source build and the candidate with the same
+document inputs. Measuring inline words in the same way as the painter and
+rounding a line's text fragments together changes two first-page previews.
+
+- Acme's calendar icon moves right by 0.152 pt. The four characters in
+  `(8%)` after `Tax` move left by 0.879 pt. The 707 changed pixels are in
+  the calendar icon and tax label, within `(748, 188, 1044, 1194)`.
+- The bank statement's contact icons move left by 0.023 pt and its email
+  address moves left by 0.016 pt. All 395 changed pixels are within
+  `(906, 87, 1150, 187)`. Page two has the same preview bytes.
+
+I inspected both sets of changes on the 1224 × 1584 previews. Page sizes,
+text, fonts, text colors and vertical positions are unchanged. The coastal
+menu PDF and preview are byte-identical. All three validation checks pass.
