@@ -11791,42 +11791,47 @@ fn apply_border_image_shorthand(raw: &str, delta: &mut StyleDelta) -> bool {
         reset: true,
         ..BorderImageDelta::default()
     };
-    let mut section = 0usize;
-    let mut slice_tokens = Vec::new();
-    let mut width_tokens = Vec::new();
-    let mut outset_tokens = Vec::new();
+    // The slashes separate slice / width / outset even in minified CSS.
+    // Keep slashes inside URLs, gradients and calculations in their functions.
+    let Ok(sections) = crate::css_native::split_top_level(raw, '/') else {
+        return false;
+    };
+    if sections.len() > 3 {
+        return false;
+    }
+    let mut sizes: [Vec<String>; 3] = Default::default();
     let mut repeat_tokens = Vec::new();
-    let mut source = None;
-
-    for token in split_top_level_whitespace(raw) {
-        if token == "/" {
-            section += 1;
-            if section > 2 {
-                return false;
-            }
-            continue;
-        }
-        if source.is_none() {
-            if let Some(value) = parse_border_image_source_value(&token) {
-                source = Some(value);
+    for (index, section) in sections.iter().enumerate() {
+        let mut after_sizes = false;
+        for token in split_top_level_whitespace(section) {
+            if parse_border_image_repeat_mode(&token).is_some() {
+                repeat_tokens.push(token);
+            } else if let Some(value) = parse_border_image_source_value(&token) {
+                if parsed.source.replace(value).is_some() {
+                    return false;
+                }
+            } else {
+                if after_sizes {
+                    return false;
+                }
+                sizes[index].push(token);
                 continue;
             }
-        }
-        if parse_border_image_repeat_mode(&token).is_some() {
-            repeat_tokens.push(token);
-            continue;
-        }
-        match section {
-            0 => slice_tokens.push(token),
-            1 => width_tokens.push(token),
-            2 => outset_tokens.push(token),
-            _ => unreachable!(),
+            // Source and repeat can precede or follow the entire size group.
+            if index > 0 || !sizes[0].is_empty() {
+                if index + 1 != sections.len() {
+                    return false;
+                }
+                after_sizes = true;
+            }
         }
     }
 
-    if let Some(source) = source {
-        parsed.source = Some(source);
+    // The middle width is optional in slice // outset. Neither end is.
+    if sections.len() > 1 && (sizes[0].is_empty() || sizes[sections.len() - 1].is_empty()) {
+        return false;
     }
+    let [slice_tokens, width_tokens, outset_tokens] = sizes;
     if !slice_tokens.is_empty() {
         let Some((slice, fill)) = parse_border_image_slice(&slice_tokens.join(" ")) else {
             return false;
@@ -47972,6 +47977,61 @@ mod tests {
         );
         assert_eq!(style.border_image.repeat_x, BorderImageRepeatMode::Round);
         assert_eq!(style.border_image.repeat_y, BorderImageRepeatMode::Repeat);
+    }
+
+    #[test]
+    fn border_image_shorthand_recognizes_compact_separators_only_outside_functions() {
+        let resolver = StyleResolver::new(
+            r#"
+            .a { border-image: url("tiles/a/b.png") 25% fill/auto 2/3px round repeat }
+            .b { border-image: url("tiles/a/b.png") 25% fill / auto 2 / 3px round repeat }
+            .c { border-image: linear-gradient(red, blue) 12//2 stretch }
+            "#,
+        );
+        let root = resolver.default_style();
+        let border = |class| {
+            resolver
+                .compute_style(&element("div", None, &[class]), &root, None, &[])
+                .border_image
+                .clone()
+        };
+        let spaced = border("b");
+        assert!(spaced.fill && spaced.source.is_some());
+        assert_eq!(border("a"), spaced);
+
+        let omitted = border("c");
+        assert_eq!(omitted.slice, [BorderImageSliceValue::Number(12.0); 4]);
+        assert_eq!(omitted.width, [BorderImageWidthValue::Number(1.0); 4]);
+        assert_eq!(omitted.outset, [BorderImageOutsetValue::Number(2.0); 4]);
+    }
+
+    #[test]
+    fn incomplete_border_image_sections_preserve_previous_declarations() {
+        for invalid in [
+            "12 /",
+            "12 / /",
+            "12 / 3 /",
+            "12/3/4/5",
+            "12 / round",
+            "none / 3",
+            "12/round/4",
+            "12 / 3 round 4",
+        ] {
+            let resolver = StyleResolver::new(&format!(
+                ".x {{ border-image-slice: 15; border-image: {invalid}; }}"
+            ));
+            let style = resolver.compute_style(
+                &element("div", None, &["x"]),
+                &resolver.default_style(),
+                None,
+                &[],
+            );
+            assert_eq!(
+                style.border_image.slice,
+                [BorderImageSliceValue::Number(15.0); 4],
+                "{invalid}"
+            );
+        }
     }
 
     #[test]
