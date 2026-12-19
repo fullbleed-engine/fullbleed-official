@@ -2004,6 +2004,7 @@ struct StyleDelta {
     color: Option<ColorSpec>,
     background_color: Option<BackgroundSpec>,
     color_var: Option<String>,
+    webkit_clear_text_fill: Option<bool>,
     background_color_var: Option<String>,
     border_color_var: Option<String>,
     border_top_color_var: Option<String>,
@@ -2668,6 +2669,9 @@ pub struct ComputedStyleData {
     line_height: LineHeightSpec,
     pending_line_height_var: Option<String>,
     pub color: Color,
+    // Keep alpha zero distinguishable from an opaque white text foreground.
+    transparent_text: bool,
+    webkit_clear_text_fill: bool,
     pub background_color: Option<Color>,
     pub background_source_color: Option<Color>,
     pub background_alpha: f32,
@@ -3021,6 +3025,7 @@ impl ComputedStyle {
             line_height,
             line_height_is_auto: is_auto,
             color: self.color,
+            transparent_text: self.transparent_text || self.webkit_clear_text_fill,
             font_name: primary,
             font_fallbacks: fallbacks,
             font_unicode_ranges: self.font_unicode_ranges.clone(),
@@ -5537,6 +5542,8 @@ impl StyleResolver {
             line_height: LineHeightSpec::Normal,
             pending_line_height_var: None,
             color: Color::BLACK,
+            transparent_text: false,
+            webkit_clear_text_fill: false,
             background_color: None,
             background_source_color: None,
             background_alpha: 1.0,
@@ -5978,6 +5985,8 @@ impl StyleResolver {
             line_height: parent.line_height.clone(),
             pending_line_height_var: None,
             color: parent.color,
+            transparent_text: parent.transparent_text,
+            webkit_clear_text_fill: parent.webkit_clear_text_fill,
             background_color: None,
             background_source_color: None,
             background_alpha: 1.0,
@@ -6850,6 +6859,8 @@ impl StyleResolver {
             line_height: parent.line_height.clone(),
             pending_line_height_var: None,
             color: parent.color,
+            transparent_text: parent.transparent_text,
+            webkit_clear_text_fill: parent.webkit_clear_text_fill,
             background_color: None,
             background_source_color: None,
             background_alpha: 1.0,
@@ -9694,7 +9705,20 @@ fn apply_native_raw_property(property_name: &str, raw: &str, delta: &mut StyleDe
             apply_background_origin_from_string(raw, delta);
             true
         }
-        "background-clip" => {
+        "-webkit-text-fill-color" => {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "currentcolor" | "initial" => delta.webkit_clear_text_fill = Some(false),
+                "inherit" | "unset" => delta.webkit_clear_text_fill = None,
+                value => {
+                    let Some((_, alpha)) = parse_color_string(value) else {
+                        return false;
+                    };
+                    delta.webkit_clear_text_fill = Some(alpha <= 0.0);
+                }
+            }
+            true
+        }
+        "background-clip" | "-webkit-background-clip" => {
             apply_background_clip_from_string(raw, delta);
             true
         }
@@ -12292,10 +12316,12 @@ fn apply_native_custom_property(property_name: &str, raw: &str, delta: &mut Styl
             color
         };
         delta.custom_colors.insert(name.clone(), blended);
-        // Direct custom-property colors are stored as their flattened PDF color, matching the
-        // former typed-token path. Alpha remains one so consumers do not blend the already
-        // flattened value a second time; expressions containing var() retain deferred alpha.
-        delta.custom_color_alpha.insert(name.clone(), 1.0);
+        // Partly translucent colors are already blended over white. Preserve
+        // alpha zero so var(--transparent) stays distinguishable from white.
+        let effective_alpha = if alpha <= 0.0 { 0.0 } else { 1.0 };
+        delta
+            .custom_color_alpha
+            .insert(name.clone(), effective_alpha);
     } else if let Some(color) = parse_rgb_triplet_string(&preserved) {
         delta.custom_colors.insert(name.clone(), color);
         delta.custom_color_alpha.insert(name.clone(), 1.0);
@@ -13696,14 +13722,14 @@ fn apply_native_color_value(delta: &mut StyleDelta, raw: &str) -> bool {
     }
     if should_defer_color_expr(&lowered) {
         if let Some((color, alpha)) = parse_color_string(&lowered) {
-            set_delta_color(delta, ColorSpec::Value(blend_over_white(color, alpha)));
+            set_delta_color(delta, ColorSpec::AlphaValue(color, alpha));
         } else {
             set_delta_color_var(delta, lowered);
         }
         return true;
     }
     if let Some((color, alpha)) = parse_color_string(&lowered) {
-        set_delta_color(delta, ColorSpec::Value(blend_over_white(color, alpha)));
+        set_delta_color(delta, ColorSpec::AlphaValue(color, alpha));
         return true;
     }
     if let Some(var) = var_name_from_string(&lowered) {
@@ -16823,7 +16849,16 @@ fn apply_delta(
         computed.line_height = parent_line_height;
         computed.pending_line_height_var = Some(var.clone());
     }
+    if let Some(clear) = delta.webkit_clear_text_fill {
+        computed.webkit_clear_text_fill = clear;
+    }
     if let Some(color) = &delta.color {
+        computed.transparent_text = match color {
+            ColorSpec::AlphaValue(_, alpha) => *alpha <= 0.0,
+            ColorSpec::Inherit => parent.transparent_text,
+            ColorSpec::CurrentColor => computed.transparent_text,
+            _ => false,
+        };
         computed.color = match color {
             ColorSpec::Value(value) => *value,
             ColorSpec::AlphaValue(value, alpha) => blend_over_white(*value, *alpha),
@@ -18564,6 +18599,7 @@ fn apply_revert_layer_delta(
     }
     if delta.color {
         computed.color = layer_base.color;
+        computed.transparent_text = layer_base.transparent_text;
         computed.pending_color_var = layer_base.pending_color_var.clone();
         sync_text_decoration_current_color(computed);
         sync_text_emphasis_current_color(computed);
@@ -21607,6 +21643,7 @@ fn resolve_pending_vars(style: &mut ComputedStyle) {
     }
     if let Some(name) = style.pending_color_var.take() {
         if let Some((color, alpha)) = resolve_custom_color_expr_with_alpha(style, &name) {
+            style.transparent_text = alpha <= 0.0;
             style.color = blend_over_white(color, alpha);
         }
     }
@@ -24960,6 +24997,7 @@ fn apply_background_from_string(raw: &str, delta: &mut StyleDelta) {
         let mut size_parts = Vec::new();
         let mut repeat_parts = Vec::new();
         let mut boxes = Vec::new();
+        let mut clip_text = false;
         let mut attachment = BackgroundAttachment::Scroll;
 
         for (is_after_slash, token) in before
@@ -24970,6 +25008,10 @@ fn apply_background_from_string(raw: &str, delta: &mut StyleDelta) {
             let lowered = token.trim().to_ascii_lowercase();
             if let Some(paint) = parse_background_layer_paint_str(token) {
                 paints.push(paint);
+                continue;
+            }
+            if lowered == "text" {
+                clip_text = true;
                 continue;
             }
             if lowered == "currentcolor" {
@@ -25040,7 +25082,11 @@ fn apply_background_from_string(raw: &str, delta: &mut StyleDelta) {
             })
             .unwrap_or_default();
         origins.push(origin);
-        clips.push(clip);
+        clips.push(if clip_text {
+            BackgroundClipBox::Text
+        } else {
+            clip
+        });
     }
 
     if !paints.is_empty() {
@@ -25172,8 +25218,18 @@ fn apply_background_origin_from_string(raw: &str, delta: &mut StyleDelta) {
 }
 
 fn apply_background_clip_from_string(raw: &str, delta: &mut StyleDelta) {
-    let clips = parse_background_clip_list(raw);
-    if !clips.is_empty() {
+    // The box keywords are shared with mask-clip. Text is background-only.
+    let clips = split_args(raw)
+        .into_iter()
+        .map(|layer| {
+            if layer.trim().eq_ignore_ascii_case("text") {
+                Some(BackgroundClipBox::Text)
+            } else {
+                parse_background_clip_layer(&layer)
+            }
+        })
+        .collect::<Option<Vec<_>>>();
+    if let Some(clips) = clips.filter(|clips| !clips.is_empty()) {
         delta.background_clips = Some(clips);
     }
 }
