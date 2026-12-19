@@ -11,15 +11,6 @@ import fullbleed
 
 
 ROOT = Path(__file__).resolve().parent
-DATA_PATH = ROOT / "data.json"
-TEMPLATE_HTML_PATH = ROOT / "templates" / "invoice.html"
-TEMPLATE_CSS_PATH = ROOT / "templates" / "invoice.css"
-ITEM_HTML_PATH = ROOT / "templates" / "item.html"
-OUTPUT_DIR = ROOT / "output"
-HTML_PATH = OUTPUT_DIR / "invoice.html"
-CSS_PATH = OUTPUT_DIR / "invoice.css"
-PDF_PATH = OUTPUT_DIR / "invoice.pdf"
-RUN_REPORT_PATH = OUTPUT_DIR / "invoice_run_report.json"
 CENT = Decimal("0.01")
 
 
@@ -33,14 +24,14 @@ def number(value: object, label: str) -> Decimal:
     return result
 
 
-def invoice_context(data: dict) -> tuple[dict[str, str], dict]:
+def invoice_context(data: dict, root: Path = ROOT) -> tuple[dict[str, str], dict]:
     items = data.get("items")
     if not isinstance(items, list) or not items:
         raise ValueError("data.json must contain a non-empty items array.")
     rate = number(data.get("tax_rate", "0"), "tax_rate")
     if not Decimal(0) <= rate <= Decimal(1):
         raise ValueError("tax_rate must be a decimal fraction between 0 and 1.")
-    row_template = Template(ITEM_HTML_PATH.read_text(encoding="utf-8"))
+    row_template = Template((root / "templates/item.html").read_text(encoding="utf-8"))
     rows = []
     subtotal = Decimal(0)
     for index, item in enumerate(items, 1):
@@ -68,7 +59,7 @@ def invoice_context(data: dict) -> tuple[dict[str, str], dict]:
                      "subtotal": f"{subtotal:.2f}", "tax": f"{tax:.2f}", "total": f"{total:.2f}"}
 
 
-def create_engine() -> fullbleed.PdfEngine:
+def create_engine(root: Path = ROOT) -> fullbleed.PdfEngine:
     engine = fullbleed.PdfEngine(
         page_width="8.5in",
         page_height="11in",
@@ -78,9 +69,9 @@ def create_engine() -> fullbleed.PdfEngine:
         font_files=[str(files("fullbleed_assets").joinpath("fonts/Inter-Variable.ttf"))],
     )
     if hasattr(engine, "document_css_href"):
-        engine.document_css_href = CSS_PATH.name
+        engine.document_css_href = "invoice.css"
     if hasattr(engine, "document_css_source_path"):
-        engine.document_css_source_path = str(TEMPLATE_CSS_PATH)
+        engine.document_css_source_path = str(root / "templates/invoice.css")
     if hasattr(engine, "document_css_media"):
         engine.document_css_media = "all"
     if hasattr(engine, "document_css_required"):
@@ -88,14 +79,21 @@ def create_engine() -> fullbleed.PdfEngine:
     return engine
 
 
-def main() -> None:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    data = json.loads(DATA_PATH.read_text(encoding="utf-8"), parse_float=Decimal)
-    context, calculated = invoice_context(data)
-    html = Template(TEMPLATE_HTML_PATH.read_text(encoding="utf-8")).substitute(context)
-    css = TEMPLATE_CSS_PATH.read_text(encoding="utf-8")
+def render(root: Path = ROOT) -> dict:
+    """Read the editable project and make the preview from the saved PDF."""
+    root = root.resolve()
+    data_path = root / "data.json"
+    output = root / "output"
+    html_path = output / "invoice.html"
+    css_path = output / "invoice.css"
+    pdf_path = output / "invoice.pdf"
+    output.mkdir(parents=True, exist_ok=True)
+    data = json.loads(data_path.read_text(encoding="utf-8"), parse_float=Decimal)
+    context, calculated = invoice_context(data, root)
+    html = Template((root / "templates/invoice.html").read_text(encoding="utf-8")).substitute(context)
+    css = (root / "templates/invoice.css").read_text(encoding="utf-8")
 
-    engine = create_engine()
+    engine = create_engine(root)
     html_css_emit_status = "ok"
     emitted: dict[str, object] = {}
     if hasattr(engine, "emit_artifacts"):
@@ -103,19 +101,19 @@ def main() -> None:
             engine.emit_artifacts(
                 html,
                 css,
-                str(HTML_PATH),
-                str(CSS_PATH),
+                str(html_path),
+                str(css_path),
                 False,
             )
         )
     else:
         html_css_emit_status = "fallback (native emitter unavailable)"
-        HTML_PATH.write_text(html, encoding="utf-8")
-        CSS_PATH.write_text(css, encoding="utf-8")
+        html_path.write_text(html, encoding="utf-8")
+        css_path.write_text(css, encoding="utf-8")
 
-    pdf_bytes = int(engine.render_pdf_to_file(html, css, str(PDF_PATH)))
+    pdf_bytes = int(engine.render_pdf_to_file(html, css, str(pdf_path)))
     previews = engine.render_finalized_pdf_image_pages_to_dir(
-        str(PDF_PATH), str(OUTPUT_DIR / "preview"), 120, "invoice"
+        str(pdf_path), str(output / "preview"), 120, "invoice"
     )
     metadata = {}
     if hasattr(engine, "document_metadata"):
@@ -124,12 +122,12 @@ def main() -> None:
     run_report = {
         "schema": "fullbleed.new_template.invoice.run.v1",
         "ok": True,
-        "html_path": str(HTML_PATH),
-        "css_path": str(CSS_PATH),
-        "css_source_path": str(TEMPLATE_CSS_PATH),
-        "pdf_path": str(PDF_PATH),
+        "html_path": str(html_path),
+        "css_path": str(css_path),
+        "css_source_path": str(root / "templates/invoice.css"),
+        "pdf_path": str(pdf_path),
         "pdf_bytes": pdf_bytes,
-        "data_path": str(DATA_PATH),
+        "data_path": str(data_path),
         "calculated": calculated,
         "preview_paths": list(previews),
         "html_css_emit_status": html_css_emit_status,
@@ -142,12 +140,17 @@ def main() -> None:
         "css_link_injected": emitted.get("css_link_injected"),
         "css_link_preexisting": emitted.get("css_link_preexisting"),
     }
-    RUN_REPORT_PATH.write_text(json.dumps(run_report, indent=2), encoding="utf-8")
+    (output / "invoice_run_report.json").write_text(json.dumps(run_report, indent=2), encoding="utf-8")
 
-    print(f"[ok] Wrote {PDF_PATH} ({pdf_bytes} bytes)")
-    print(f"[ok] HTML artifact: {HTML_PATH} ({html_css_emit_status})")
-    print(f"[ok] CSS artifact: {CSS_PATH} ({html_css_emit_status})")
-    print(f"[ok] Run report: {RUN_REPORT_PATH}")
+    return run_report
+
+
+def main() -> None:
+    report = render()
+    print(f"[ok] Wrote {report['pdf_path']} ({report['pdf_bytes']} bytes)")
+    print(f"[ok] HTML artifact: {report['html_path']} ({report['html_css_emit_status']})")
+    print(f"[ok] CSS artifact: {report['css_path']} ({report['html_css_emit_status']})")
+    print(f"[ok] Run report: {ROOT / 'output/invoice_run_report.json'}")
 
 
 if __name__ == "__main__":

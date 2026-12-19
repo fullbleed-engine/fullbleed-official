@@ -69,6 +69,27 @@ def main() -> None:
         print(json.dumps({"project": project.name, "pages": inspection["page_count"], "ok": True}), flush=True)
         return report, text, inspection
 
+    # Generate directly from the installed package, then check that the
+    # exported Python source produces the same saved PDF and PNG on its own.
+    demo = workspace / "invoice demo"
+    first = run("demo", ["-I", "-m", "fullbleed", "--json-only", "demo", demo], workspace)
+    record = json.loads(first.stdout)
+    assert record["schema"] == "fullbleed.demo.v1" and record["ok"]
+    assert Path(record["target_path"]) == demo
+    assert {Path(item["path"]) for item in record["artifacts"]} == {
+        path for path in demo.rglob("*") if path.is_file()
+    }
+    pdf = Path(record["pdf_path"])
+    assert pdf == demo / "output/invoice.pdf"
+    preview = demo / "output/preview/invoice_page1.png"
+    assert record["preview_paths"] == [str(preview)]
+    original = pdf.read_bytes(), preview.read_bytes()
+    assert original[0].startswith(b"%PDF-") and original[1].startswith(b"\x89PNG")
+    pdf.unlink()
+    preview.unlink()
+    render(demo, "invoice", ["FB-1042", "Northstar Studio", "1,284.50", "Page 1 of 1"], default_data=True)
+    assert original == (pdf.read_bytes(), preview.read_bytes())
+
     for template, stem, markers in [
         ("invoice", "invoice", ["Northstar Studio", "FB-1042", "Jordan Lee", "1,284.50"]),
         ("statement", "statement", ["Northstar Studio", "Jordan Lee", "DEMO-1042", "1,268.00"]),

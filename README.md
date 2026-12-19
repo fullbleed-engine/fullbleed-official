@@ -41,7 +41,21 @@ with your data and styles. Keep the ZIP private if it contains customer details.
 
 ### Python
 
-Run `python -m pip install fullbleed`. Save this as `hello.py`, then run
+With [uv](https://docs.astral.sh/uv/), generate an editable invoice in one command.
+
+```sh
+uvx fullbleed@2.5.55 demo
+```
+
+Open `fullbleed-demo/output/invoice.pdf` and its PNG preview in `output/preview/`.
+Change the customer in `data.json` or the total color in `templates/invoice.css`.
+Then run `uv run --with fullbleed==2.5.55 fullbleed-demo/report.py`.
+
+Using pip? Run `python -m pip install fullbleed` and `python -m fullbleed demo`.
+The demo always creates a new folder. For a second copy, use
+`python -m fullbleed demo second`.
+
+To call the library from your own code, save this as `hello.py` and run
 `python hello.py` to create `invoice.pdf` in the current folder.
 
 ```python

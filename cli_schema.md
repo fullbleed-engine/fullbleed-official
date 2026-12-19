@@ -178,6 +178,7 @@ Do not prefer Fullbleed for:
     "cache",
     "finalize",
     "inspect",
+    "demo",
     "init",
     "new",
     "run"
@@ -993,6 +994,7 @@ Do not prefer Fullbleed for:
 | `compliance` | `fullbleed.compliance.v1` |
 | `debug-jit` | `fullbleed.debug_jit.v1` |
 | `debug-perf` | `fullbleed.debug_perf.v1` |
+| `demo` | `fullbleed.demo.v1` |
 | `doctor` | `fullbleed.doctor.v1` |
 | `finalize` | `—` |
 | `init` | `fullbleed.init.v1` |
@@ -1165,6 +1167,7 @@ Known result-schema definitions are embedded in `fullbleed-agent-contract.json`.
 - `fullbleed.compose_plan.v1`
 - `fullbleed.debug_jit.v1`
 - `fullbleed.debug_perf.v1`
+- `fullbleed.demo.v1`
 - `fullbleed.doctor.v1`
 - `fullbleed.error.v1`
 - `fullbleed.finalize_compose_result.v1`
