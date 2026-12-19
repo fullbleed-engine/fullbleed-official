@@ -6807,6 +6807,7 @@ impl StyleResolver {
         }
 
         resolve_pending_vars(&mut computed);
+        resolve_overflow_axes(&mut computed);
         self.resolve_font_face_aliases(&mut computed);
         resolve_font_size_adjust_scale(&mut computed, self.font_registry.as_deref());
         if element.is_root {
@@ -7244,6 +7245,7 @@ impl StyleResolver {
         resolve_pending_line_height_var(&mut computed, self.viewport);
         resolve_computed_line_height(&mut computed, self.viewport);
         resolve_pending_vars(&mut computed);
+        resolve_overflow_axes(&mut computed);
         self.resolve_font_face_aliases(&mut computed);
         resolve_font_size_adjust_scale(&mut computed, self.font_registry.as_deref());
         resolve_font_relative_lengths(&mut computed, self.font_registry.as_deref());
@@ -14880,22 +14882,29 @@ fn clear_custom_property_delta_value(delta: &mut StyleDelta, name: &str) {
     delta.custom_font_stacks.remove(name);
 }
 
-fn combine_overflow_modes(x: OverflowMode, y: OverflowMode) -> OverflowMode {
-    // Static PDF output cannot expose scrollbars, so any clipped or scrollable axis clips paint.
-    if matches!(x, OverflowMode::Hidden) || matches!(y, OverflowMode::Hidden) {
-        OverflowMode::Hidden
-    } else if matches!(x, OverflowMode::Clip) || matches!(y, OverflowMode::Clip) {
-        OverflowMode::Clip
-    } else {
-        OverflowMode::Visible
-    }
+fn resolve_overflow_axes(style: &mut ComputedStyle) {
+    use OverflowMode::{Clip, Hidden, Visible};
+
+    // In CSS Overflow 3, a scrollable axis turns visible into auto and
+    // clip into hidden on its partner. Resolve only after the cascade so a
+    // later declaration or revert-layer can still recover the specified pair.
+    // Static pages represent all three scrollable values as Hidden.
+    style.overflow = match (style.overflow_x, style.overflow_y) {
+        (Hidden, _) | (_, Hidden) => {
+            style.overflow_x = Hidden;
+            style.overflow_y = Hidden;
+            Hidden
+        }
+        (Clip, _) | (_, Clip) => Clip,
+        (Visible, Visible) => Visible,
+    };
 }
 
 fn parse_overflow_mode_str(raw: &str) -> Option<OverflowMode> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "visible" => Some(OverflowMode::Visible),
         "clip" => Some(OverflowMode::Clip),
-        "hidden" | "scroll" | "auto" => Some(OverflowMode::Hidden),
+        "hidden" | "scroll" | "auto" | "overlay" => Some(OverflowMode::Hidden),
         _ => None,
     }
 }
@@ -18387,14 +18396,11 @@ fn apply_delta(
     if let Some(shrink) = delta.flex_shrink {
         computed.flex_shrink = shrink.max(0.0);
     }
-    let mut overflow_changed = false;
     if let Some(overflow_x) = delta.overflow_x {
         computed.overflow_x = overflow_x;
-        overflow_changed = true;
     }
     if let Some(overflow_y) = delta.overflow_y {
         computed.overflow_y = overflow_y;
-        overflow_changed = true;
     }
     let vertical_writing_mode = is_vertical_writing_mode(computed.writing_mode);
     if let Some(overflow_inline) = delta.overflow_inline {
@@ -18403,7 +18409,6 @@ fn apply_delta(
         } else {
             computed.overflow_x = overflow_inline;
         }
-        overflow_changed = true;
     }
     if let Some(overflow_block) = delta.overflow_block {
         if vertical_writing_mode {
@@ -18411,10 +18416,6 @@ fn apply_delta(
         } else {
             computed.overflow_y = overflow_block;
         }
-        overflow_changed = true;
-    }
-    if overflow_changed {
-        computed.overflow = combine_overflow_modes(computed.overflow_x, computed.overflow_y);
     }
     if let Some(value) = delta.overflow_clip_margin {
         computed.overflow_clip_margin = match value {
@@ -18854,14 +18855,11 @@ fn apply_revert_layer_delta(
     if delta.isolation {
         computed.isolation = layer_base.isolation;
     }
-    let mut overflow_reverted = false;
     if delta.overflow_x {
         computed.overflow_x = layer_base.overflow_x;
-        overflow_reverted = true;
     }
     if delta.overflow_y {
         computed.overflow_y = layer_base.overflow_y;
-        overflow_reverted = true;
     }
     let vertical_writing_mode = is_vertical_writing_mode(computed.writing_mode);
     if delta.overflow_inline {
@@ -18870,7 +18868,6 @@ fn apply_revert_layer_delta(
         } else {
             computed.overflow_x = layer_base.overflow_x;
         }
-        overflow_reverted = true;
     }
     if delta.overflow_block {
         if vertical_writing_mode {
@@ -18878,10 +18875,6 @@ fn apply_revert_layer_delta(
         } else {
             computed.overflow_y = layer_base.overflow_y;
         }
-        overflow_reverted = true;
-    }
-    if overflow_reverted {
-        computed.overflow = combine_overflow_modes(computed.overflow_x, computed.overflow_y);
     }
     apply_revert_layer_insets(computed, &delta.inset, layer_base);
     apply_revert_layer_logical_insets(
@@ -37157,7 +37150,7 @@ mod tests {
         let reverted =
             resolver.compute_style(&element("p", None, &["item", "revert"]), &root, None, &[]);
         assert_eq!(reverted.overflow_x, OverflowMode::Hidden);
-        assert_eq!(reverted.overflow_y, OverflowMode::Visible);
+        assert_eq!(reverted.overflow_y, OverflowMode::Hidden);
         assert_eq!(reverted.overflow, OverflowMode::Hidden);
 
         let current_layer =
@@ -37168,7 +37161,7 @@ mod tests {
 
         let logical =
             resolver.compute_style(&element("p", None, &["item", "inline"]), &root, None, &[]);
-        assert_eq!(logical.overflow_x, OverflowMode::Visible);
+        assert_eq!(logical.overflow_x, OverflowMode::Hidden);
         assert_eq!(logical.overflow_y, OverflowMode::Hidden);
         assert_eq!(logical.overflow, OverflowMode::Hidden);
 
@@ -38762,6 +38755,59 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn overflow_pair_is_resolved_after_the_cascade() {
+        use OverflowMode::{Clip, Hidden, Visible};
+
+        let cases = [
+            (".x { overflow: visible auto }", Hidden, Hidden),
+            (".x { overflow: scroll clip }", Hidden, Hidden),
+            (".x { overflow: clip hidden }", Hidden, Hidden),
+            (".x { overflow-x: overlay }", Hidden, Hidden),
+            (".x { overflow: clip visible }", Clip, Visible),
+            (
+                ".x { writing-mode: vertical-rl; overflow-inline: clip }",
+                Visible,
+                Clip,
+            ),
+            (
+                ".x { overflow: hidden visible } .x { overflow-x: clip }",
+                Clip,
+                Visible,
+            ),
+            (
+                ".x { overflow-y: auto } .x { overflow-y: visible }",
+                Visible,
+                Visible,
+            ),
+            (
+                "@layer a { .x { overflow: hidden visible } } @layer b { .x { overflow: clip hidden; overflow-y: revert-layer } }",
+                Clip,
+                Visible,
+            ),
+        ];
+        for (css, x, y) in cases {
+            let resolver = StyleResolver::new(css);
+            let root = resolver.default_style();
+            let style = resolver.compute_style(&element("div", None, &["x"]), &root, None, &[]);
+            assert_eq!((style.overflow_x, style.overflow_y), (x, y), "{css}");
+        }
+    }
+
+    #[test]
+    fn generated_boxes_resolve_both_overflow_axes() {
+        let resolver =
+            StyleResolver::new("div::before { content: 'x'; display: block; overflow-y: auto }");
+        let info = element("div", None, &[]);
+        let style = resolver.compute_style(&info, &resolver.default_style(), None, &[]);
+        let before = resolver
+            .compute_pseudo_style(&info, &style, &[], PseudoTarget::Before)
+            .unwrap();
+        assert_eq!(before.overflow_x, OverflowMode::Hidden);
+        assert_eq!(before.overflow_y, OverflowMode::Hidden);
+        assert_eq!(before.overflow, OverflowMode::Hidden);
     }
 
     #[test]

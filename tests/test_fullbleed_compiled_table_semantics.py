@@ -111,3 +111,22 @@ def test_installed_runtime_advertises_compiled_table_relationships():
     features = fullbleed.build_features()
     assert features["explicit_table_headers"] is True
     assert features["logical_table_pagination"] is True
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("raw, expected", [
+    ("1001", 1000),
+    ("9" * 40, 1000),
+    (" +3items", 3),
+])
+def test_html_spans_use_the_resolved_table_grid_in_tags(raw, expected, compiled):
+    html = f"""<table><tbody>
+        <tr><th scope="col" colspan="{raw}">Items</th><th>Price</th></tr>
+        <tr><td rowspan="0">Group</td><td>A</td></tr>
+        <tr><td>B</td></tr>
+    </tbody></table>"""
+    engine = fullbleed.PdfEngine(pdf_profile="tagged", document_lang="en-US")
+    css = CSS + "table { table-layout: fixed; border-spacing: 0; } th,td { padding: 0; }"
+    pdf = engine.compile_pdf(html, css).render_pdf() if compiled else engine.render_pdf(html, css)
+    assert re.findall(rb"/ColSpan (\d+)", pdf) == [str(expected).encode()]
+    assert b"/RowSpan 2" in pdf
