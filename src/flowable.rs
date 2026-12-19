@@ -2277,6 +2277,11 @@ pub trait Flowable: FlowableClone + Send + Sync {
         None
     }
 
+    /// A plain text run whose inline axis advances down the page.
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        None
+    }
+
     /// Splitting out a styled initial does not create a word-break opportunity
     /// before the following text. Transparent inline wrappers preserve this.
     fn is_inline_first_letter(&self) -> bool {
@@ -3162,6 +3167,7 @@ pub struct TextStyle {
     pub hyphenate_character: Option<String>,
     pub writing_mode: crate::style::WritingModeMode,
     pub text_orientation: crate::style::TextOrientationMode,
+    pub text_combine_upright: crate::style::TextCombineUpright,
     pub letter_spacing: Pt,
     pub word_spacing: Pt,
     pub tab_size: TabSizeSpec,
@@ -3225,6 +3231,7 @@ impl Default for TextStyle {
             hyphenate_character: None,
             writing_mode: crate::style::WritingModeMode::HorizontalTb,
             text_orientation: crate::style::TextOrientationMode::Mixed,
+            text_combine_upright: crate::style::TextCombineUpright::None,
             letter_spacing: Pt::ZERO,
             word_spacing: Pt::ZERO,
             tab_size: TabSizeSpec::initial(),
@@ -6970,6 +6977,13 @@ fn apply_first_line_text_transform(text: &str, mode: TextTransformMode) -> Strin
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VerticalRun {
+    Upright,
+    Sideways,
+    Combined,
+}
+
 #[derive(Debug, Clone)]
 pub struct Paragraph {
     text: String,
@@ -7734,17 +7748,49 @@ impl Paragraph {
         }
     }
 
-    fn vertical_orientation_runs(&self, text: &str) -> Vec<(bool, String)> {
-        let mut runs: Vec<(bool, String)> = Vec::new();
-        for ch in text.chars() {
-            let upright = self.vertical_char_is_upright(ch);
-            if let Some((run_upright, run)) = runs.last_mut() {
-                if *run_upright == upright {
+    fn vertical_orientation_runs(&self, text: &str) -> Vec<(VerticalRun, String)> {
+        use crate::style::{TextCombineUpright, WritingModeMode};
+        let combine = match self.style.writing_mode {
+            WritingModeMode::VerticalRl | WritingModeMode::VerticalLr => {
+                self.style.text_combine_upright
+            }
+            _ => TextCombineUpright::None,
+        };
+        if combine == TextCombineUpright::All && !text.is_empty() {
+            return vec![(VerticalRun::Combined, text.to_owned())];
+        }
+        let mut runs: Vec<(VerticalRun, String)> = Vec::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            let kind = if self.vertical_char_is_upright(ch) {
+                VerticalRun::Upright
+            } else {
+                VerticalRun::Sideways
+            };
+            let mut push = |ch| {
+                if let Some((_, run)) = runs.last_mut().filter(|(previous, _)| *previous == kind) {
                     run.push(ch);
+                } else {
+                    runs.push((kind, String::from(ch)));
+                }
+            };
+            if let TextCombineUpright::Digits(limit) = combine {
+                if ch.is_ascii_digit() {
+                    // Consume the entire sequence. Never combine a short
+                    // prefix of a longer number.
+                    let mut digits = String::from(ch);
+                    while let Some(next) = chars.next_if(char::is_ascii_digit) {
+                        digits.push(next);
+                    }
+                    if digits.len() <= usize::from(limit) {
+                        runs.push((VerticalRun::Combined, digits));
+                    } else {
+                        digits.chars().for_each(push);
+                    }
                     continue;
                 }
             }
-            runs.push((upright, ch.to_string()));
+            push(ch);
         }
         runs
     }
@@ -7812,10 +7858,12 @@ impl Paragraph {
     }
 
     fn vertical_column_inline_advance(&self, column: &str) -> Pt {
-        self.vertical_orientation_runs(column).into_iter().fold(
-            Pt::ZERO,
-            |total, (upright, run)| {
-                if upright {
+        self.vertical_orientation_runs(column)
+            .into_iter()
+            .fold(Pt::ZERO, |total, (kind, run)| {
+                if kind == VerticalRun::Combined {
+                    total + self.style.font_size
+                } else if kind == VerticalRun::Upright {
                     total
                         + run.chars().fold(Pt::ZERO, |advance, ch| {
                             advance + self.vertical_upright_advance(ch)
@@ -7823,8 +7871,7 @@ impl Paragraph {
                 } else {
                     total + self.measure_text_width(&run)
                 }
-            },
-        )
+            })
     }
 
     fn vertical_size(&self, avail_height: Pt) -> Size {
@@ -8417,8 +8464,26 @@ impl Paragraph {
                 x + column_offset
             };
             let mut cursor_y = y;
-            for (upright, run) in self.vertical_orientation_runs(column) {
-                if upright {
+            for (kind, run) in self.vertical_orientation_runs(column) {
+                if kind == VerticalRun::Combined {
+                    // Keep the complete horizontal run searchable. The
+                    // composition occupies one em along the vertical axis.
+                    let em = self.style.font_size;
+                    let width = self.measure_text_width(&run);
+                    let (ascent, descent) =
+                        text_font_extents(&self.style, self.font_registry.as_deref());
+                    let origin_x = column_x + (advance - width.min(em)).mul_ratio(1, 2);
+                    let origin_y = cursor_y + (ascent - descent - em).mul_ratio(1, 2);
+                    canvas.save_state();
+                    canvas.translate(origin_x, origin_y);
+                    if width > em && width > Pt::ZERO {
+                        canvas.scale(em.to_f32() / width.to_f32(), 1.0);
+                    }
+                    self.draw_text_shadows_for_line(canvas, Pt::ZERO, Pt::ZERO, &run, width);
+                    self.draw_text_with_fallbacks(canvas, Pt::ZERO, Pt::ZERO, &run);
+                    canvas.restore_state();
+                    cursor_y += em;
+                } else if kind == VerticalRun::Upright {
                     for ch in run.chars() {
                         let glyph = ch.to_string();
                         let glyph_width = self.measure_text_width(&glyph);
@@ -9428,6 +9493,18 @@ fn split_word_by_hard_hyphen(
 }
 
 impl Flowable for Paragraph {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        use crate::style::WritingModeMode::*;
+        match self.style.writing_mode {
+            mode @ (VerticalRl | VerticalLr)
+                if !self.text.contains('\n') && self.style.direction == DirectionMode::Ltr =>
+            {
+                Some(mode)
+            }
+            _ => None,
+        }
+    }
+
     fn inline_text_run_id(&self) -> Option<usize> {
         self.inline_text_run
             .as_ref()
@@ -10725,6 +10802,10 @@ impl CssLineBoxFlowable {
 }
 
 impl Flowable for CssLineBoxFlowable {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        self.child.vertical_inline_mode()
+    }
+
     fn draw_inline_reading_boundary(&self, canvas: &mut Canvas) {
         self.child.draw_inline_reading_boundary(canvas);
     }
@@ -19952,6 +20033,7 @@ struct InlineItemLayout {
     idx: usize,
     bidi_child: Option<Box<dyn Flowable>>,
     x_off: Pt,
+    y_off: Pt,
     size: Size,
     valign: VerticalAlign,
     baseline: Option<Pt>,
@@ -20457,7 +20539,73 @@ impl InlineBlockLayoutFlowable {
         Some((Box::new(first), Box::new(second)))
     }
 
+    // Adjacent vertical text runs that fit one column share its center
+    // line. Style changes must not move the next glyph to a horizontal
+    // neighbor or advance by the entire container height.
+    fn vertical_inline_column(&self, avail_width: Pt) -> Option<InlineLayoutCache> {
+        if self.children.len() < 2 || self.gap != Pt::ZERO {
+            return None;
+        }
+        let mode = self.children[0].0.vertical_inline_mode()?;
+        let mut items = Vec::with_capacity(self.children.len());
+        let mut height = Pt::ZERO;
+        let mut width = Pt::ZERO;
+        for (idx, (child, _)) in self.children.iter().enumerate() {
+            if child.vertical_inline_mode() != Some(mode) || child.out_of_flow() {
+                return None;
+            }
+            let size = child.wrap(avail_width, huge_pt());
+            width = width.max(size.width);
+            items.push(InlineItemLayout {
+                idx,
+                bidi_child: None,
+                x_off: Pt::ZERO,
+                y_off: height,
+                size,
+                valign: VerticalAlign::Top,
+                baseline: None,
+                inline_ascent: None,
+                x_height: None,
+                font_extents: None,
+            });
+            height += size.height;
+        }
+        if self.forced_line_height.is_some_and(|limit| height > limit) {
+            return None;
+        }
+        let left = if mode == crate::style::WritingModeMode::VerticalRl {
+            (avail_width - width).max(Pt::ZERO)
+        } else {
+            Pt::ZERO
+        };
+        for item in &mut items {
+            item.x_off = left + (width - item.size.width).mul_ratio(1, 2);
+        }
+        Some(InlineLayoutCache {
+            avail_width_milli: avail_width.to_milli_i64(),
+            max_width: width,
+            total_height: height,
+            lines: vec![InlineLineLayout {
+                clearance_before: Pt::ZERO,
+                line_height: height,
+                alignment_height: height,
+                baseline: None,
+                parent_font_ascent: Pt::ZERO,
+                parent_font_descent: Pt::ZERO,
+                items,
+                reading_boundaries: Vec::new(),
+                reading_break_after: false,
+                source_end: self.children.len(),
+            }],
+            leading_float: None,
+            bidi_context: None,
+        })
+    }
+
     fn compute_layout(&self, avail_width: Pt) -> InlineLayoutCache {
+        if let Some(column) = self.vertical_inline_column(avail_width) {
+            return column;
+        }
         let mut max_width = Pt::ZERO;
         let mut total_height = Pt::ZERO;
         let mut lines: Vec<InlineLineLayout> = Vec::new();
@@ -20982,6 +21130,7 @@ impl InlineBlockLayoutFlowable {
                 idx,
                 bidi_child: None,
                 x_off,
+                y_off: Pt::ZERO,
                 size,
                 valign: *valign,
                 baseline: if valign.baseline_shift().is_some() {
@@ -21115,6 +21264,7 @@ impl InlineBlockLayoutFlowable {
                 idx,
                 bidi_child: None,
                 x_off,
+                y_off: Pt::ZERO,
                 size: Size {
                     width: Pt::ZERO,
                     height: Pt::ZERO,
@@ -21230,6 +21380,13 @@ fn draw_inline_child_with_compiled_parent_width(
 }
 
 impl Flowable for InlineBlockLayoutFlowable {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        match self.children.as_slice() {
+            [(child, _)] => child.vertical_inline_mode(),
+            _ => None,
+        }
+    }
+
     fn needs_anonymous_paragraph(&self) -> bool {
         self.children
             .iter()
@@ -21540,7 +21697,7 @@ impl Flowable for InlineBlockLayoutFlowable {
                     self.children[idx].0.draw_inline_reading_boundary(canvas);
                     continue;
                 };
-                let y_off = Self::item_y_offset(line, item);
+                let y_off = item.y_off + Self::item_y_offset(line, item);
                 let (child, _) = &self.children[item.idx];
                 let child = item.bidi_child.as_deref().unwrap_or(child.as_ref());
                 let decoration_shift = line
@@ -41939,6 +42096,10 @@ impl MetaFlowable {
 }
 
 impl Flowable for MetaFlowable {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        self.child.vertical_inline_mode()
+    }
+
     fn draw_inline_reading_boundary(&self, canvas: &mut Canvas) {
         if let Some(effect) = self.inline_opacity {
             canvas.begin_inline_opacity(effect);

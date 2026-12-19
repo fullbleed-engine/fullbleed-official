@@ -309,6 +309,30 @@ This coverage does not establish support for every decoration, transformed
 descendant, fixed binding slot or font without registered outlines. The
 published wheel's coverage remains the one recorded above.
 
+### Numbers inside vertical text on the development branch
+
+For a date or chapter number in a vertical line, wrap the number in a span.
+
+```html
+<div class="chapter">第<span>12</span>章</div>
+```
+
+```css
+.chapter { writing-mode: vertical-rl; text-orientation: upright }
+.chapter span { text-combine-upright: digits 2 }
+```
+
+Register a font that covers the text. In this example both digits sit on
+one horizontal baseline and together advance by one em down the column.
+Use `digits` for a limit of two or specify a limit from two through four.
+A longer sequence stays uncombined. Use `all` to combine a short run such
+as `AB`. In horizontal writing these values leave the text unchanged.
+
+The [vertical composition tests](../tests/test_fullbleed_vertical_composition.py)
+cover upright runs and simple styled spans that fit one column in
+`vertical-rl` or `vertical-lr`. Combinations across separate elements,
+mixed directions and wrapping across columns are outside this coverage.
+
 ## Known Gaps (Active Backlog)
 
 These are known, tracked gaps for final parity push:
