@@ -6,7 +6,7 @@
 
 **Generate PDFs from HTML/CSS in Python, Rust, JavaScript, and C#. MIT licensed.**
 
-Build invoices, reports, statements, and variable-data print jobs with a deterministic Rust engine. Use the native Rust API, the Python package, or the optional JavaScript and .NET integrations. The Python wheel includes the engine, fonts, and CLI with no required third-party Python packages or system PDF stack. The JavaScript package includes the WebAssembly engine and fonts for Node.js and browser workers; the .NET package includes native libraries for in-process rendering.
+Build invoices, reports, statements, and variable-data print jobs with a deterministic Rust engine. The Python wheel bundles the CLI, fonts and engine. It requires no third-party Python packages, browser or system PDF stack.
 
 [Try your own document](https://docs.fullbleed.dev/playground/) · [Documentation](https://docs.fullbleed.dev/) · [Examples](https://docs.fullbleed.dev/examples/) · [PyPI](https://pypi.org/project/fullbleed/) · [crates.io](https://crates.io/crates/fullbleed) · [npm](https://www.npmjs.com/package/fullbleed) · [Release notes](https://github.com/fullbleed-engine/fullbleed-official/releases) · [MIT license](https://github.com/fullbleed-engine/fullbleed-official/blob/v2.6.0a14/LICENSE)
 
@@ -17,7 +17,7 @@ Build invoices, reports, statements, and variable-data print jobs with a determi
 
 Open either preview for the PDF or [explore the HTML/CSS, data and fonts](https://docs.fullbleed.dev/examples/).
 
-**[Make your own invoice](https://docs.fullbleed.dev/invoice-generator/)** in your browser. Edit line items and tax, then download the PDF, save editable JSON or get the complete Node.js project. No sign-in or invoice upload.
+**[Make your own invoice](https://docs.fullbleed.dev/invoice-generator/)** in your browser. Change a line item or tax rate, then download the PDF or take the design, fonts and data into [Python](#python) or [Node.js](#nodejs). No sign-in or invoice upload.
 
 [Compare both designs in HTML/CSS and Python components](https://docs.fullbleed.dev/guides/showcase-authoring/), with matching page output and runnable source. The component versions use the opt-in 2.6 alpha.
 
@@ -31,6 +31,7 @@ Open either preview for the PDF or [explore the HTML/CSS, data and fonts](https:
 | Browser JavaScript | `npm install fullbleed` | [PDF components and JSX](https://docs.fullbleed.dev/guides/javascript-components/) · [React starter](https://docs.fullbleed.dev/guides/react-pdf/) · [HTML/CSS starter](https://docs.fullbleed.dev/guides/browser-pdf/) |
 | C# / .NET | `dotnet add package FullBleed.DotNet` | [C# components and styles](https://docs.fullbleed.dev/guides/csharp-components/) · [NuGet quickstart](https://docs.fullbleed.dev/getting-started/dotnet/) |
 
+The JavaScript package bundles the WebAssembly engine and fonts for Node.js and browser workers.
 The language packages release independently. The [Node quickstart](https://docs.fullbleed.dev/getting-started/node/),
 [browser guide](https://docs.fullbleed.dev/guides/browser-pdf/) and
 [C# quickstart](https://docs.fullbleed.dev/getting-started/dotnet/) record the
@@ -59,17 +60,24 @@ If the output needs work, [report a rendering problem](https://github.com/fullbl
 
 ### Python
 
-Python 3.10–3.15 on Windows, macOS, or Linux:
+**Keep the design you edited.** Choose **Download Python project** in the
+[invoice generator](https://docs.fullbleed.dev/invoice-generator/#run-the-same-template-in-python).
+Extract the ZIP and open `fullbleed-invoice-python` in a fresh Python 3.10–3.15 environment.
 
 ```bash
-python -m pip install fullbleed
+python -m pip install -r requirements.txt
+python render.py
 ```
 
-To reuse the invoice you made above, choose **Save JSON** in the generator.
-Run `python -m fullbleed new local invoice my-invoice`, replace `my-invoice/data.json` with your saved file and run `python my-invoice/report.py`.
-The Python starter uses its own layout and writes `my-invoice/output/invoice.pdf`.
+Open `output/invoice.pdf` or its `output/invoice-1.png` preview. Edit `data.json`
+for the next customer or `invoice.css` for your brand, then rerun `python render.py`.
+Keep the ZIP private because it contains your data. Review the result because the
+browser and Python builds can position text slightly differently.
 
-For a minimal example, save this as `hello.py` and run `python hello.py`.
+For US Letter, [use the saved JSON with the Letter starter](https://docs.fullbleed.dev/invoice-generator/#use-the-same-data-in-python).
+
+**Start with your own HTML.** Run `python -m pip install fullbleed` on Windows,
+macOS or Linux. Save this as `hello.py` and run `python hello.py`.
 
 ```python
 from pathlib import Path
