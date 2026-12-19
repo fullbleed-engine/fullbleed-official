@@ -13244,6 +13244,32 @@ mod tests {
     }
 
     #[test]
+    fn empty_running_element_updates_named_strings_and_replaces_previous_paint() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let document = engine
+            .render_to_document(
+                "<h2 data-title='Alpha'>First</h2><p>Introduction</p>\
+                 <h2 data-title='Beta'></h2><p>Body</p><p class='next'>More</p>",
+                "@page { size: 240pt 160pt; margin: 32pt 0; \
+                         @top-left { content: string(section, last); } \
+                         @top-right { content: element(head, last); } } \
+                 * { margin: 0; padding: 0; } \
+                 h2 { position: running(head); string-set: section attr(data-title); \
+                      width: 84pt; font: 10pt/16pt Helvetica; } \
+                 .next { break-before: page; }",
+            )
+            .expect("render an empty running heading");
+        assert_eq!(document.pages.len(), 2);
+        for page in &document.pages {
+            assert!(page_contains_text(page, "Beta"));
+            assert!(!page_contains_text(page, "Alpha"));
+            assert!(!page.commands.iter().any(|command| matches!(command,
+                Command::DrawForm { resource_id, .. } if resource_id.starts_with("css-running-")
+            )));
+        }
+    }
+
+    #[test]
     fn named_string_start_carries_attribute_value_to_following_pages() {
         let engine = FullBleed::builder().build().expect("engine");
         let document = engine

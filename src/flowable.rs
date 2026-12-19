@@ -41970,23 +41970,28 @@ impl Flowable for RunningElementFlowable {
             .filter(|width| *width > Pt::ZERO)
             .unwrap_or(avail_width)
             .max(Pt::ZERO);
-        if width <= Pt::ZERO {
-            return;
-        }
-        let measured = self.child.wrap(width, huge_pt());
-        let height = measured.height.max(Pt::ZERO);
-        if height <= Pt::ZERO {
-            return;
-        }
-        let mut surface = Canvas::new(Size { width, height });
-        self.child
-            .draw(&mut surface, Pt::ZERO, Pt::ZERO, width, height);
-        let document = surface.finish();
-        let commands = document
-            .pages
-            .first()
-            .map(|page| page.commands.clone())
-            .unwrap_or_default();
+        let height = if width > Pt::ZERO {
+            self.child.wrap(width, huge_pt()).height.max(Pt::ZERO)
+        } else {
+            Pt::ZERO
+        };
+        // An empty heading still replaces the previous running element and
+        // assigns its named strings. Keep its dimensions for margin layout
+        // without recording paint for an empty surface.
+        let commands = if height > Pt::ZERO {
+            let mut surface = Canvas::new(Size { width, height });
+            self.child
+                .draw(&mut surface, Pt::ZERO, Pt::ZERO, width, height);
+            surface
+                .finish()
+                .pages
+                .into_iter()
+                .next()
+                .map(|page| page.commands)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let resource_id = crate::running_layout::form_id(&self.name, width, height, &commands);
         canvas.define_form(resource_id.clone(), width, height, commands);
         canvas.meta(
