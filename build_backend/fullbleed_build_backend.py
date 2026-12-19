@@ -942,6 +942,8 @@ def _sdist_files() -> list[Path]:
             "build.rs",
             "pyproject.toml",
             "tools/generate_base14_metrics.py",
+            "README.md",
+            "docs/registry/rust.md",
             str(project.get("readme", "README.md")),
             *project.get("license-files", []),
         )

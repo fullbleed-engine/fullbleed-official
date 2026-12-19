@@ -243,6 +243,12 @@ jobs:
       - name: Smoke-test installed wheel
         run: python tools/smoke_installed_package.py --expected-version "${{ env.FULLBLEED_CI_VERSION }}" --json
 
+      - name: Run the Python and Rust package examples
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install --only-binary=:all: pypdf==6.19.0
+          python -I tools/smoke_registry_examples.py
+
       - name: Verify reported font, alignment, and table regressions
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_reported_font_and_table_regressions.py -q -ra --basetemp target/reported-feedback --junitxml target/reported-feedback/results.xml
 
