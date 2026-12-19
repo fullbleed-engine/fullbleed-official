@@ -32,6 +32,8 @@ jobs:
         run: python tools/check_release_metadata.py --expected-version "${{ env.FULLBLEED_CI_VERSION }}" --json
       - name: Check generated component typing contracts
         run: python tools/generate_component_stubs.py --check
+      - name: Test PyPI storage and partial release checks
+        run: python -m unittest tools.pypi_upload_tests -v
 
   print-profile-preflight:
     uses: ./.github/workflows/pdfvt-release-gate.yml
