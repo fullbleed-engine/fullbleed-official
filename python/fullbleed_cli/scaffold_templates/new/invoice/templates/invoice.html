@@ -2,36 +2,53 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>Invoice</title>
+    <title>Invoice ${invoice_number}</title>
 </head>
 <body>
-    <header class="invoice-header">
-        <div class="company-info">
-            <h1>${company_name}</h1>
+    <header>
+        <div class="brand">
+            <strong>${company_name}</strong>
             <p>${company_address}</p>
         </div>
-        <div class="invoice-info">
-            <h2>INVOICE</h2>
-            <p>Invoice #: ${invoice_number}</p>
-            <p>Date: ${invoice_date}</p>
-            <p>Due: ${due_date}</p>
+        <div class="masthead">
+            <div>
+                <h1>Invoice</h1>
+                <p class="reference">${invoice_number}</p>
+            </div>
+            <svg width="276" height="136" viewBox="0 0 276 136" aria-hidden="true">
+                <rect width="276" height="136" fill="#e2efe7"/>
+                <circle cx="198" cy="57" r="37" fill="#f4b448"/>
+                <path d="M0 74L34 54L62 70L104 42L148 67L164 63L211 85L252 55L276 67V136H0Z"
+                      fill="#88b198"/>
+                <path d="M0 95L48 82L79 88L128 72L177 96L224 76L276 86V136H0Z" fill="#367566"/>
+                <path d="M0 105Q45 87 123 112T276 91V136H0Z" fill="#143e36"/>
+                <path d="M44 9L48 25L63 29L48 33L44 49L40 33L25 29L40 25Z" fill="#143e36"/>
+            </svg>
         </div>
     </header>
-    
-    <section class="billing">
-        <div class="bill-to">
-            <strong>Bill To:</strong>
-            <p>${customer_name}</p>
+
+    <section class="details">
+        <div class="customer">
+            <p class="label">BILL TO</p>
+            <strong>${customer_name}</strong>
             <p>${customer_address}</p>
         </div>
+        <div>
+            <p class="label">ISSUED</p>
+            <p>${invoice_date}</p>
+        </div>
+        <div>
+            <p class="label">DUE</p>
+            <p>${due_date}</p>
+        </div>
     </section>
-    
-    <table class="line-items">
+
+    <table>
         <thead>
             <tr>
                 <th>Description</th>
                 <th class="number">Qty</th>
-                <th class="number">Unit Price (${currency})</th>
+                <th class="number">Unit price (${currency})</th>
                 <th class="number">Amount (${currency})</th>
             </tr>
         </thead>
@@ -40,15 +57,18 @@
         </tbody>
     </table>
     <section class="closing">
-        <div class="totals">
-            <p>Subtotal: ${currency} ${subtotal}</p>
-            <p>Tax (${tax_percent}%): ${currency} ${tax}</p>
-            <p class="total-amount">Total: ${currency} ${total}</p>
+        <div class="settlement">
+            <div class="terms">
+                <p class="label">PAYMENT</p>
+                <p>${payment_note}</p>
+            </div>
+            <div class="totals">
+                <p>Subtotal: ${currency} ${subtotal}</p>
+                <p>Tax (${tax_percent}%): ${currency} ${tax}</p>
+                <p class="total-amount">Total: ${currency} ${total}</p>
+            </div>
         </div>
-        <footer>
-            <p>${payment_note}</p>
-            <p>Thank you for your business!</p>
-        </footer>
+        <footer>Thank you for your business!</footer>
     </section>
 </body>
 </html>

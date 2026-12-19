@@ -140,6 +140,7 @@ SCHEMA_REGISTRY = {
     "inspect:pdf": "fullbleed.inspect_pdf.v1",
     "inspect:templates": "fullbleed.inspect_templates.v1",
     "inspect:pdf-batch": "fullbleed.inspect_pdf_batch.v1",
+    "demo": "fullbleed.demo.v1",
     "init": "fullbleed.init.v1",
     "new": "fullbleed.new_template.v1",
     "new:local": "fullbleed.new_template.v1",
@@ -344,6 +345,19 @@ SCHEMA_DEFS = {
             "ok": {"type": "boolean"},
             "pages": {"type": "array"},
             "metrics": {"type": "object"},
+        },
+    },
+    "fullbleed.demo.v1": {
+        "type": "object",
+        "required": ["schema", "ok", "target_path", "pdf_path", "preview_paths", "artifacts", "next_actions"],
+        "properties": {
+            "schema": {"const": "fullbleed.demo.v1"},
+            "ok": {"const": True},
+            "target_path": {"type": "string"},
+            "pdf_path": {"type": "string"},
+            "preview_paths": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "artifacts": {"type": "array"},
+            "next_actions": {"type": "array"},
         },
     },
     "fullbleed.init.v1": {
@@ -4066,6 +4080,12 @@ def _build_parser():
     # ===== Project scaffolding commands =====
     from . import scaffold as scaffold_module
     
+    p_demo = sub.add_parser("demo", help="Generate an editable invoice, PDF and PNG preview")
+    p_demo.add_argument("path", nargs="?", default="fullbleed-demo",
+                        help="New project directory (default: fullbleed-demo)")
+    p_demo.add_argument("--json", action="store_true")
+    p_demo.set_defaults(func=scaffold_module.cmd_demo)
+
     p_init = sub.add_parser("init", help="Initialize a new fullbleed project")
     p_init.add_argument("path", nargs="?", default=".", help="Directory to initialize (default: current)")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing files")
