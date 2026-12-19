@@ -241,17 +241,36 @@ struct PdfResources {
 
 impl PdfResources {
     fn bind_generated_type3_fonts(&mut self) {
-        let mut sources: HashMap<String, Option<(String, Arc<Vec<u8>>)>> = HashMap::new();
+        if !self
+            .fonts
+            .values()
+            .any(|f| f.generated_type3 && f.embedded_font.is_none())
+        {
+            return;
+        }
+        struct Source {
+            name: String,
+            data: Arc<Vec<u8>>,
+            subset: Option<HashMap<u16, u16>>,
+        }
+        let mut sources: HashMap<String, Option<Source>> = HashMap::new();
         for font in self.fonts.values().filter(|font| !font.generated_type3) {
             let (Some(name), Some(data)) = (&font.raster_font_name, &font.embedded_font) else {
                 continue;
             };
-            let source = sources
-                .entry(font.font_name.clone())
-                .or_insert_with(|| Some((name.clone(), data.clone())));
+            let source = sources.entry(font.font_name.clone()).or_insert_with(|| {
+                Some(Source {
+                    name: name.clone(),
+                    data: data.clone(),
+                    subset: match &font.code_to_gid {
+                        PdfCodeToGlyphMap::Mapped(map) => Some(map.clone()),
+                        _ => None,
+                    },
+                })
+            });
             if source
                 .as_ref()
-                .is_some_and(|(existing, _)| existing != name)
+                .is_some_and(|existing| &existing.name != name)
             {
                 // A logical name cannot identify one of multiple different programs.
                 *source = None;
@@ -259,9 +278,20 @@ impl PdfResources {
         }
         for font in self.fonts.values_mut() {
             if font.generated_type3 && font.embedded_font.is_none() {
-                if let Some(Some((name, data))) = sources.get(&font.font_name) {
-                    font.raster_font_name = Some(name.clone());
-                    font.embedded_font = Some(data.clone());
+                if let Some(Some(source)) = sources.get(&font.font_name) {
+                    font.raster_font_name = Some(source.name.clone());
+                    font.embedded_font = Some(source.data.clone());
+                    // Generated /gXXXX names carry original glyph IDs. For
+                    // a compact CFF subset those are source character codes,
+                    // not indices into the embedded program. Apply its map
+                    // once when binding a generated font to its source.
+                    if let (Some(map), PdfCodeToGlyphMap::Table(codes)) =
+                        (&source.subset, &mut font.code_to_gid)
+                    {
+                        for code in codes.iter_mut().filter(|code| **code != 0) {
+                            *code = map.get(code).copied().unwrap_or(0);
+                        }
+                    }
                 }
             }
         }
