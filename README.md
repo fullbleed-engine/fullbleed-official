@@ -4,11 +4,13 @@
 [![PyPI Downloads](https://img.shields.io/pypi/dm/fullbleed)](https://pypistats.org/packages/fullbleed)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**Generate PDFs from HTML/CSS in Python, Rust, JavaScript, and C#. MIT licensed.**
+**Generate PDFs from HTML and CSS in Python, Rust, JavaScript and C#.**
 
-Build invoices, reports, statements, and variable-data print jobs with a deterministic Rust engine. Use the native Rust API, the Python package, or the optional JavaScript and .NET integrations. The Python wheel includes the engine, fonts, and CLI with no required third-party Python packages or system PDF stack. The JavaScript package includes the WebAssembly engine and fonts for Node.js and browser workers; the .NET package includes native libraries for in-process rendering.
+Make an invoice, a report or a print run with Fullbleed's MIT-licensed Rust
+engine. The Python wheel bundles the engine, fonts and CLI, with no browser,
+system PDF stack or third-party Python packages required.
 
-[Try the PDF playground](https://docs.fullbleed.dev/playground/) · [Documentation](https://docs.fullbleed.dev/) · [Examples](https://docs.fullbleed.dev/examples/) · [PyPI](https://pypi.org/project/fullbleed/) · [crates.io](https://crates.io/crates/fullbleed) · [npm](https://www.npmjs.com/package/fullbleed) · [Release notes](https://github.com/fullbleed-engine/fullbleed-official/releases) · [MIT license](https://github.com/fullbleed-engine/fullbleed-official/blob/v2.5.52/LICENSE)
+[Try your HTML](https://docs.fullbleed.dev/playground/) · [Create an invoice](https://docs.fullbleed.dev/invoice-generator/) · [Make a thermal receipt](https://docs.fullbleed.dev/receipt-generator/) · [Documentation](https://docs.fullbleed.dev/) · [Release notes](https://github.com/fullbleed-engine/fullbleed-official/releases)
 
 <p>
   <a href="https://docs.fullbleed.dev/assets/showcase/invoice.pdf"><img src="https://docs.fullbleed.dev/assets/showcase/invoice-1.png" width="48%" alt="Northstar Studio invoice rendered by Fullbleed, with serif typography and forest-green tables"></a>
@@ -18,6 +20,19 @@ Build invoices, reports, statements, and variable-data print jobs with a determi
 Actual Fullbleed output. Open either preview for its PDF, or [explore the designed examples with HTML/CSS, data, and font setup](https://docs.fullbleed.dev/examples/).
 
 [Compare both designs in HTML/CSS and Python components](https://docs.fullbleed.dev/guides/showcase-authoring/), with matching page output and a runnable source download (opt-in component alpha).
+
+## Generate an editable invoice in one command
+
+With [uv](https://docs.astral.sh/uv/) installed, try the Python CLI.
+
+```sh
+uvx fullbleed@2.5.55 demo
+```
+
+Open `fullbleed-demo/output/invoice.pdf`. The folder also contains a PNG
+preview, editable JSON, HTML and CSS templates, and a Python script. After
+an edit, run `uv run --with fullbleed==2.5.55 fullbleed-demo/report.py`.
+For pip, see [Your first PDF](#your-first-pdf).
 
 ## Choose your language
 
@@ -47,17 +62,23 @@ The Python package provides the complete CLI, including compiled variable-data j
 
 ## Your first PDF
 
-Start in the [HTML/CSS playground](https://docs.fullbleed.dev/playground/) to edit a designed invoice or report and download a real PDF. It runs locally in your browser with no account or document upload. You can also use the [Python notebook in Colab](https://colab.research.google.com/github/fullbleed-engine/fullbleed-official/blob/master/examples/notebooks/first_invoice.ipynb), or start with a local script:
-
 ### Python
 
-Python 3.10–3.14 on Windows, macOS, or Linux:
+With Python 3.10–3.14 on Windows, macOS or Linux, install the package and
+generate an invoice.
 
-```bash
+```sh
 python -m pip install fullbleed
+python -m fullbleed demo
 ```
 
-Save this as `hello.py`, then run `python hello.py`:
+Open `fullbleed-demo/output/invoice.pdf` or its preview in `output/preview/`.
+Change the customer in `data.json` or the total color in `templates/invoice.css`,
+then run `python fullbleed-demo/report.py`. To keep another independent copy,
+run `python -m fullbleed demo second`. The demo requires a new directory.
+
+Prefer a notebook? [Open the Python invoice in Colab](https://colab.research.google.com/github/fullbleed-engine/fullbleed-official/blob/master/examples/notebooks/first_invoice.ipynb).
+For a small example in your own app, save this as `hello.py` and run `python hello.py`.
 
 ```python
 from pathlib import Path
@@ -367,7 +388,7 @@ python -m pip install fullbleed
 From a local wheel:
 
 ```bash
-python -m pip install C:\path\to\fullbleed-2.5.54-cp310-abi3-win_amd64.whl
+python -m pip install C:\path\to\fullbleed-2.5.55-cp310-abi3-win_amd64.whl
 ```
 
 From a source checkout with Rust installed, no Python build package is needed:

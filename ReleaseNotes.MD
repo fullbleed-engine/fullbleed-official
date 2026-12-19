@@ -1,3 +1,28 @@
+# Fullbleed Release Notes - 2.5.55
+
+## A first PDF in one command
+
+Run `uvx fullbleed@2.5.55 demo` with uv or `python -m fullbleed demo` with
+the installed Python package. Open `fullbleed-demo/output/invoice.pdf`.
+The new project includes the saved PDF, a PNG preview, sample data, HTML
+and CSS templates and a Python script to render your edits.
+
+The command creates a new directory and refuses existing paths. Specify a
+different name with `fullbleed demo second`. Use `fullbleed demo --json`
+for the file paths or `fullbleed --schema demo` to inspect the result format.
+The existing `fullbleed new invoice` command still creates files without
+rendering. Both use the refreshed invoice design with an inline illustration,
+item rows, a total panel and page numbers.
+
+## Text layout
+
+The 2.5 engine keeps fractional word advances together on a line when
+wrapping and painting inline text. This can shift glyph positions and change
+PDF bytes. Check saved outputs if your layout depends on precise word spacing.
+
+See the [release checks](docs/release/2.5.55-runbook.md) for the installation,
+starter, layout and independent CSS comparison procedures.
+
 # Fullbleed Release Notes - 2.5.54
 
 **Text that copies cleanly.** When a registered font lacks a bold face, the

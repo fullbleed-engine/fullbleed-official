@@ -8,7 +8,7 @@
   "customer_address": "48 Cedar Lane, Portland, OR 97214",
   "currency": "USD",
   "tax_rate": "0",
-  "payment_note": "Payment due within 14 days. Please include FB-1042 as your payment reference.",
+  "payment_note": "Payment is due within 14 days. Include the invoice number as your reference.",
   "items": [
     {"description": "Design workshop", "quantity": "2", "unit_price": "425.00"},
     {"description": "Layout and production", "quantity": "3", "unit_price": "125.00"},
