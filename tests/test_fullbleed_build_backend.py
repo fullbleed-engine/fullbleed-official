@@ -256,6 +256,15 @@ def test_cyclonedx_sbom_is_deterministic_and_covers_optional_build_graph(
     assert dependencies["pkg:cargo/subsetter@0.2.6"] == {"pkg:cargo/rustc-hash@2.1.5"}
 
 
+def test_python_distribution_uses_the_python_quickstart(backend) -> None:
+    project = backend._load_pyproject()["project"]
+    assert project["readme"] == "docs/registry/python.md"
+    headers, body = backend._metadata_bytes().decode("utf-8").split("\n\n", 1)
+    assert body == (REPO_ROOT / project["readme"]).read_text(encoding="utf-8")
+    for label in ("Quickstart", "Examples", "Changelog", "Funding"):
+        assert f"Project-URL: {label}, {project['urls'][label]}" in headers.splitlines()
+
+
 def test_api_compatibility_extra_has_no_third_party_requirements(backend) -> None:
     metadata = backend._metadata_bytes().decode("utf-8")
     headers = metadata.split("\n\n", 1)[0].splitlines()
@@ -298,6 +307,7 @@ def test_python_and_sdist_file_sets_preserve_assets_without_build_caches(
         "crates/fullbleed_audit_contract/specs/fullbleed.audit_registry.v1.yaml"
         in sdist_files
     )
+    assert {"README.md", "docs/registry/python.md", "docs/registry/rust.md"} <= sdist_files
     assert "src/jpeg_native.rs" in sdist_files
     assert "docs/specs/fullbleed.a11y.verify.v1.schema.json" in sdist_files
     assert not any("/__pycache__/" in f"/{name}/" for name in sdist_files)
