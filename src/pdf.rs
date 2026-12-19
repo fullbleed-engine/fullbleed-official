@@ -10180,6 +10180,49 @@ fn synthetic_bold_ratio_millionths(stroke_width: Pt, font_size: Pt) -> u32 {
     ((stroke.saturating_mul(1_000_000) + size / 2) / size).clamp(0, i128::from(u32::MAX)) as u32
 }
 
+pub(crate) fn synthetic_glyph_paint_bounds(
+    registry: &FontRegistry,
+    name: &str,
+    gid: u16,
+    stroke_width: Pt,
+    font_size: Pt,
+) -> Option<[f64; 4]> {
+    if gid == 0 {
+        return None;
+    }
+    let outline = registry.glyph_outline_for_id(name, gid)?;
+    let bbox = glyph_ink_bounds(
+        &outline,
+        synthetic_bold_ratio_millionths(stroke_width, font_size),
+    );
+    Some(bbox.map(serialized_real))
+}
+
+pub(crate) fn type3_glyph_paint_bounds(
+    registry: &FontRegistry,
+    name: &str,
+    gid: u16,
+) -> Option<[f64; 4]> {
+    if gid == 0 {
+        return None;
+    }
+    let outline = registry.glyph_outline_for_id(name, gid)?;
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    glyph_outline_program_observed(&outline, 0, GlyphBounds::Ink, |x, y| {
+        let (x, y) = (serialized_real(x), serialized_real(y));
+        bounds[0] = bounds[0].min(x);
+        bounds[1] = bounds[1].min(y);
+        bounds[2] = bounds[2].max(x);
+        bounds[3] = bounds[3].max(y);
+    });
+    bounds[0].is_finite().then_some(bounds)
+}
+
 fn type3_glyph_program(
     outline: &RegisteredGlyphOutline,
     synthetic_bold_millionths: u32,
@@ -10209,7 +10252,6 @@ fn glyph_outline_program(
     )
 }
 
-#[cfg(test)]
 fn glyph_ink_bounds(outline: &RegisteredGlyphOutline, synthetic_bold_millionths: u32) -> [f32; 4] {
     glyph_outline_program_observed(
         outline,
@@ -10222,7 +10264,6 @@ fn glyph_ink_bounds(outline: &RegisteredGlyphOutline, synthetic_bold_millionths:
 
 enum GlyphBounds {
     Clip,
-    #[cfg(test)]
     Ink,
 }
 
@@ -10320,7 +10361,6 @@ fn glyph_outline_program_observed(
     // Only the page-margin check needs to measure individual joins.
     let (padding, join_radius) = match bounds {
         GlyphBounds::Clip => (radius * f32::from(GLYPH_MITER_LIMIT), 0.0),
-        #[cfg(test)]
         GlyphBounds::Ink => (radius, f64::from(radius)),
     };
     let mut joins = GlyphJoins {
@@ -10430,6 +10470,14 @@ fn glyph_outline_program_observed(
     program.push_str(&path);
     program.push_str(if stroke_width > 0.0 { "B\n" } else { "f\n" });
     (program, bbox, width)
+}
+
+pub(crate) fn serialized_real(value: f32) -> f64 {
+    // Use the serialization itself, including saturation and decimal rounding.
+    // Only the opt-in paint checker pays for this conversion.
+    fmt(value)
+        .parse()
+        .expect("PDF real formatter emits a finite decimal")
 }
 
 fn fmt(value: f32) -> String {
