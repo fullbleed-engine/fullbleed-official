@@ -4,6 +4,14 @@ First-party, local MCP tools for Fullbleed PDF Engine. The server lets agents di
 
 <!-- mcp-name: io.github.fullbleed-engine/fullbleed-mcp -->
 
+## Try an invoice in your editor
+
+[Set up VS Code, Codex or Claude Code](https://docs.fullbleed.dev/guides/ai-agents/#editor-setup)
+with a local server scoped to an example folder. The
+[copyable invoice task](https://docs.fullbleed.dev/guides/ai-agents/#invoice-in-chat)
+uses a bundled font, keeps the original, and checks the new PDF before you open it.
+The first launch downloads the pinned engine and adapter with `uvx`.
+
 ## Install and run
 
 ```text

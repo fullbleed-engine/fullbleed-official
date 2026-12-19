@@ -51,6 +51,10 @@ Open `fullbleed-demo/output/invoice.pdf` and its PNG preview in `output/preview/
 Change the customer in `data.json` or the total color in `templates/invoice.css`.
 Then run `uv run --with fullbleed==2.5.55 fullbleed-demo/report.py`.
 
+Using [VS Code, Codex or Claude Code](https://docs.fullbleed.dev/guides/ai-agents/#editor-setup)?
+Try the same invoice in chat. Restyle a copy, retrieve the PDF and PNG, and
+check the result for page overflow and missing glyphs.
+
 Using pip? Run `python -m pip install fullbleed` and `python -m fullbleed demo`.
 The demo always creates a new folder. For a second copy, use
 `python -m fullbleed demo second`.
