@@ -6,6 +6,8 @@ This folder documents the Fullbleed stack at three layers:
 2. Python API surface (`import fullbleed`)
 3. CLI surface (`fullbleed ...`)
 
+[Open the full usage guide](usage.md) for installation, CLI commands, Python examples and batch workflows.
+
 ## Version scope
 
 These docs target the current repository source layout. For the published release, use the [documentation site](https://docs.fullbleed.dev/) or the documentation at the matching Git tag. Agent-facing commands, schemas, capabilities, and profiles are generated from the installed runtime; use `fullbleed agent-contract --format json` as the source of truth.
