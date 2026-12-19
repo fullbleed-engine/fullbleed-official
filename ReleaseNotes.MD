@@ -1,3 +1,29 @@
+# Fullbleed Release Notes - 2.5.56
+
+## Checking bold headings for overflow
+
+The invoice demo could fail `verify --fail-on overflow` even with its title
+fully on the page. For registered TrueType outlines, the check now measures
+the glyphs in the run and accounts for synthetic bold and transforms. A
+hidden copy used for text extraction no longer expands the visible bounds.
+
+To check the sample from a fresh working directory, install Fullbleed 2.5.56
+and run
+
+```sh
+python -m fullbleed demo
+python -m fullbleed --json verify --html fullbleed-demo/output/invoice.html --css fullbleed-demo/templates/invoice.css --asset "@inter" --fail-on overflow --fail-on missing-glyphs
+```
+
+## A receipt in Python and Rust
+
+The [Python quickstart](docs/registry/python.md) prints a receipt from HTML
+and CSS or a reusable Python component. The [Rust quickstart](docs/registry/rust.md)
+writes the same receipt from a standalone Cargo application. The quickstarts
+are also the package descriptions on PyPI and crates.io.
+
+See the [release checks](docs/release/2.5.56-runbook.md).
+
 # Fullbleed Release Notes - 2.5.55
 
 ## A first PDF in one command

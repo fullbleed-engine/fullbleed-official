@@ -146,7 +146,7 @@ jobs:
           expected = {
               ".cargo_vcs_info.json", "Cargo.toml", "Cargo.toml.orig", "Cargo.lock",
               "build.rs", "README.md", "LICENSE", "COPYRIGHT", "LICENSING.md",
-              "THIRD_PARTY_LICENSES.md",
+              "THIRD_PARTY_LICENSES.md", "docs/registry/rust.md",
           }
           tracked_source = subprocess.check_output(
               ["git", "ls-files", "-z", "--", "src/"], text=True, encoding="utf-8"

@@ -1,7 +1,7 @@
 name: CI
 
 env:
-  FULLBLEED_CI_VERSION: "2.5.55"
+  FULLBLEED_CI_VERSION: "2.5.56"
   RUST_MIN_STACK: "4194304"
 
 on:
@@ -192,6 +192,10 @@ jobs:
 
       - name: Install independent PDF test tools
         run: python -m pip install pypdf==6.19.0 pypdfium2==5.14.0 fonttools==4.65.0 pillow==12.3.0
+
+      - name: Run the Python and Rust package examples
+        if: runner.os == 'Linux'
+        run: python -I tools/smoke_registry_examples.py
 
       - name: Verify reported grid, font, and invoice regressions
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_grid_column_spans.py tests/test_fullbleed_reported_font_and_table_regressions.py -q -ra --basetemp target/reported-feedback --junitxml target/reported-feedback/results.xml
