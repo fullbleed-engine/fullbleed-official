@@ -5011,6 +5011,30 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     m10,
                     m11,
                 } => {
+                    // draw_registered_text_run_browser_fallback also records
+                    // logical text for non-PDF consumers. A mapped Type 3
+                    // glyph already supplies the text to a PDF reader.
+                    if current_text_rendering_mode == 0
+                        && page_text
+                        && self.options.unicode_support
+                        && self.options.shape_text
+                        && matches!(
+                            self.options.pdf_profile,
+                            PdfProfile::None
+                                | PdfProfile::Tagged
+                                | PdfProfile::PdfUa1
+                                | PdfProfile::PdfUa2
+                        )
+                        && compiled_flow_overrides
+                            .get(next_override)
+                            .is_none_or(|slot| slot.command > command_index + 3)
+                    {
+                        emitted_paired_text = self.map_cff_fallback_pair(
+                            &current_font_name,
+                            current_font_size,
+                            &commands[command_index..],
+                        )?;
+                    }
                     let mut pen_x = *x;
                     let mut pen_y = page_height - *y;
                     for (index, glyph_id) in glyph_ids.iter().copied().enumerate() {
@@ -6019,6 +6043,95 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         );
         self.record_doc_font_usage(&logical_name);
         Ok(())
+    }
+
+    /// Record the original character on each Type 3 code instead of
+    /// painting the invisible text a second time. Only consume an exact
+    /// CFF fallback pair. Standalone runs and substitutions stay independent.
+    fn map_cff_fallback_pair(
+        &mut self,
+        name: &str,
+        size: Pt,
+        commands: &[Command],
+    ) -> io::Result<bool> {
+        let [
+            Command::DrawGlyphRun {
+                x,
+                y,
+                glyph_ids,
+                advances,
+                m00: 1.0,
+                m01: 0.0,
+                m10: 0.0,
+                m11: 1.0,
+            },
+            Command::SaveState,
+            Command::SetTextRenderingMode(3),
+            Command::DrawString { x: tx, y: ty, text },
+            Command::RestoreState,
+            ..,
+        ] = commands
+        else {
+            return Ok(false);
+        };
+        if glyph_ids.is_empty()
+            || advances.len() != glyph_ids.len()
+            || *y != *ty + size
+            || (tx != x && *tx != crate::flowable::browser_registered_text_paint_x(*x))
+        {
+            return Ok(false);
+        }
+        let logical_name = self.canonical_font_name(name);
+        let Some(registry) = self.registry else {
+            return Ok(false);
+        };
+        if !registry.is_opentype_cff(&logical_name)
+            || uses_win_ansi(registry, &self.options, &logical_name)
+        {
+            return Ok(false);
+        }
+        let text = crate::text_shape::decode_shape_options(text).1;
+        let mut chars = text.chars();
+        let mut mapping = BTreeMap::new();
+        for (&gid, &advance) in glyph_ids.iter().zip(advances) {
+            let Some(ch) = chars.next() else {
+                return Ok(false);
+            };
+            if gid == 0
+                || registry.map_glyph_id_for_char(&logical_name, ch) != gid
+                || advance
+                    != (
+                        size.mul_ratio(i32::from(registry.glyph_advance(&logical_name, gid)), 1000),
+                        Pt::ZERO,
+                    )
+                || registry.glyph_outline_for_id(&logical_name, gid).is_none()
+                || mapping.insert(gid, ch).is_some_and(|prior| prior != ch)
+            {
+                return Ok(false);
+            }
+        }
+        if chars.next().is_some() {
+            return Ok(false);
+        }
+        // write_type3_font uses the embedded source font's glyph map
+        // to build its single-byte ToUnicode CMap. Keep that subset intact.
+        self.ensure_font(&logical_name)?;
+        let key = self.font_key(&logical_name);
+        let Some(source) = self.fonts.get_mut(&key) else {
+            return Ok(false);
+        };
+        if mapping.iter().any(|(id, ch)| {
+            source
+                .glyph_map
+                .get(id)
+                .is_some_and(|prior| !prior.chars().eq(std::iter::once(*ch)))
+        }) {
+            return Ok(false);
+        }
+        for (id, ch) in mapping {
+            source.glyph_map.entry(id).or_insert_with(|| ch.to_string());
+        }
+        Ok(true)
     }
 
     /// Return the index of the final paint command represented by this

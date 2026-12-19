@@ -1,5 +1,6 @@
 """Independent PDF checks for the reduced cases in issues #157–160."""
 from io import BytesIO
+from importlib.resources import files
 
 import fullbleed
 from fontTools.fontBuilder import FontBuilder
@@ -14,13 +15,13 @@ import pypdfium2 as pdfium
 import pytest
 
 
-def _font(path, *, upm=1000, cff=False, cid=False, weight=400):
+def _font(path, *, upm=1000, cff=False, cid=False, weight=400, character="H"):
     """Make original, license-free outlines with known dimensions."""
     builder = FontBuilder(upm, isTTF=not cff)
     space, letter = ("cid00001", "cid00002") if cid else ("space", "H")
     order = [".notdef", space, letter]
     builder.setupGlyphOrder(order)
-    builder.setupCharacterMap({32: space, 72: letter})
+    builder.setupCharacterMap({32: space, ord(character): letter})
     advance = round(upm * 0.8)
     glyphs = {}
     for name in order:
@@ -87,6 +88,52 @@ def _inspect(data):
             bitmap.close()
             text.close()
             page.close()
+
+
+@pytest.mark.parametrize("cid", [False, True])
+@pytest.mark.parametrize("vertical", [False, True])
+def test_cff_fallback_maps_each_visible_glyph_once(tmp_path, cid, vertical):
+    # Keep both fonts local. Only the generated CFF face covers the ideograph.
+    primary = files("fullbleed_assets").joinpath("fonts/NotoSans-Regular.ttf")
+    fallback = _font(tmp_path / "sample.otf", cff=True, cid=cid, character="章")
+    engine = fullbleed.PdfEngine(font_files=[str(primary), str(fallback)])
+    css = """
+        @page { size: 200px 280px; margin: 0 }
+        * { margin: 0 }
+        body { font: 24px/32px "Noto Sans", "Feedback Sans" }
+    """
+    html, expected = "<div>章章</div>", "章章"
+    if vertical:
+        css += """
+            div { writing-mode: vertical-rl; text-orientation: upright;
+                  width: 120px; height: 200px }
+            span { text-combine-upright: digits 2 }
+        """
+        html, expected = "<div>章<span>12</span>章</div>", "章12章"
+    pdf = _render(engine, html, css, "direct")
+    assert pdf == _render(engine, html, css, "compiled")
+    page = PdfReader(BytesIO(pdf)).pages[0]
+    fonts = [ref.get_object() for ref in page["/Resources"]["/Font"].values()]
+    outlines = [font for font in fonts if font["/Subtype"] == "/Type3"]
+    assert outlines and all("/ToUnicode" in font for font in outlines)
+    assert "".join(page.extract_text().split()) == expected
+    text, _, preview, _ = _inspect(pdf)
+    assert "".join(text.split()) == expected
+    file = tmp_path / "fallback.pdf"
+    file.write_bytes(pdf)
+    [raster] = engine.render_finalized_pdf_image_pages(str(file), 144)
+    replay = Image.open(BytesIO(bytes(raster)))
+
+    # Each generated outline is a solid bar. The compact CFF subset
+    # renumbers its glyph from 2 to 1. Looking up 2 again loses both bars.
+    def box(image):
+        return image.convert("L").point(lambda p: 255 if p < 160 else 0).getbbox()
+
+    expected_ink = box(preview)
+    assert expected_ink is not None
+    actual_ink = box(replay)
+    assert actual_ink is not None
+    assert max(abs(a - b) for a, b in zip(expected_ink, actual_ink)) <= 2
 
 
 @pytest.mark.parametrize("mode", ["direct", "compiled"])
