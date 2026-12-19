@@ -65,3 +65,21 @@ def test_render_time_svg_text_trace_uses_the_same_page_basis_as_paint(style: str
     assert blocks[0]["x"] == pytest.approx(51.0, abs=0.01)
     assert blocks[0]["y"] == pytest.approx(51.0, abs=0.01)
     assert blocks[0]["h"] == pytest.approx(15.0, abs=0.01)
+
+
+def test_demo_page_with_inter_passes_overflow_and_glyph_checks(tmp_path, monkeypatch, capsys):
+    if not hasattr(fullbleed, "PdfEngine"):
+        pytest.skip("installed native engine required")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["--json", "demo"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+    font = Path(__file__).resolve().parents[1] / "python/fullbleed_assets/fonts/Inter-Variable.ttf"
+    assert cli.main([
+        "--json", "verify",
+        "--html", "fullbleed-demo/output/invoice.html",
+        "--css", "fullbleed-demo/templates/invoice.css",
+        "--asset", str(font), "--asset-kind", "font",
+        "--fail-on", "overflow", "--fail-on", "missing-glyphs",
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
