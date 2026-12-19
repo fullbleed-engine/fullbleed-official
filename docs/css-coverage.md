@@ -11,14 +11,23 @@ Source taxonomy: https://developer.mozilla.org/en-US/docs/Web/CSS
 ## Current retained full-corpus results
 
 Stable package verification and alpha source verification are separate results.
-Both use all 1,662 fixtures at pinned IronPress revision
+Both runs use all 1,662 fixtures at pinned IronPress revision
 `0d1e53b6d8174d0a5059a8696c24e62759381f6d`, with the original comparator,
 references and thresholds.
 
 | Version and tested input | PASS | FAIL | REFERENCE-DISPUTED | Comparison gate |
 | --- | ---: | ---: | ---: | --- |
-| Stable 2.5.34, published PyPI Linux wheel | 1,620 | 24 | 18 | Fails |
-| Alpha 2.6.0a11, source-built Linux wheel | 1,623 | 21 | 18 | Fails |
+| [Stable 2.5.54](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50374854554), published PyPI Linux wheel | 1,641 | 5 | 16 | Fails |
+| [Development source for #198](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50451179103), Linux wheel from commit `d88f178` | 1,642 | 4 | 16 | Fails |
+
+[Inspect the 21 open cases from the published wheel](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.54/fullbleed-2.5.54-css-review.zip)
+by extracting the ZIP and opening `review.html`. The
+[results and hashes](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.54/fullbleed-2.5.54-published-css-summary.json)
+and [complete archive](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.54/fullbleed-2.5.54-published-css-corpus.zip)
+cover the same PyPI wheel. [Issue #54](https://github.com/fullbleed-engine/fullbleed-official/issues/54)
+tracks subsequent source comparisons, including changes to cases with disputed references.
+
+## Earlier verification
 
 ### Stable published-wheel verification: 2.5.34
 
@@ -332,6 +341,25 @@ The [vertical composition tests](../tests/test_fullbleed_vertical_composition.py
 cover upright runs and simple styled spans that fit one column in
 `vertical-rl` or `vertical-lr`. Combinations across separate elements,
 mixed directions and wrapping across columns are outside this coverage.
+
+### Overflow and table spans on the development branch
+
+To crop only the horizontal edge of a box and allow content below it,
+use `overflow: clip visible`. With `overflow-x: hidden`, the other axis
+computes to `auto` under the [CSS overflow rules](https://www.w3.org/TR/css-overflow-3/#overflow-properties).
+Fullbleed clips both axes in the PDF and draws no scrollbars. For a frame
+with fixed height this can hide text. Leave the height automatic when a
+long report needs to continue onto another page.
+
+HTML `colspan` and `span` on columns and column groups stop at 1,000.
+An explicit positive `rowspan` stops at 65,534 or the end of the row group,
+whichever comes first. Use `rowspan="0"` to cover the remaining rows in
+the group. These [HTML limits](https://html.spec.whatwg.org/multipage/tables.html#processing-model-1)
+apply per attribute. A cell after a 1,000-column span still gets its own column.
+
+The [edge tests](../tests/test_fullbleed_overflow_axes.py) inspect pixels
+in direct and compiled PDFs. The [table tests](../tests/test_fullbleed_compiled_table_semantics.py)
+check the resolved spans in tagged output.
 
 ## Known Gaps (Active Backlog)
 

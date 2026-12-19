@@ -9033,6 +9033,26 @@ mod tests {
     }
 
     #[test]
+    fn html_table_spans_obey_attribute_limits_before_layout() {
+        for raw in [None, Some(""), Some("0"), Some("-3"), Some("+"), Some("x2")] {
+            assert_eq!(table_column_span(raw), 1, "{raw:?}");
+        }
+        assert_eq!(table_column_span(Some("\t+42cols")), 42);
+        assert_eq!(table_column_span(Some("999")), 999);
+        assert_eq!(table_column_span(Some("1000")), 1000);
+        assert_eq!(table_column_span(Some("1001")), 1000);
+        assert_eq!(table_column_span(Some(&"9".repeat(40))), 1000);
+
+        assert_eq!(table_row_span(None, 7), 1);
+        assert_eq!(table_row_span(Some("-2"), 7), 1);
+        assert_eq!(table_row_span(Some("0"), 7), 7);
+        assert_eq!(table_row_span(Some("3rows"), 7), 3);
+        assert_eq!(table_row_span(Some("9"), 7), 7);
+        assert_eq!(table_row_span(Some("65535"), 70000), 65534);
+        assert_eq!(table_row_span(Some(&"9".repeat(40)), 70000), 65534);
+    }
+
+    #[test]
     fn hidden_sibling_does_not_break_anonymous_table_cell_fixup() {
         let document = parse_html(
             "<html><body><div class='own'><span class='token'>A</span><span class='token'>B</span><img class='asset'></div></body></html>",
@@ -16522,6 +16542,35 @@ fn grid_item_order_slot(
     placement
 }
 
+// HTML table processing uses the leading integer, even for a value such
+// as "+2cols". Saturate before applying the span limits so long digit
+// strings have the same meaning on native and WebAssembly targets.
+fn table_span_number(raw: &str) -> Option<usize> {
+    let raw = raw.trim_ascii_start();
+    let digits = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+    let mut value = None;
+    for digit in digits.bytes().take_while(u8::is_ascii_digit) {
+        let n = value.unwrap_or(0usize);
+        value = Some(
+            n.saturating_mul(10)
+                .saturating_add(usize::from(digit - b'0')),
+        );
+    }
+    value.filter(|&n| n == 0 || !raw.starts_with('-'))
+}
+
+fn table_column_span(raw: Option<&str>) -> usize {
+    raw.and_then(table_span_number).unwrap_or(1).clamp(1, 1000)
+}
+
+fn table_row_span(raw: Option<&str>, remaining_group_rows: usize) -> usize {
+    match raw.and_then(table_span_number) {
+        Some(0) => remaining_group_rows,
+        Some(value) => value.min(65534).min(remaining_group_rows),
+        None => 1,
+    }
+}
+
 fn table_flowable(
     node: &NodeRef,
     style: &ComputedStyle,
@@ -16780,13 +16829,7 @@ fn table_flowable(
 
     fn span_attr(node: &NodeRef) -> usize {
         node.as_element()
-            .and_then(|el| {
-                el.attributes
-                    .borrow()
-                    .get("span")
-                    .and_then(|raw| raw.trim().parse::<usize>().ok())
-            })
-            .filter(|value| *value > 0)
+            .map(|el| table_column_span(el.attributes.borrow().get("span")))
             .unwrap_or(1)
     }
 
@@ -17395,13 +17438,7 @@ fn table_flowable(
             let cell_el = cell_child.as_element().expect("cell element");
             let tag = cell_el.name.local.as_ref();
             cell_count = cell_count.saturating_add(1);
-            let col_span = cell_el
-                .attributes
-                .borrow()
-                .get("colspan")
-                .and_then(|raw| raw.trim().parse::<usize>().ok())
-                .filter(|value| *value > 0)
-                .unwrap_or(1);
+            let col_span = table_column_span(cell_el.attributes.borrow().get("colspan"));
             while let Some(Some((spanning_cell, _))) = active_rowspans.get(logical_col) {
                 cells.push(
                     spanning_cell
@@ -17465,16 +17502,10 @@ fn table_flowable(
                 .saturating_sub(row_input.group_row_index)
                 .saturating_add(1)
                 .max(1);
-            let row_span = match cell_el
-                .attributes
-                .borrow()
-                .get("rowspan")
-                .and_then(|raw| raw.trim().parse::<usize>().ok())
-            {
-                Some(0) => remaining_group_rows,
-                Some(value) => value.max(1).min(remaining_group_rows),
-                None => 1,
-            };
+            let row_span = table_row_span(
+                cell_el.attributes.borrow().get("rowspan"),
+                remaining_group_rows,
+            );
 
             let mut cell_info = {
                 let t_info = StoryTimer::start(perf);
