@@ -4138,24 +4138,26 @@ pub(crate) fn css_page_name_id(name: &str) -> u64 {
     hash
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Declaration order here is the clockwise tree order of CSS Paged Media Level 3, section 3.1.
+/// It determines which margin box paints on top when boxes overlap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CssPageMarginBoxKind {
     TopLeftCorner,
     TopLeft,
     TopCenter,
     TopRight,
     TopRightCorner,
-    BottomLeftCorner,
-    BottomLeft,
-    BottomCenter,
-    BottomRight,
-    BottomRightCorner,
-    LeftTop,
-    LeftMiddle,
-    LeftBottom,
     RightTop,
     RightMiddle,
     RightBottom,
+    BottomRightCorner,
+    BottomRight,
+    BottomCenter,
+    BottomLeft,
+    BottomLeftCorner,
+    LeftBottom,
+    LeftMiddle,
+    LeftTop,
 }
 
 impl CssPageMarginBoxKind {
