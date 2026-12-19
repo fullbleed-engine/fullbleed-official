@@ -1,0 +1,44 @@
+# Recover a partial PyPI release
+
+The [2.5.56 build](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50538445199)
+produced 15 wheels and a source archive. PyPI reached the 10 GiB project limit
+after accepting the 12 Linux and macOS wheels. The three Windows wheels and
+source archive are also available from the [tagged release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.56).
+The [storage request](https://github.com/pypi/support/issues/13657) tracks the limit.
+
+## Check a partial upload
+
+Run this from the default branch with Python 3.10 or newer and Git. The
+destination directory must be new.
+
+```sh
+python tools/prepare_pypi_upload.py --tag v2.5.56 --commit 43206c53d7e582aad9389124999219e430b81dac --limit-gib 10 --dry-run --out recovered
+```
+
+The [manifest](2.5.56-python.json) records the annotated tag object,
+commit, original build run, sizes and SHA-256 digests from its verified
+`release-dists` artifact. The tool checks both PyPI indexes, verifies all
+published hashes and downloads only missing files from the GitHub release.
+A mismatch, a yanked file or an unexpected name stops the process. A complete
+release needs no upload. Never move a release tag to retry publication.
+
+## Use trusted publishing
+
+1. Open **Actions → Release → Run workflow** on `master`. Select
+   `resume_upload`, set `release_tag` and `release_commit` to the values above
+   and leave `publish_pypi` unchecked. Inspect the list and digests in the
+   `release-dists` artifact and confirm that the publish job was skipped.
+2. Check the project limit in PyPI settings. The workflow estimates usage
+   from public file sizes including yanked files. PyPI remains authoritative.
+   If PyPI has changed the project limit, set the GitHub Actions repository
+   variable `PYPI_PROJECT_LIMIT_GIB` to the confirmed whole GiB limit.
+   It defaults to 10. Leave room for the pending files.
+3. Repeat the same dispatch with `publish_pypi` checked. The workflow
+   repeats the checks using the current inventory. Only its separate
+   publishing job has the trusted publisher identity.
+4. Run the preview once more and confirm that it reports a complete set.
+   Check Windows installation with pip using the public index.
+
+For another partial version, add a reviewed manifest in the same directory
+from the original verified build before dispatching. Keep previous manifests
+unchanged. A release with no files on PyPI uses the normal release path.

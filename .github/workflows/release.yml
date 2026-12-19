@@ -9,6 +9,11 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      resume_upload:
+        description: "Recover missing files for a reviewed Python release. Leave publish_pypi off to preview."
+        type: boolean
+        required: false
+        default: false
       publish_pypi:
         description: "Publish the validated Python distributions to PyPI"
         required: true
@@ -39,6 +44,7 @@ jobs:
       release_ref: ${{ inputs.release_commit || github.sha }}
 
   validate:
+    if: ${{ !inputs.resume_upload }}
     needs: pdfvt-preflight
     name: Validate release metadata and source
     runs-on: ubuntu-latest
@@ -1132,11 +1138,72 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+      - name: Check out the workflow's storage check for rebuilds of older tags
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi && inputs.release_commit != ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: publication-check
+          sparse-checkout: tools/prepare_pypi_upload.py
+          sparse-checkout-cone-mode: false
+
+      - name: Check project storage before a new upload
+        if: github.event_name == 'push' || inputs.publish_pypi
+        env:
+          LIMIT_GIB: ${{ vars.PYPI_PROJECT_LIMIT_GIB || '10' }}
+          CHECK_ROOT: ${{ inputs.release_commit && 'publication-check' || '.' }}
+        run: python "$CHECK_ROOT/tools/prepare_pypi_upload.py" --limit-gib "$LIMIT_GIB" --dist dist
+
+  recover:
+    name: Check missing Python distributions
+    needs: pdfvt-preflight
+    if: github.event_name == 'workflow_dispatch' && inputs.resume_upload && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      pending: ${{ steps.stage.outputs.pending }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify the annotated tag, PyPI inventory and missing GitHub assets
+        id: stage
+        shell: bash
+        env:
+          TAG: ${{ inputs.release_tag }}
+          COMMIT: ${{ inputs.release_commit }}
+          PUBLISH: ${{ inputs.publish_pypi }}
+          LIMIT_GIB: ${{ vars.PYPI_PROJECT_LIMIT_GIB || '10' }}
+        run: |
+          set -euo pipefail
+          args=(--tag "$TAG" --commit "$COMMIT" --out recovered --limit-gib "$LIMIT_GIB")
+          if [[ "$PUBLISH" != true ]]; then args+=(--dry-run); fi
+          python tools/prepare_pypi_upload.py "${args[@]}"
+          if [[ -d recovered ]]; then echo "pending=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Retain only missing distributions
+        if: steps.stage.outputs.pending == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-dists
+          path: recovered/*
+          if-no-files-found: error
+          retention-days: 2
+
   publish-pypi:
     name: Publish PyPI distributions
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_pypi)
+    if: >-
+      !cancelled() && (
+        (needs.assemble.result == 'success' && !inputs.resume_upload &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+           (github.event_name == 'workflow_dispatch' && inputs.publish_pypi))) ||
+        (github.event_name == 'workflow_dispatch' && inputs.resume_upload && inputs.publish_pypi &&
+          needs.recover.result == 'success' && needs.recover.outputs.pending == 'true')
+      )
     needs:
       - assemble
+      - recover
     runs-on: ubuntu-latest
     environment: "pypi"
     permissions:
