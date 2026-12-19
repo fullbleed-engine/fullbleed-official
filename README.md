@@ -26,12 +26,12 @@ Actual Fullbleed output. Open either preview for its PDF, or [explore the design
 With [uv](https://docs.astral.sh/uv/) installed, try the Python CLI.
 
 ```sh
-uvx fullbleed@2.5.55 demo
+uvx fullbleed@2.5.56 demo
 ```
 
 Open `fullbleed-demo/output/invoice.pdf`. The folder also contains a PNG
 preview, editable JSON, HTML and CSS templates, and a Python script. After
-an edit, run `uv run --with fullbleed==2.5.55 fullbleed-demo/report.py`.
+an edit, run `uv run --with fullbleed==2.5.56 fullbleed-demo/report.py`.
 For pip, see [Your first PDF](#your-first-pdf).
 
 ## Choose your language
@@ -388,7 +388,7 @@ python -m pip install fullbleed
 From a local wheel:
 
 ```bash
-python -m pip install C:\path\to\fullbleed-2.5.55-cp310-abi3-win_amd64.whl
+python -m pip install C:\path\to\fullbleed-2.5.56-cp310-abi3-win_amd64.whl
 ```
 
 From a source checkout with Rust installed, no Python build package is needed:
