@@ -527,6 +527,17 @@ fn rect_from_bounds(bounds: Option<(f32, f32, f32, f32)>) -> Option<Rect> {
     })
 }
 
+fn include_corners(
+    bounds: &mut Option<(f32, f32, f32, f32)>,
+    transform: Transform,
+    [x0, y0, x1, y1]: [f32; 4],
+) {
+    for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+        let (tx, ty) = transform.apply(x, y);
+        union_bounds(bounds, (tx, ty, tx, ty));
+    }
+}
+
 fn commands_bbox(
     commands: &[Command],
     page_height: Pt,
@@ -538,13 +549,15 @@ fn commands_bbox(
     let mut stack = Vec::new();
     let mut font_name = "Helvetica".to_string();
     let mut font_size = Pt::from_f32(12.0);
+    let mut glyph_cache = HashMap::new();
+    let mut text_mode = 0;
 
     for cmd in commands {
         match cmd {
-            Command::SaveState => stack.push((transform, font_name.clone(), font_size)),
+            Command::SaveState => stack.push((transform, font_name.clone(), font_size, text_mode)),
             Command::RestoreState => {
                 if let Some(saved) = stack.pop() {
-                    (transform, font_name, font_size) = saved;
+                    (transform, font_name, font_size, text_mode) = saved;
                 }
             }
             Command::Translate(..)
@@ -556,7 +569,17 @@ fn commands_bbox(
             }
             Command::SetFontName(name) => font_name = name.clone(),
             Command::SetFontSize(size) => font_size = *size,
-            Command::SetTextRenderingMode(_) => {}
+            Command::SetTextRenderingMode(mode) => text_mode = *mode,
+            // Registered glyph paint can be paired with an invisible copy
+            // for text extraction. Only the visible run contributes ink.
+            Command::DrawString { .. }
+            | Command::DrawStringTransformed { .. }
+            | Command::DrawGlyphRun { .. }
+            | Command::DrawSyntheticBoldGlyphRun { .. }
+                if text_mode == 3 =>
+            {
+                continue;
+            }
             Command::MoveTo { x, y } => {
                 let (tx, ty) = transform.apply(x.to_f32(), y.to_f32());
                 path_points.push((tx, ty));
@@ -755,88 +778,108 @@ fn commands_bbox(
                 }
                 union_bounds(&mut bounds, (min_x, min_y, max_x, max_y));
             }
-            Command::DrawGlyphRun { x, y, advances, .. } => {
-                let mut pen_x = x.to_f32();
-                let mut pen_y = y.to_f32();
-                let mut min_x = pen_x;
-                let mut min_y = pen_y;
-                let mut max_x = pen_x;
-                let mut max_y = pen_y;
-                for (dx, dy) in advances {
-                    pen_x += dx.to_f32();
-                    pen_y += dy.to_f32();
-                    min_x = min_x.min(pen_x);
-                    min_y = min_y.min(pen_y);
-                    max_x = max_x.max(pen_x);
-                    max_y = max_y.max(pen_y);
-                }
-                let pad = font_size.to_f32().max(1.0);
-                let corners = [
-                    transform.apply(min_x - pad, min_y - pad),
-                    transform.apply(max_x + pad, min_y - pad),
-                    transform.apply(max_x + pad, max_y + pad),
-                    transform.apply(min_x - pad, max_y + pad),
-                ];
-                let mut bx0 = corners[0].0;
-                let mut by0 = corners[0].1;
-                let mut bx1 = corners[0].0;
-                let mut by1 = corners[0].1;
-                for (cx, cy) in &corners[1..] {
-                    bx0 = bx0.min(*cx);
-                    by0 = by0.min(*cy);
-                    bx1 = bx1.max(*cx);
-                    by1 = by1.max(*cy);
-                }
-                union_bounds(&mut bounds, (bx0, by0, bx1, by1));
-            }
-            Command::DrawSyntheticBoldGlyphRun {
+            Command::DrawGlyphRun {
                 x,
                 y,
+                glyph_ids,
                 advances,
-                offsets,
-                stroke_width,
+                ..
+            }
+            | Command::DrawSyntheticBoldGlyphRun {
+                x,
+                y,
+                glyph_ids,
+                advances,
                 ..
             } => {
-                let mut pen_x = x.to_f32();
-                let mut pen_y = y.to_f32();
-                let mut min_x = pen_x;
-                let mut min_y = pen_y;
-                let mut max_x = pen_x;
-                let mut max_y = pen_y;
-                for (index, (dx, dy)) in advances.iter().enumerate() {
-                    let (offset_x, offset_y) = offsets
-                        .get(index)
-                        .map(|(ox, oy)| (ox.to_f32(), oy.to_f32()))
-                        .unwrap_or((0.0, 0.0));
-                    min_x = min_x.min(pen_x + offset_x);
-                    min_y = min_y.min(pen_y + offset_y);
-                    max_x = max_x.max(pen_x + offset_x);
-                    max_y = max_y.max(pen_y + offset_y);
-                    pen_x += dx.to_f32();
-                    pen_y += dy.to_f32();
+                let mut pen_x = *x;
+                let mut pen_y = *y;
+                let (matrix, offsets, stroke) = match cmd {
+                    // Type 3 text matrices and advances use the PDF y axis.
+                    // Its font matrix and the page basis each reflect y.
+                    Command::DrawGlyphRun {
+                        m00, m01, m10, m11, ..
+                    } => (
+                        Transform::matrix(*m00, -*m01, -*m10, *m11, 0.0, 0.0),
+                        &[][..],
+                        None,
+                    ),
+                    Command::DrawSyntheticBoldGlyphRun {
+                        offsets,
+                        stroke_width,
+                        ..
+                    } => (
+                        Transform::identity(),
+                        offsets.as_slice(),
+                        Some(*stroke_width),
+                    ),
+                    _ => unreachable!(),
+                };
+                let registered = font_registry.and_then(|registry| {
+                    registry
+                        .compiled_font_index(&font_name)
+                        .map(|index| (registry, index))
+                });
+                if let Some((registry, index)) = registered {
+                    let scale = font_size.to_f32() / 1000.0;
+                    let geometry = matrix.mul(Transform::scale(scale, scale));
+                    let weight = stroke.map(|w| (w.to_milli_i64(), font_size.to_milli_i64()));
+                    // Use the PDF writer's outline bounds, including bold joins.
+                    // Spaces advance the pen but have no ink, and an advance
+                    // after the last glyph does not enlarge the painted area.
+                    for (i, &gid) in glyph_ids.iter().enumerate() {
+                        let ink =
+                            glyph_cache.entry((index, gid, weight)).or_insert_with(
+                                || match stroke {
+                                    Some(width) => crate::pdf::synthetic_glyph_paint_bounds(
+                                        registry, &font_name, gid, width, font_size,
+                                    ),
+                                    None => crate::pdf::type3_glyph_paint_bounds(
+                                        registry, &font_name, gid,
+                                    ),
+                                },
+                            );
+                        if let Some(rect) = *ink {
+                            let (ox, oy) = offsets.get(i).copied().unwrap_or((Pt::ZERO, Pt::ZERO));
+                            let origin =
+                                Transform::translate((pen_x + ox).to_f32(), (pen_y + oy).to_f32());
+                            include_corners(
+                                &mut bounds,
+                                transform.mul(origin).mul(geometry),
+                                rect.map(|v| v as f32),
+                            );
+                        }
+                        if let Some(&(dx, dy)) = advances.get(i) {
+                            pen_x = pen_x + dx;
+                            pen_y = if stroke.is_some() {
+                                pen_y + dy
+                            } else {
+                                pen_y - dy
+                            };
+                        }
+                    }
+                } else {
+                    // Without a registered face retain the conservative pen envelope.
+                    let pad =
+                        font_size.to_f32().max(1.0) + stroke.unwrap_or(Pt::ZERO).to_f32() * 0.5;
+                    let mut envelope = Some((x.to_f32(), y.to_f32(), x.to_f32(), y.to_f32()));
+                    for (i, &(dx, dy)) in advances.iter().enumerate() {
+                        let (ox, oy) = offsets.get(i).copied().unwrap_or((Pt::ZERO, Pt::ZERO));
+                        let x = (pen_x + ox).to_f32();
+                        let y = (pen_y + oy).to_f32();
+                        union_bounds(&mut envelope, (x, y, x, y));
+                        pen_x = pen_x + dx;
+                        pen_y = pen_y + dy;
+                    }
+                    let (px, py) = (pen_x.to_f32(), pen_y.to_f32());
+                    union_bounds(&mut envelope, (px, py, px, py));
+                    let (x0, y0, x1, y1) = envelope.unwrap();
+                    include_corners(
+                        &mut bounds,
+                        transform,
+                        [x0 - pad, y0 - pad, x1 + pad, y1 + pad],
+                    );
                 }
-                min_x = min_x.min(pen_x);
-                min_y = min_y.min(pen_y);
-                max_x = max_x.max(pen_x);
-                max_y = max_y.max(pen_y);
-                let pad = font_size.to_f32().max(1.0) + stroke_width.to_f32() * 0.5;
-                let corners = [
-                    transform.apply(min_x - pad, min_y - pad),
-                    transform.apply(max_x + pad, min_y - pad),
-                    transform.apply(max_x + pad, max_y + pad),
-                    transform.apply(min_x - pad, max_y + pad),
-                ];
-                let mut bx0 = corners[0].0;
-                let mut by0 = corners[0].1;
-                let mut bx1 = corners[0].0;
-                let mut by1 = corners[0].1;
-                for (cx, cy) in &corners[1..] {
-                    bx0 = bx0.min(*cx);
-                    by0 = by0.min(*cy);
-                    bx1 = bx1.max(*cx);
-                    by1 = by1.max(*cy);
-                }
-                union_bounds(&mut bounds, (bx0, by0, bx1, by1));
             }
             Command::Meta { key, value } => {
                 if key == "__fb_bbox" {
@@ -1157,6 +1200,99 @@ mod tests {
             )
             .unwrap(),
             (10.0, 110.0, 20.0, 20.0),
+        );
+    }
+
+    #[test]
+    fn invoice_heading_fits_but_an_off_page_heading_still_overflows() {
+        let engine = FullBleed::builder()
+            .register_font_file(crate::tests::repo_font_path("Inter-Variable.ttf"))
+            .build()
+            .unwrap();
+        for (left, outside) in [(0, false), (-60, true)] {
+            let css = format!(
+                "@page {{size:letter; margin:36pt}} body {{margin:0}} \
+                 h1 {{font:700 54pt/1.1 Inter; letter-spacing:-2pt; margin:0 0 0 {left}pt}}"
+            );
+            let document = engine.render_to_document("<h1>Invoice</h1>", &css).unwrap();
+            let commands = &document.pages[0].commands;
+            assert!(
+                commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, Command::DrawSyntheticBoldGlyphRun { .. }))
+            );
+            let bbox = commands_bbox(
+                commands,
+                document.page_size.height,
+                Some(&engine.font_registry),
+            )
+            .unwrap();
+            assert_eq!(bbox.x < Pt::ZERO, outside, "{bbox:?}");
+            assert!(bbox.y >= Pt::ZERO, "{bbox:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_glyph_bounds_follow_ink_not_pen_endpoints() {
+        let mut registry = FontRegistry::new();
+        let name = registry
+            .register_bytes(
+                std::fs::read(crate::tests::repo_font_path("Inter-Variable.ttf")).unwrap(),
+                None,
+            )
+            .unwrap();
+        let a = registry.map_glyph_id_for_char(&name, 'A');
+        let space = registry.map_glyph_id_for_char(&name, ' ');
+        let size = Pt::from_f32(40.0);
+        let height = Pt::from_f32(250.0);
+        let mut commands = vec![
+            Command::SetFontName(name),
+            Command::SetFontSize(size),
+            Command::DrawGlyphRun {
+                x: Pt::from_f32(30.0),
+                y: Pt::from_f32(70.0),
+                glyph_ids: vec![a, a, space],
+                advances: vec![
+                    (Pt::from_f32(50.0), Pt::from_f32(20.0)),
+                    (Pt::from_f32(140.0), Pt::ZERO),
+                    (size, Pt::ZERO),
+                ],
+                m00: 0.0,
+                m01: 1.0,
+                m10: -1.0,
+                m11: 0.0,
+            },
+        ];
+        // PDF's positive y points up. The second baseline is at (80, 50).
+        let bounds = commands_bbox(&commands, height, Some(&registry)).unwrap();
+        assert!((0.0..3.0).contains(&bounds.x.to_f32()), "{bounds:?}");
+        assert!((20.0..25.0).contains(&bounds.y.to_f32()), "{bounds:?}");
+        assert!(
+            (79.0..81.0).contains(&(bounds.x + bounds.width).to_f32()),
+            "{bounds:?}"
+        );
+        assert!(
+            (68.0..71.0).contains(&(bounds.y + bounds.height).to_f32()),
+            "{bounds:?}"
+        );
+        assert!(commands_bbox(&commands, height, None).unwrap().width > bounds.width);
+
+        commands.pop();
+        commands.push(Command::DrawSyntheticBoldGlyphRun {
+            x: Pt::from_f32(25.0),
+            y: Pt::from_f32(65.0),
+            glyph_ids: vec![a],
+            advances: vec![(Pt::from_f32(300.0), Pt::ZERO)],
+            offsets: vec![(Pt::from_f32(-25.0), Pt::from_f32(10.0))],
+            stroke_width: Pt::from_f32(3.0),
+        });
+        let bold = commands_bbox(&commands, height, Some(&registry)).unwrap();
+        assert!((-5.0..0.0).contains(&bold.x.to_f32()), "{bold:?}");
+        assert!((40.0..46.0).contains(&bold.y.to_f32()), "{bold:?}");
+        assert!((26.0..35.0).contains(&bold.width.to_f32()), "{bold:?}");
+        assert!(
+            (76.0..78.0).contains(&(bold.y + bold.height).to_f32()),
+            "{bold:?}"
         );
     }
 
