@@ -1497,6 +1497,7 @@ pub enum BackgroundClipBox {
     Border,
     Padding,
     Content,
+    Text,
 }
 
 impl Default for BackgroundClipBox {
@@ -2273,6 +2274,11 @@ pub trait Flowable: FlowableClone + Send + Sync {
     /// paragraph resolves bidi levels across style boundaries before placing
     /// the items. Replaced objects use U+FFFC through the default `None`.
     fn inline_bidi_text(&self) -> Option<Cow<'_, str>> {
+        None
+    }
+
+    /// A plain text run whose inline axis advances down the page.
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
         None
     }
 
@@ -3115,6 +3121,7 @@ pub struct TextStyle {
     pub line_height: Pt,
     pub line_height_is_auto: bool,
     pub color: Color,
+    pub(crate) transparent_text: bool,
     pub font_name: Arc<str>,
     pub font_fallbacks: Vec<Arc<str>>,
     /// Optional CSS `unicode-range` masks aligned with the primary font and
@@ -3160,6 +3167,7 @@ pub struct TextStyle {
     pub hyphenate_character: Option<String>,
     pub writing_mode: crate::style::WritingModeMode,
     pub text_orientation: crate::style::TextOrientationMode,
+    pub text_combine_upright: crate::style::TextCombineUpright,
     pub letter_spacing: Pt,
     pub word_spacing: Pt,
     pub tab_size: TabSizeSpec,
@@ -3179,6 +3187,7 @@ impl Default for TextStyle {
             line_height: font_size.mul_ratio(6, 5),
             line_height_is_auto: true,
             color: Color::BLACK,
+            transparent_text: false,
             font_name: Arc::<str>::from("Helvetica"),
             font_fallbacks: Vec::new(),
             font_unicode_ranges: vec![None],
@@ -3222,6 +3231,7 @@ impl Default for TextStyle {
             hyphenate_character: None,
             writing_mode: crate::style::WritingModeMode::HorizontalTb,
             text_orientation: crate::style::TextOrientationMode::Mixed,
+            text_combine_upright: crate::style::TextCombineUpright::None,
             letter_spacing: Pt::ZERO,
             word_spacing: Pt::ZERO,
             tab_size: TabSizeSpec::initial(),
@@ -6426,6 +6436,36 @@ fn draw_registered_text_run(
         && registry.requires_synthetic_italic(font_name);
     let strength = (style.font_size * (1.0 / 32.0)).max(Pt::from_f32(0.25));
     let italic_shear = synthetic_italic_shear(style.font_style);
+    if canvas.collecting_background_text() && !contains_binding_slot {
+        let paint_x = if style.css_pixel_snap_metrics && !synthetic_italic && !synthetic_bold {
+            let origin = canvas.inline_text_paint_origin().unwrap_or(x);
+            x + browser_registered_text_paint_x(origin) - origin
+        } else {
+            x
+        };
+        if let Some(outlines) = registry.positioned_glyph_outlines(font_name, &text) {
+            canvas.collect_background_text_path(|canvas| {
+                emit_glyph_paths(
+                    canvas,
+                    outlines,
+                    paint_x,
+                    y + style.font_size,
+                    style.font_size,
+                    if synthetic_italic { italic_shear } else { 0.0 },
+                    false,
+                );
+            });
+            if style.transparent_text {
+                // The clipped background supplies the visible ink. Keep exactly
+                // one logical run for selection, search and text extraction.
+                canvas.save_state();
+                canvas.set_text_rendering_mode(3);
+                canvas.draw_string(paint_x, y, text);
+                canvas.restore_state();
+                return;
+            }
+        }
+    }
     // Fixed VDP substitutes slot values after layout. Keep binding-bearing
     // text as a patchable text command instead of compiling the placeholder's
     // glyph IDs into the reusable synthetic-bold paint program.
@@ -6631,12 +6671,32 @@ fn draw_registered_synthetic_bold_outline_run(
     // A perspective projection needs the individual path points. An affine
     // transform of a reusable Form cannot express it.
     let (phase_x, phase_y) = browser_synthetic_bold_outline_phase(style.font_size);
-    let mut cursor_x = x - phase_x;
-    let mut cursor_y = y + style.font_size - phase_y;
     canvas.set_line_width(strength);
+    emit_glyph_paths(
+        canvas,
+        outlines,
+        x - phase_x,
+        y + style.font_size - phase_y,
+        style.font_size,
+        shear,
+        true,
+    );
+    canvas.restore_state();
+    true
+}
+
+fn emit_glyph_paths(
+    canvas: &mut Canvas,
+    outlines: Vec<RegisteredPositionedGlyphOutline>,
+    mut cursor_x: Pt,
+    mut cursor_y: Pt,
+    font_size: Pt,
+    shear: f32,
+    paint_bold: bool,
+) {
     for outline in outlines {
         let units = outline.units_per_em.max(1) as f32;
-        let scale = style.font_size.to_f32() / units;
+        let scale = font_size.to_f32() / units;
         let glyph_x = cursor_x + Pt::from_f32(outline.x_offset as f32 * scale);
         let glyph_y = cursor_y - Pt::from_f32(outline.y_offset as f32 * scale);
         let point = |px: f32, py: f32| {
@@ -6686,14 +6746,12 @@ fn draw_registered_synthetic_bold_outline_run(
                 }
             }
         }
-        if has_path {
+        if has_path && paint_bold {
             canvas.fill_stroke();
         }
         cursor_x = cursor_x + Pt::from_f32(outline.x_advance as f32 * scale);
         cursor_y = cursor_y - Pt::from_f32(outline.y_advance as f32 * scale);
     }
-    canvas.restore_state();
-    true
 }
 
 fn is_cjk_outline_character(ch: char) -> bool {
@@ -6763,6 +6821,7 @@ fn draw_registered_text_run_browser_fallback(
     text: String,
 ) {
     let outlined = style.css_pixel_snap_metrics
+        && !(canvas.collecting_background_text() && style.transparent_text)
         && font_name != primary_font_name
         && draw_registered_cff_outline_run(
             canvas,
@@ -6916,6 +6975,13 @@ fn apply_first_line_text_transform(text: &str, mode: TextTransformMode) -> Strin
             out
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VerticalRun {
+    Upright,
+    Sideways,
+    Combined,
 }
 
 #[derive(Debug, Clone)]
@@ -7682,17 +7748,49 @@ impl Paragraph {
         }
     }
 
-    fn vertical_orientation_runs(&self, text: &str) -> Vec<(bool, String)> {
-        let mut runs: Vec<(bool, String)> = Vec::new();
-        for ch in text.chars() {
-            let upright = self.vertical_char_is_upright(ch);
-            if let Some((run_upright, run)) = runs.last_mut() {
-                if *run_upright == upright {
+    fn vertical_orientation_runs(&self, text: &str) -> Vec<(VerticalRun, String)> {
+        use crate::style::{TextCombineUpright, WritingModeMode};
+        let combine = match self.style.writing_mode {
+            WritingModeMode::VerticalRl | WritingModeMode::VerticalLr => {
+                self.style.text_combine_upright
+            }
+            _ => TextCombineUpright::None,
+        };
+        if combine == TextCombineUpright::All && !text.is_empty() {
+            return vec![(VerticalRun::Combined, text.to_owned())];
+        }
+        let mut runs: Vec<(VerticalRun, String)> = Vec::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            let kind = if self.vertical_char_is_upright(ch) {
+                VerticalRun::Upright
+            } else {
+                VerticalRun::Sideways
+            };
+            let mut push = |ch| {
+                if let Some((_, run)) = runs.last_mut().filter(|(previous, _)| *previous == kind) {
                     run.push(ch);
+                } else {
+                    runs.push((kind, String::from(ch)));
+                }
+            };
+            if let TextCombineUpright::Digits(limit) = combine {
+                if ch.is_ascii_digit() {
+                    // Consume the entire sequence. Never combine a short
+                    // prefix of a longer number.
+                    let mut digits = String::from(ch);
+                    while let Some(next) = chars.next_if(char::is_ascii_digit) {
+                        digits.push(next);
+                    }
+                    if digits.len() <= usize::from(limit) {
+                        runs.push((VerticalRun::Combined, digits));
+                    } else {
+                        digits.chars().for_each(push);
+                    }
                     continue;
                 }
             }
-            runs.push((upright, ch.to_string()));
+            push(ch);
         }
         runs
     }
@@ -7760,10 +7858,12 @@ impl Paragraph {
     }
 
     fn vertical_column_inline_advance(&self, column: &str) -> Pt {
-        self.vertical_orientation_runs(column).into_iter().fold(
-            Pt::ZERO,
-            |total, (upright, run)| {
-                if upright {
+        self.vertical_orientation_runs(column)
+            .into_iter()
+            .fold(Pt::ZERO, |total, (kind, run)| {
+                if kind == VerticalRun::Combined {
+                    total + self.style.font_size
+                } else if kind == VerticalRun::Upright {
                     total
                         + run.chars().fold(Pt::ZERO, |advance, ch| {
                             advance + self.vertical_upright_advance(ch)
@@ -7771,8 +7871,7 @@ impl Paragraph {
                 } else {
                     total + self.measure_text_width(&run)
                 }
-            },
-        )
+            })
     }
 
     fn vertical_size(&self, avail_height: Pt) -> Size {
@@ -8221,7 +8320,7 @@ impl Paragraph {
         } else {
             None
         };
-        self.draw_text_with_fallbacks(canvas, x, y, text);
+        canvas.without_background_text(|canvas| self.draw_text_with_fallbacks(canvas, x, y, text));
         if let Some((shadow_style, decoration_y)) = shadow_style.as_ref() {
             draw_text_decorations_after_glyphs(
                 canvas,
@@ -8365,8 +8464,26 @@ impl Paragraph {
                 x + column_offset
             };
             let mut cursor_y = y;
-            for (upright, run) in self.vertical_orientation_runs(column) {
-                if upright {
+            for (kind, run) in self.vertical_orientation_runs(column) {
+                if kind == VerticalRun::Combined {
+                    // Keep the complete horizontal run searchable. The
+                    // composition occupies one em along the vertical axis.
+                    let em = self.style.font_size;
+                    let width = self.measure_text_width(&run);
+                    let (ascent, descent) =
+                        text_font_extents(&self.style, self.font_registry.as_deref());
+                    let origin_x = column_x + (advance - width.min(em)).mul_ratio(1, 2);
+                    let origin_y = cursor_y + (ascent - descent - em).mul_ratio(1, 2);
+                    canvas.save_state();
+                    canvas.translate(origin_x, origin_y);
+                    if width > em && width > Pt::ZERO {
+                        canvas.scale(em.to_f32() / width.to_f32(), 1.0);
+                    }
+                    self.draw_text_shadows_for_line(canvas, Pt::ZERO, Pt::ZERO, &run, width);
+                    self.draw_text_with_fallbacks(canvas, Pt::ZERO, Pt::ZERO, &run);
+                    canvas.restore_state();
+                    cursor_y += em;
+                } else if kind == VerticalRun::Upright {
                     for ch in run.chars() {
                         let glyph = ch.to_string();
                         let glyph_width = self.measure_text_width(&glyph);
@@ -9376,6 +9493,18 @@ fn split_word_by_hard_hyphen(
 }
 
 impl Flowable for Paragraph {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        use crate::style::WritingModeMode::*;
+        match self.style.writing_mode {
+            mode @ (VerticalRl | VerticalLr)
+                if !self.text.contains('\n') && self.style.direction == DirectionMode::Ltr =>
+            {
+                Some(mode)
+            }
+            _ => None,
+        }
+    }
+
     fn inline_text_run_id(&self) -> Option<usize> {
         self.inline_text_run
             .as_ref()
@@ -10673,6 +10802,10 @@ impl CssLineBoxFlowable {
 }
 
 impl Flowable for CssLineBoxFlowable {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        self.child.vertical_inline_mode()
+    }
+
     fn draw_inline_reading_boundary(&self, canvas: &mut Canvas) {
         self.child.draw_inline_reading_boundary(canvas);
     }
@@ -19900,6 +20033,7 @@ struct InlineItemLayout {
     idx: usize,
     bidi_child: Option<Box<dyn Flowable>>,
     x_off: Pt,
+    y_off: Pt,
     size: Size,
     valign: VerticalAlign,
     baseline: Option<Pt>,
@@ -20390,6 +20524,10 @@ impl InlineBlockLayoutFlowable {
         let mut second = self.clone();
         second.children = self.children[split_index..].to_vec();
         second.layout_cache = Arc::new(Mutex::new(None));
+        // Each fragment is part of a multiline context even if it ends up
+        // containing just one line on this page.
+        first.forced_line_height = None;
+        second.forced_line_height = None;
         if let Some(context) = &layout.bidi_context {
             // Resolve direction over the source paragraph, not independently
             // over each page. A continuation can begin inside an override or
@@ -20401,8 +20539,73 @@ impl InlineBlockLayoutFlowable {
         Some((Box::new(first), Box::new(second)))
     }
 
+    // Adjacent vertical text runs that fit one column share its center
+    // line. Style changes must not move the next glyph to a horizontal
+    // neighbor or advance by the entire container height.
+    fn vertical_inline_column(&self, avail_width: Pt) -> Option<InlineLayoutCache> {
+        if self.children.len() < 2 || self.gap != Pt::ZERO {
+            return None;
+        }
+        let mode = self.children[0].0.vertical_inline_mode()?;
+        let mut items = Vec::with_capacity(self.children.len());
+        let mut height = Pt::ZERO;
+        let mut width = Pt::ZERO;
+        for (idx, (child, _)) in self.children.iter().enumerate() {
+            if child.vertical_inline_mode() != Some(mode) || child.out_of_flow() {
+                return None;
+            }
+            let size = child.wrap(avail_width, huge_pt());
+            width = width.max(size.width);
+            items.push(InlineItemLayout {
+                idx,
+                bidi_child: None,
+                x_off: Pt::ZERO,
+                y_off: height,
+                size,
+                valign: VerticalAlign::Top,
+                baseline: None,
+                inline_ascent: None,
+                x_height: None,
+                font_extents: None,
+            });
+            height += size.height;
+        }
+        if self.forced_line_height.is_some_and(|limit| height > limit) {
+            return None;
+        }
+        let left = if mode == crate::style::WritingModeMode::VerticalRl {
+            (avail_width - width).max(Pt::ZERO)
+        } else {
+            Pt::ZERO
+        };
+        for item in &mut items {
+            item.x_off = left + (width - item.size.width).mul_ratio(1, 2);
+        }
+        Some(InlineLayoutCache {
+            avail_width_milli: avail_width.to_milli_i64(),
+            max_width: width,
+            total_height: height,
+            lines: vec![InlineLineLayout {
+                clearance_before: Pt::ZERO,
+                line_height: height,
+                alignment_height: height,
+                baseline: None,
+                parent_font_ascent: Pt::ZERO,
+                parent_font_descent: Pt::ZERO,
+                items,
+                reading_boundaries: Vec::new(),
+                reading_break_after: false,
+                source_end: self.children.len(),
+            }],
+            leading_float: None,
+            bidi_context: None,
+        })
+    }
+
     fn compute_layout(&self, avail_width: Pt) -> InlineLayoutCache {
-        let forced = self.forced_line_height.unwrap_or(Pt::ZERO);
+        if let Some(column) = self.vertical_inline_column(avail_width) {
+            return column;
+        }
         let mut max_width = Pt::ZERO;
         let mut total_height = Pt::ZERO;
         let mut lines: Vec<InlineLineLayout> = Vec::new();
@@ -20410,7 +20613,7 @@ impl InlineBlockLayoutFlowable {
         let mut line_items: Vec<InlineItemLayout> = Vec::new();
         let mut line_width = Pt::ZERO;
         let mut raw_line_width = Pt::ZERO;
-        let mut line_height = forced;
+        let mut line_height = Pt::ZERO;
         let mut clearance_before = Pt::ZERO;
         // The HTML compiler emits a floated first-letter in its original
         // inline stream, before any visible in-flow text. Keep it outside the
@@ -20485,10 +20688,20 @@ impl InlineBlockLayoutFlowable {
         let flush_line = |lines: &mut Vec<InlineLineLayout>,
                           line_items: &mut Vec<InlineItemLayout>,
                           mut line_width: Pt,
-                          mut line_height: Pt,
+                          line_height: Pt,
+                          final_line: bool,
                           max_width: &mut Pt,
                           total_height: &mut Pt,
                           clearance_before: &mut Pt| {
+            // A fixed-height box can align a single line within its height.
+            // Once a hard or soft break occurs, that height belongs to the
+            // container, not to each line. No second layout pass is needed.
+            let forced = if final_line && lines.is_empty() {
+                self.forced_line_height.unwrap_or(Pt::ZERO)
+            } else {
+                Pt::ZERO
+            };
+            let mut line_height = line_height.max(forced);
             let (left_inset, line_avail_width) = line_space(*total_height);
             while line_items
                 .last()
@@ -20780,7 +20993,7 @@ impl InlineBlockLayoutFlowable {
             }
             if let Some(break_height) = child.forced_line_break_height() {
                 if line_items.is_empty() {
-                    let mut empty_height = forced.max(break_height);
+                    let mut empty_height = break_height;
                     if css_pixel_snap {
                         empty_height = ceil_to_css_pixel(empty_height);
                     }
@@ -20804,6 +21017,7 @@ impl InlineBlockLayoutFlowable {
                         &mut line_items,
                         line_width,
                         line_height,
+                        false,
                         &mut max_width,
                         &mut total_height,
                         &mut clearance_before,
@@ -20815,7 +21029,7 @@ impl InlineBlockLayoutFlowable {
                 }
                 line_width = Pt::ZERO;
                 raw_line_width = Pt::ZERO;
-                line_height = forced;
+                line_height = Pt::ZERO;
                 continue;
             }
             let mut size = child.wrap(avail_width, huge_pt());
@@ -20876,13 +21090,14 @@ impl InlineBlockLayoutFlowable {
                     &mut line_items,
                     line_width,
                     line_height,
+                    false,
                     &mut max_width,
                     &mut total_height,
                     &mut clearance_before,
                 );
                 line_width = Pt::ZERO;
                 raw_line_width = Pt::ZERO;
-                line_height = forced;
+                line_height = Pt::ZERO;
             }
 
             if !self.no_wrap && !collapsible_space && line_width == Pt::ZERO {
@@ -20915,6 +21130,7 @@ impl InlineBlockLayoutFlowable {
                 idx,
                 bidi_child: None,
                 x_off,
+                y_off: Pt::ZERO,
                 size,
                 valign: *valign,
                 baseline: if valign.baseline_shift().is_some() {
@@ -20971,6 +21187,7 @@ impl InlineBlockLayoutFlowable {
                 &mut line_items,
                 line_width,
                 line_height,
+                true,
                 &mut max_width,
                 &mut total_height,
                 &mut clearance_before,
@@ -21047,6 +21264,7 @@ impl InlineBlockLayoutFlowable {
                 idx,
                 bidi_child: None,
                 x_off,
+                y_off: Pt::ZERO,
                 size: Size {
                     width: Pt::ZERO,
                     height: Pt::ZERO,
@@ -21162,6 +21380,13 @@ fn draw_inline_child_with_compiled_parent_width(
 }
 
 impl Flowable for InlineBlockLayoutFlowable {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        match self.children.as_slice() {
+            [(child, _)] => child.vertical_inline_mode(),
+            _ => None,
+        }
+    }
+
     fn needs_anonymous_paragraph(&self) -> bool {
         self.children
             .iter()
@@ -21472,7 +21697,7 @@ impl Flowable for InlineBlockLayoutFlowable {
                     self.children[idx].0.draw_inline_reading_boundary(canvas);
                     continue;
                 };
-                let y_off = Self::item_y_offset(line, item);
+                let y_off = item.y_off + Self::item_y_offset(line, item);
                 let (child, _) = &self.children[item.idx];
                 let child = item.bidi_child.as_deref().unwrap_or(child.as_ref());
                 let decoration_shift = line
@@ -35687,7 +35912,7 @@ impl ContainerFlowable {
         content_height: Pt,
     ) -> (Pt, Pt, Pt, Pt) {
         let box_kind = match clip {
-            BackgroundClipBox::Border => BackgroundBox::Border,
+            BackgroundClipBox::Border | BackgroundClipBox::Text => BackgroundBox::Border,
             BackgroundClipBox::Padding => BackgroundBox::Padding,
             BackgroundClipBox::Content => BackgroundBox::Content,
         };
@@ -35745,7 +35970,7 @@ impl ContainerFlowable {
         padding: ResolvedEdges,
     ) -> ResolvedClipPathRadii {
         match clip {
-            BackgroundClipBox::Border => border_radii,
+            BackgroundClipBox::Border | BackgroundClipBox::Text => border_radii,
             BackgroundClipBox::Padding => Self::inset_clip_radii_edges(border_radii, border),
             BackgroundClipBox::Content => Self::inset_clip_radii_edges(
                 border_radii,
@@ -39109,8 +39334,16 @@ impl Flowable for ContainerFlowable {
             }
         }
 
+        let mut text_layers = Vec::new();
         if paint_self {
             if let Some(color) = self.state.background {
+                let color_layer = self.state.background_paints.len().saturating_sub(1);
+                let color_clip =
+                    Self::background_layer_value(&self.state.background_clips, color_layer);
+                let start = canvas.current_command_count();
+                if color_clip == BackgroundClipBox::Text {
+                    canvas.save_state();
+                }
                 let clips_virtual_background = slice_decoration.is_some();
                 if clips_virtual_background {
                     canvas.save_state();
@@ -39136,7 +39369,6 @@ impl Flowable for ContainerFlowable {
                     canvas.set_opacity(background_opacity, background_opacity);
                 }
                 canvas.set_fill_color(self.apply_paint_filter_color(color));
-                let color_clip = Self::background_layer_value(&self.state.background_clips, 0);
                 let (mut clip_x, mut clip_y, mut clip_width, mut clip_height) =
                     Self::background_clip_rect(
                         color_clip,
@@ -39186,6 +39418,10 @@ impl Flowable for ContainerFlowable {
                 if clips_virtual_background {
                     canvas.restore_state();
                 }
+                if color_clip == BackgroundClipBox::Text {
+                    canvas.restore_state();
+                    text_layers.push(start..canvas.current_command_count());
+                }
             }
         }
 
@@ -39205,6 +39441,10 @@ impl Flowable for ContainerFlowable {
             let blend_mode = Self::background_layer_value(&self.state.background_blend_modes, idx);
             let origin = Self::background_layer_value(&self.state.background_origins, idx);
             let clip = Self::background_layer_value(&self.state.background_clips, idx);
+            let start = canvas.current_command_count();
+            if clip == BackgroundClipBox::Text {
+                canvas.save_state();
+            }
             if slice_decoration.is_some() {
                 canvas.save_state();
                 Self::clip_sliced_decoration_fragment(
@@ -39239,6 +39479,10 @@ impl Flowable for ContainerFlowable {
             );
             if slice_decoration.is_some() {
                 canvas.restore_state();
+            }
+            if clip == BackgroundClipBox::Text {
+                canvas.restore_state();
+                text_layers.push(start..canvas.current_command_count());
             }
         }
 
@@ -39736,6 +39980,9 @@ impl Flowable for ContainerFlowable {
             Some(())
         });
 
+        if !text_layers.is_empty() {
+            canvas.begin_background_text();
+        }
         let mut positioned_neg: Vec<(i32, usize, Pt, Pt, Pt, Pt, &Box<dyn Flowable>)> = Vec::new();
         let mut positioned_zero: Vec<(usize, Pt, Pt, Pt, Pt, &Box<dyn Flowable>)> = Vec::new();
         let mut positioned_pos: Vec<(i32, usize, Pt, Pt, Pt, Pt, &Box<dyn Flowable>)> = Vec::new();
@@ -39847,10 +40094,27 @@ impl Flowable for ContainerFlowable {
             }
         }
 
+        // Absolutely and fixed positioned text does not contribute to
+        // an ancestor's text clip. A child can still clip its own layers.
+        let draw_positioned = |canvas: &mut Canvas, child: &dyn Flowable, x, y, width, height| {
+            let draw = |canvas: &mut Canvas| child.draw(canvas, x, y, width, height);
+            if canvas.collecting_background_text() && child.out_of_flow() {
+                canvas.without_background_text(draw);
+            } else {
+                draw(canvas);
+            }
+        };
         if !positioned_neg.is_empty() {
             positioned_neg.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
             for (_, _, static_x, static_y, draw_width, draw_height, child) in positioned_neg {
-                child.draw(canvas, static_x, static_y, draw_width, draw_height);
+                draw_positioned(
+                    canvas,
+                    child.as_ref(),
+                    static_x,
+                    static_y,
+                    draw_width,
+                    draw_height,
+                );
             }
         }
 
@@ -39887,7 +40151,14 @@ impl Flowable for ContainerFlowable {
         if !positioned_zero.is_empty() {
             positioned_zero.sort_by(|a, b| a.0.cmp(&b.0));
             for (_, static_x, static_y, draw_width, draw_height, child) in positioned_zero {
-                child.draw(canvas, static_x, static_y, draw_width, draw_height);
+                draw_positioned(
+                    canvas,
+                    child.as_ref(),
+                    static_x,
+                    static_y,
+                    draw_width,
+                    draw_height,
+                );
             }
         }
 
@@ -39896,10 +40167,21 @@ impl Flowable for ContainerFlowable {
             for (z_index, _, static_x, static_y, draw_width, draw_height, child) in positioned_pos {
                 let command_start = canvas.current_command_count();
                 let layer_start = canvas.current_compositor_layer_count();
-                child.draw(canvas, static_x, static_y, draw_width, draw_height);
+                draw_positioned(
+                    canvas,
+                    child.as_ref(),
+                    static_x,
+                    static_y,
+                    draw_width,
+                    draw_height,
+                );
                 canvas.defer_compositor_commands_since_at_z(command_start, z_index);
                 canvas.retag_compositor_layers_since(layer_start, z_index);
             }
+        }
+
+        if !text_layers.is_empty() {
+            canvas.finish_background_text(text_layers);
         }
 
         if pushed_abs_cb {
@@ -41814,6 +42096,10 @@ impl MetaFlowable {
 }
 
 impl Flowable for MetaFlowable {
+    fn vertical_inline_mode(&self) -> Option<crate::style::WritingModeMode> {
+        self.child.vertical_inline_mode()
+    }
+
     fn draw_inline_reading_boundary(&self, canvas: &mut Canvas) {
         if let Some(effect) = self.inline_opacity {
             canvas.begin_inline_opacity(effect);

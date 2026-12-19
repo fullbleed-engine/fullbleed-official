@@ -972,6 +972,14 @@ pub enum TextOrientationMode {
     Sideways,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextCombineUpright {
+    #[default]
+    None,
+    All,
+    Digits(u8),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VerticalAlignMode {
     Baseline,
@@ -1732,6 +1740,12 @@ enum TextOrientationSpec {
     Initial,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum TextCombineSpec {
+    Value(TextCombineUpright),
+    Inherit,
+}
+
 #[derive(Debug, Clone)]
 enum TransformSpec {
     Value(Vec<CssTransformOp>),
@@ -2004,6 +2018,7 @@ struct StyleDelta {
     color: Option<ColorSpec>,
     background_color: Option<BackgroundSpec>,
     color_var: Option<String>,
+    webkit_clear_text_fill: Option<bool>,
     background_color_var: Option<String>,
     border_color_var: Option<String>,
     border_top_color_var: Option<String>,
@@ -2039,6 +2054,7 @@ struct StyleDelta {
     unicode_bidi: Option<UnicodeBidiSpec>,
     writing_mode: Option<WritingModeSpec>,
     text_orientation: Option<TextOrientationSpec>,
+    text_combine_upright: Option<TextCombineSpec>,
     vertical_align: Option<VerticalAlignMode>,
     font_weight: Option<FontWeightSpec>,
     font_weight_var: Option<String>,
@@ -2343,6 +2359,7 @@ struct RevertLayerDelta {
     unicode_bidi: bool,
     writing_mode: bool,
     text_orientation: bool,
+    text_combine_upright: bool,
     opacity: bool,
     paint_filter: bool,
     backdrop_filter: bool,
@@ -2431,6 +2448,7 @@ impl RevertLayerDelta {
             && !self.unicode_bidi
             && !self.writing_mode
             && !self.text_orientation
+            && !self.text_combine_upright
             && !self.opacity
             && !self.paint_filter
             && !self.backdrop_filter
@@ -2668,6 +2686,9 @@ pub struct ComputedStyleData {
     line_height: LineHeightSpec,
     pending_line_height_var: Option<String>,
     pub color: Color,
+    // Keep alpha zero distinguishable from an opaque white text foreground.
+    transparent_text: bool,
+    webkit_clear_text_fill: bool,
     pub background_color: Option<Color>,
     pub background_source_color: Option<Color>,
     pub background_alpha: f32,
@@ -2730,6 +2751,7 @@ pub struct ComputedStyleData {
     pub unicode_bidi: UnicodeBidiMode,
     pub writing_mode: WritingModeMode,
     pub text_orientation: TextOrientationMode,
+    pub text_combine_upright: TextCombineUpright,
     pending_vertical_align_var: Option<String>,
     vertical_align_inherit_base: VerticalAlignMode,
     pub vertical_align: VerticalAlignMode,
@@ -3021,6 +3043,7 @@ impl ComputedStyle {
             line_height,
             line_height_is_auto: is_auto,
             color: self.color,
+            transparent_text: self.transparent_text || self.webkit_clear_text_fill,
             font_name: primary,
             font_fallbacks: fallbacks,
             font_unicode_ranges: self.font_unicode_ranges.clone(),
@@ -3064,6 +3087,7 @@ impl ComputedStyle {
             hyphenate_character: self.hyphenate_character.clone(),
             writing_mode: self.writing_mode,
             text_orientation: self.text_orientation,
+            text_combine_upright: self.text_combine_upright,
             letter_spacing: self.letter_spacing,
             word_spacing: self.word_spacing,
             tab_size: self.tab_size,
@@ -5537,6 +5561,8 @@ impl StyleResolver {
             line_height: LineHeightSpec::Normal,
             pending_line_height_var: None,
             color: Color::BLACK,
+            transparent_text: false,
+            webkit_clear_text_fill: false,
             background_color: None,
             background_source_color: None,
             background_alpha: 1.0,
@@ -5599,6 +5625,7 @@ impl StyleResolver {
             unicode_bidi: UnicodeBidiMode::Normal,
             writing_mode: WritingModeMode::HorizontalTb,
             text_orientation: TextOrientationMode::Mixed,
+            text_combine_upright: TextCombineUpright::None,
             pending_vertical_align_var: None,
             vertical_align_inherit_base: VerticalAlignMode::Baseline,
             vertical_align: VerticalAlignMode::Baseline,
@@ -5978,6 +6005,8 @@ impl StyleResolver {
             line_height: parent.line_height.clone(),
             pending_line_height_var: None,
             color: parent.color,
+            transparent_text: parent.transparent_text,
+            webkit_clear_text_fill: parent.webkit_clear_text_fill,
             background_color: None,
             background_source_color: None,
             background_alpha: 1.0,
@@ -6040,6 +6069,7 @@ impl StyleResolver {
             unicode_bidi: UnicodeBidiMode::Normal,
             writing_mode: parent.writing_mode,
             text_orientation: parent.text_orientation,
+            text_combine_upright: parent.text_combine_upright,
             pending_vertical_align_var: None,
             vertical_align_inherit_base: parent.vertical_align,
             vertical_align: VerticalAlignMode::Baseline,
@@ -6850,6 +6880,8 @@ impl StyleResolver {
             line_height: parent.line_height.clone(),
             pending_line_height_var: None,
             color: parent.color,
+            transparent_text: parent.transparent_text,
+            webkit_clear_text_fill: parent.webkit_clear_text_fill,
             background_color: None,
             background_source_color: None,
             background_alpha: 1.0,
@@ -6912,6 +6944,7 @@ impl StyleResolver {
             unicode_bidi: UnicodeBidiMode::Normal,
             writing_mode: parent.writing_mode,
             text_orientation: parent.text_orientation,
+            text_combine_upright: parent.text_combine_upright,
             pending_vertical_align_var: None,
             vertical_align_inherit_base: parent.vertical_align,
             vertical_align: VerticalAlignMode::Baseline,
@@ -9694,7 +9727,20 @@ fn apply_native_raw_property(property_name: &str, raw: &str, delta: &mut StyleDe
             apply_background_origin_from_string(raw, delta);
             true
         }
-        "background-clip" => {
+        "-webkit-text-fill-color" => {
+            match raw.trim().to_ascii_lowercase().as_str() {
+                "currentcolor" | "initial" => delta.webkit_clear_text_fill = Some(false),
+                "inherit" | "unset" => delta.webkit_clear_text_fill = None,
+                value => {
+                    let Some((_, alpha)) = parse_color_string(value) else {
+                        return false;
+                    };
+                    delta.webkit_clear_text_fill = Some(alpha <= 0.0);
+                }
+            }
+            true
+        }
+        "background-clip" | "-webkit-background-clip" => {
             apply_background_clip_from_string(raw, delta);
             true
         }
@@ -10736,6 +10782,7 @@ fn apply_native_raw_property(property_name: &str, raw: &str, delta: &mut StyleDe
             true
         }
         "text-orientation" => apply_text_orientation_from_str(raw, delta),
+        "text-combine-upright" => apply_text_combine_upright(raw, delta),
         "content" => {
             if let Some(value) = content_from_raw(raw) {
                 delta.content = Some(value);
@@ -12292,10 +12339,12 @@ fn apply_native_custom_property(property_name: &str, raw: &str, delta: &mut Styl
             color
         };
         delta.custom_colors.insert(name.clone(), blended);
-        // Direct custom-property colors are stored as their flattened PDF color, matching the
-        // former typed-token path. Alpha remains one so consumers do not blend the already
-        // flattened value a second time; expressions containing var() retain deferred alpha.
-        delta.custom_color_alpha.insert(name.clone(), 1.0);
+        // Partly translucent colors are already blended over white. Preserve
+        // alpha zero so var(--transparent) stays distinguishable from white.
+        let effective_alpha = if alpha <= 0.0 { 0.0 } else { 1.0 };
+        delta
+            .custom_color_alpha
+            .insert(name.clone(), effective_alpha);
     } else if let Some(color) = parse_rgb_triplet_string(&preserved) {
         delta.custom_colors.insert(name.clone(), color);
         delta.custom_color_alpha.insert(name.clone(), 1.0);
@@ -13696,14 +13745,14 @@ fn apply_native_color_value(delta: &mut StyleDelta, raw: &str) -> bool {
     }
     if should_defer_color_expr(&lowered) {
         if let Some((color, alpha)) = parse_color_string(&lowered) {
-            set_delta_color(delta, ColorSpec::Value(blend_over_white(color, alpha)));
+            set_delta_color(delta, ColorSpec::AlphaValue(color, alpha));
         } else {
             set_delta_color_var(delta, lowered);
         }
         return true;
     }
     if let Some((color, alpha)) = parse_color_string(&lowered) {
-        set_delta_color(delta, ColorSpec::Value(blend_over_white(color, alpha)));
+        set_delta_color(delta, ColorSpec::AlphaValue(color, alpha));
         return true;
     }
     if let Some(var) = var_name_from_string(&lowered) {
@@ -16823,7 +16872,16 @@ fn apply_delta(
         computed.line_height = parent_line_height;
         computed.pending_line_height_var = Some(var.clone());
     }
+    if let Some(clear) = delta.webkit_clear_text_fill {
+        computed.webkit_clear_text_fill = clear;
+    }
     if let Some(color) = &delta.color {
+        computed.transparent_text = match color {
+            ColorSpec::AlphaValue(_, alpha) => *alpha <= 0.0,
+            ColorSpec::Inherit => parent.transparent_text,
+            ColorSpec::CurrentColor => computed.transparent_text,
+            _ => false,
+        };
         computed.color = match color {
             ColorSpec::Value(value) => *value,
             ColorSpec::AlphaValue(value, alpha) => blend_over_white(*value, *alpha),
@@ -17495,6 +17553,12 @@ fn apply_delta(
             TextOrientationSpec::Value(value) => value,
             TextOrientationSpec::Inherit => parent.text_orientation,
             TextOrientationSpec::Initial => TextOrientationMode::Mixed,
+        };
+    }
+    if let Some(value) = delta.text_combine_upright {
+        computed.text_combine_upright = match value {
+            TextCombineSpec::Inherit => parent.text_combine_upright,
+            TextCombineSpec::Value(mode) => mode,
         };
     }
 
@@ -18564,6 +18628,7 @@ fn apply_revert_layer_delta(
     }
     if delta.color {
         computed.color = layer_base.color;
+        computed.transparent_text = layer_base.transparent_text;
         computed.pending_color_var = layer_base.pending_color_var.clone();
         sync_text_decoration_current_color(computed);
         sync_text_emphasis_current_color(computed);
@@ -18766,6 +18831,9 @@ fn apply_revert_layer_delta(
     }
     if delta.text_orientation {
         computed.text_orientation = layer_base.text_orientation;
+    }
+    if delta.text_combine_upright {
+        computed.text_combine_upright = layer_base.text_combine_upright;
     }
     if delta.line_break {
         computed.line_break = layer_base.line_break;
@@ -21607,6 +21675,7 @@ fn resolve_pending_vars(style: &mut ComputedStyle) {
     }
     if let Some(name) = style.pending_color_var.take() {
         if let Some((color, alpha)) = resolve_custom_color_expr_with_alpha(style, &name) {
+            style.transparent_text = alpha <= 0.0;
             style.color = blend_over_white(color, alpha);
         }
     }
@@ -24960,6 +25029,7 @@ fn apply_background_from_string(raw: &str, delta: &mut StyleDelta) {
         let mut size_parts = Vec::new();
         let mut repeat_parts = Vec::new();
         let mut boxes = Vec::new();
+        let mut clip_text = false;
         let mut attachment = BackgroundAttachment::Scroll;
 
         for (is_after_slash, token) in before
@@ -24970,6 +25040,10 @@ fn apply_background_from_string(raw: &str, delta: &mut StyleDelta) {
             let lowered = token.trim().to_ascii_lowercase();
             if let Some(paint) = parse_background_layer_paint_str(token) {
                 paints.push(paint);
+                continue;
+            }
+            if lowered == "text" {
+                clip_text = true;
                 continue;
             }
             if lowered == "currentcolor" {
@@ -25040,7 +25114,11 @@ fn apply_background_from_string(raw: &str, delta: &mut StyleDelta) {
             })
             .unwrap_or_default();
         origins.push(origin);
-        clips.push(clip);
+        clips.push(if clip_text {
+            BackgroundClipBox::Text
+        } else {
+            clip
+        });
     }
 
     if !paints.is_empty() {
@@ -25172,8 +25250,18 @@ fn apply_background_origin_from_string(raw: &str, delta: &mut StyleDelta) {
 }
 
 fn apply_background_clip_from_string(raw: &str, delta: &mut StyleDelta) {
-    let clips = parse_background_clip_list(raw);
-    if !clips.is_empty() {
+    // The box keywords are shared with mask-clip. Text is background-only.
+    let clips = split_args(raw)
+        .into_iter()
+        .map(|layer| {
+            if layer.trim().eq_ignore_ascii_case("text") {
+                Some(BackgroundClipBox::Text)
+            } else {
+                parse_background_clip_layer(&layer)
+            }
+        })
+        .collect::<Option<Vec<_>>>();
+    if let Some(clips) = clips.filter(|clips| !clips.is_empty()) {
         delta.background_clips = Some(clips);
     }
 }
@@ -30635,6 +30723,30 @@ fn apply_writing_mode_from_str(raw: &str, delta: &mut StyleDelta) {
     }
 }
 
+fn apply_text_combine_upright(raw: &str, delta: &mut StyleDelta) -> bool {
+    use TextCombineUpright as Combine;
+    let value = raw.trim().to_ascii_lowercase();
+    let mut parts = value.split_ascii_whitespace();
+    let parsed = match (parts.next(), parts.next(), parts.next()) {
+        (Some("none" | "initial" | "revert"), None, None) => TextCombineSpec::Value(Combine::None),
+        (Some("all"), None, None) => TextCombineSpec::Value(Combine::All),
+        (Some("inherit" | "unset"), None, None) => TextCombineSpec::Inherit,
+        (Some("digits"), limit, None) => match limit.unwrap_or("2").parse::<u8>() {
+            Ok(n @ 2..=4) => TextCombineSpec::Value(Combine::Digits(n)),
+            _ => return false,
+        },
+        (Some("revert-layer"), None, None) => {
+            delta.text_combine_upright = None;
+            delta.revert_layer.text_combine_upright = true;
+            return true;
+        }
+        _ => return false,
+    };
+    delta.text_combine_upright = Some(parsed);
+    delta.revert_layer.text_combine_upright = false;
+    true
+}
+
 fn apply_text_orientation_from_str(raw: &str, delta: &mut StyleDelta) -> bool {
     let spec = match raw.trim().to_ascii_lowercase().as_str() {
         "mixed" => TextOrientationSpec::Value(TextOrientationMode::Mixed),
@@ -34351,6 +34463,7 @@ impl StyleDelta {
             && self.unicode_bidi.is_none()
             && self.writing_mode.is_none()
             && self.text_orientation.is_none()
+            && self.text_combine_upright.is_none()
             && self.vertical_align.is_none()
             && self.vertical_align_var.is_none()
             && self.font_weight.is_none()

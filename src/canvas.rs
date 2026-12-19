@@ -646,6 +646,8 @@ pub struct Canvas {
     fragmentainer_stack: Vec<Rect>,
     filter_source: bool,
     inline_text_paint_origin: Option<Pt>,
+    // Only active while painting descendants of a background-clip:text box.
+    background_text_paths: Vec<Vec<Command>>,
     navigation_active: bool,
     destination_active: bool,
     navigation_suppressed: bool,
@@ -757,6 +759,7 @@ impl Canvas {
             fragmentainer_stack: Vec::new(),
             filter_source: false,
             inline_text_paint_origin: None,
+            background_text_paths: Vec::new(),
             navigation_active: false,
             destination_active: false,
             navigation_suppressed: false,
@@ -881,6 +884,52 @@ impl Canvas {
         paint(self);
         if clip {
             self.restore_state();
+        }
+    }
+
+    pub(crate) fn collecting_background_text(&self) -> bool {
+        !self.background_text_paths.is_empty()
+    }
+
+    pub(crate) fn begin_background_text(&mut self) {
+        self.background_text_paths.push(Vec::new());
+    }
+
+    pub(crate) fn collect_background_text_path(&mut self, draw: impl FnOnce(&mut Self)) {
+        let start = self.current.commands.len();
+        draw(self);
+        if let Some(path) = self.background_text_paths.last_mut() {
+            path.extend(self.current.commands.drain(start..));
+        }
+    }
+
+    pub(crate) fn without_background_text(&mut self, draw: impl FnOnce(&mut Self)) {
+        let paths = std::mem::take(&mut self.background_text_paths);
+        draw(self);
+        self.background_text_paths = paths;
+    }
+
+    // A background must precede its content, but only the final line layout
+    // knows the exact glyph positions. Insert one nonzero winding path inside
+    // each saved layer, in reverse order so earlier indices stay valid.
+    pub(crate) fn finish_background_text(&mut self, layers: Vec<std::ops::Range<usize>>) {
+        let Some(path) = self.background_text_paths.pop() else {
+            return;
+        };
+        for layer in layers.into_iter().rev() {
+            if path.is_empty() {
+                self.current.commands.drain(layer);
+            } else {
+                self.current.commands.splice(
+                    layer.start + 1..layer.start + 1,
+                    path.iter()
+                        .cloned()
+                        .chain(std::iter::once(Command::ClipPath { evenodd: false })),
+                );
+            }
+        }
+        if let Some(parent) = self.background_text_paths.last_mut() {
+            parent.extend(path);
         }
     }
 

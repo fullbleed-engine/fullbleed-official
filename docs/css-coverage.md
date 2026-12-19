@@ -282,6 +282,57 @@ Validated means parser -> evaluator -> calculator -> layout/paint is exercised b
 - Effects subset with deterministic behavior in current lane: `clip-path` visual geometry boxes (`margin-box`, `border-box`, `half-border-box`, `padding-box`, `content-box`) alone or combined with supported basic shapes, including rounded reference-box clipping, plus fallback diagnostics for SVG clip sources (`url(...)`) and standalone SVG-specific geometry boxes (`fill-box`, `stroke-box`, and `view-box`)
 - Box-shadow baseline with weighted blur hardening, negative spread support, currentColor default/explicit color resolution, multi-shadow list rendering, strict 2-4 length/color grammar rejection for unsupported forms, modern `rgb()` plus absolute-unit paint coverage, crisp inset spread rings above element backgrounds, softened blurred inset edge paint, directional inset offset edge paint, and cascade rollback
 
+### Gradient text on the development branch
+
+For a heading with a registered outline font, clip the background to the
+text and give the foreground a transparent fill. The example assumes a
+font registered as `Sample`.
+
+```css
+.title {
+  font: 56px/65px Sample;
+  background-image: linear-gradient(to right, #cc0000, #0044dd);
+  background-clip: text;
+  color: transparent;
+}
+```
+
+The engine clips the background to the shaped glyph paths and retains
+the original text for selection. An opaque white fill still paints white.
+The [regression tests](../tests/test_fullbleed_background_text_clip.py)
+cover a block with a registered Noto Sans font, solid and gradient layers,
+an empty box, and mixed-size text across forced and automatic line breaks.
+The tests compare the native preview and PDFium output to a plain text
+control. They also check PDF text extraction.
+
+This coverage does not establish support for every decoration, transformed
+descendant, fixed binding slot or font without registered outlines. The
+published wheel's coverage remains the one recorded above.
+
+### Numbers inside vertical text on the development branch
+
+For a date or chapter number in a vertical line, wrap the number in a span.
+
+```html
+<div class="chapter">第<span>12</span>章</div>
+```
+
+```css
+.chapter { writing-mode: vertical-rl; text-orientation: upright }
+.chapter span { text-combine-upright: digits 2 }
+```
+
+Register a font that covers the text. In this example both digits sit on
+one horizontal baseline and together advance by one em down the column.
+Use `digits` for a limit of two or specify a limit from two through four.
+A longer sequence stays uncombined. Use `all` to combine a short run such
+as `AB`. In horizontal writing these values leave the text unchanged.
+
+The [vertical composition tests](../tests/test_fullbleed_vertical_composition.py)
+cover upright runs and simple styled spans that fit one column in
+`vertical-rl` or `vertical-lr`. Combinations across separate elements,
+mixed directions and wrapping across columns are outside this coverage.
+
 ## Known Gaps (Active Backlog)
 
 These are known, tracked gaps for final parity push:
