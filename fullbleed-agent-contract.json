@@ -274,6 +274,7 @@
       "cache",
       "finalize",
       "inspect",
+      "demo",
       "init",
       "new",
       "run"
@@ -946,6 +947,7 @@
       "compliance": "fullbleed.compliance.v1",
       "debug-jit": "fullbleed.debug_jit.v1",
       "debug-perf": "fullbleed.debug_perf.v1",
+      "demo": "fullbleed.demo.v1",
       "doctor": "fullbleed.doctor.v1",
       "finalize:compose": "fullbleed.finalize_compose_result.v1",
       "finalize:stamp": "fullbleed.finalize_stamp_result.v1",
@@ -1497,6 +1499,26 @@
             ],
             "required": false,
             "value_type": "int"
+          },
+          {
+            "dest": "json",
+            "flags": [
+              "--json"
+            ],
+            "nargs": 0,
+            "required": false
+          }
+        ],
+        "subcommands": {}
+      },
+      "demo": {
+        "options": [
+          {
+            "dest": "path",
+            "help": "New project directory (default: fullbleed-demo)",
+            "nargs": "?",
+            "positional": true,
+            "required": false
           },
           {
             "dest": "json",
@@ -4216,7 +4238,7 @@
     "license": "MIT",
     "name": "Fullbleed PDF Engine",
     "python_package": "fullbleed",
-    "version": "2.5.54"
+    "version": "2.5.55"
   },
   "profiles": {
     "pdf": {
@@ -4861,6 +4883,45 @@
           "type": "object"
         },
         "type": "array"
+      },
+      "fullbleed.demo.v1": {
+        "properties": {
+          "artifacts": {
+            "type": "array"
+          },
+          "next_actions": {
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          },
+          "pdf_path": {
+            "type": "string"
+          },
+          "preview_paths": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "schema": {
+            "const": "fullbleed.demo.v1"
+          },
+          "target_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "ok",
+          "target_path",
+          "pdf_path",
+          "preview_paths",
+          "artifacts",
+          "next_actions"
+        ],
+        "type": "object"
       },
       "fullbleed.doctor.v1": {
         "properties": {

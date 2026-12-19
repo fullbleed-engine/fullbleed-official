@@ -483,6 +483,68 @@ def _provision_default_vendored_assets(
             created_files.append(DEFAULT_INIT_ICON_LICENSE_FILE)
 
 
+def _write_project_file(path: Path, content: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(content, bytes):
+        path.write_bytes(content)
+    else:
+        path.write_text(content, encoding="utf-8")
+
+
+def cmd_demo(args):
+    """Create a new editable project and render it with the installed starter."""
+    from .scaffold_templates.new.invoice import report
+
+    target = Path(args.path).absolute()
+    files = _load_template_tree(TEMPLATES["invoice"]["source_dir"])
+    try:
+        target.mkdir(parents=True, exist_ok=False)
+    except FileExistsError:
+        message = f"{target} already exists. Choose a new directory, e.g. fullbleed demo second."
+        if args.json:
+            print(json.dumps({
+                "schema": "fullbleed.error.v1", "ok": False, "code": "FILE_EXISTS",
+                "message": message, "artifact_path": str(target),
+            }))
+        else:
+            print(f"[error] {message}", file=sys.stderr)
+        raise SystemExit(1) from None
+
+    for name, content in files.items():
+        _write_project_file(target / name, content)
+
+    # Never import or execute a script from a user-writable destination.
+    result = report.render(target)
+    pdf = result["pdf_path"]
+    previews = result["preview_paths"]
+    if not previews:
+        raise RuntimeError(f"No preview was generated for {pdf}.")
+    if args.json:
+        artifacts = [{"kind": "project_file", "path": str(target / name)} for name in files]
+        artifacts.extend([
+            {"kind": "pdf", "path": pdf},
+            {"kind": "html", "path": result["html_path"]},
+            {"kind": "css", "path": result["css_path"]},
+            {"kind": "report", "path": str(target / "output/invoice_run_report.json")},
+        ])
+        artifacts.extend({"kind": "png", "path": path} for path in previews)
+        print(json.dumps({
+            "schema": "fullbleed.demo.v1", "ok": True, "target_path": str(target),
+            "pdf_path": pdf, "preview_paths": previews, "artifacts": artifacts,
+            "next_actions": [
+                {"action": "edit_document_sources", "paths": [
+                    str(target / "data.json"), str(target / "templates/invoice.css"),
+                ]},
+                {"action": "render", "command": ["python", str(target / "report.py")]},
+            ],
+        }))
+    else:
+        print(f"[ok] PDF: {pdf}")
+        print(f"[ok] Preview: {previews[0]}")
+        print(f"Edit data.json or templates/invoice.css inside {target}.")
+        print("From that directory run python report.py, or uv run --with fullbleed report.py.")
+
+
 def cmd_new_template(args):
     """Create a new template from a starter template."""
     template_name = args.template
@@ -549,11 +611,7 @@ def cmd_new_template(args):
                 sys.stderr.write(f"[error] File already exists: {filepath}. Use --force to overwrite.\n")
             raise SystemExit(1)
         
-        full_path.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
-            full_path.write_bytes(content)
-        else:
-            full_path.write_text(content, encoding="utf-8")
+        _write_project_file(full_path, content)
         created_files.append(filepath)
 
     if template_name == "accessible":

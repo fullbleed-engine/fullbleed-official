@@ -2,7 +2,7 @@
 <!-- GENERATED FILE: DO NOT EDIT. Run `python tools/generate_agent_contract.py`. -->
 # CLI and Agent JSON Contract
 
-Generated from the installed Fullbleed **2.5.54** runtime. The canonical machine artifact is `fullbleed-agent-contract.json`.
+Generated from the installed Fullbleed **2.5.55** runtime. The canonical machine artifact is `fullbleed-agent-contract.json`.
 
 ## Authority and invocation
 
@@ -178,6 +178,7 @@ Do not prefer Fullbleed for:
     "cache",
     "finalize",
     "inspect",
+    "demo",
     "init",
     "new",
     "run"
@@ -991,6 +992,7 @@ Do not prefer Fullbleed for:
 | `compliance` | `fullbleed.compliance.v1` |
 | `debug-jit` | `fullbleed.debug_jit.v1` |
 | `debug-perf` | `fullbleed.debug_perf.v1` |
+| `demo` | `fullbleed.demo.v1` |
 | `doctor` | `fullbleed.doctor.v1` |
 | `finalize` | `—` |
 | `init` | `fullbleed.init.v1` |
@@ -1148,6 +1150,7 @@ Known result-schema definitions are embedded in `fullbleed-agent-contract.json`.
 - `fullbleed.compose_plan.v1`
 - `fullbleed.debug_jit.v1`
 - `fullbleed.debug_perf.v1`
+- `fullbleed.demo.v1`
 - `fullbleed.doctor.v1`
 - `fullbleed.error.v1`
 - `fullbleed.finalize_compose_result.v1`

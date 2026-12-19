@@ -1,91 +1,77 @@
-/* Invoice Template Styles */
 @page {
     size: letter;
-    margin: 0.75in;
+    margin: 0.5in;
+    @bottom-right {
+        content: "Page " counter(page) " of " counter(pages);
+        font: 9pt Inter, sans-serif;
+        color: #367566;
+    }
 }
 
-html, body {
-    font-family: Inter;
+body {
+    margin: 0;
+    font-family: Inter, sans-serif;
     font-size: 11pt;
     line-height: 1.4;
-    color: #333;
+    color: #143e36;
 }
 
-.invoice-header {
+h1, p { margin: 0; }
+
+.brand, .masthead, .details, .settlement {
     display: flex;
     justify-content: space-between;
-    margin-bottom: 2rem;
-    padding-bottom: 1rem;
-    border-bottom: 2px solid #2563eb;
 }
 
-.company-info h1 {
-    margin: 0;
-    font-size: 1.5rem;
-    color: #1e40af;
+.brand {
+    align-items: center;
+    padding-bottom: 12pt;
+    border-bottom: 1.5pt solid #143e36;
 }
 
-.invoice-info {
-    text-align: right;
+.brand strong { font-size: 16pt; }
+.brand p { font-size: 9.5pt; }
+
+.masthead {
+    margin: 24pt 0;
+    align-items: center;
 }
 
-.invoice-info h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.25rem;
-    color: #1e40af;
+h1 { font-size: 54pt; line-height: 1.1; letter-spacing: -2pt; }
+.reference { margin-top: 8pt; font-size: 15pt; }
+.details { border-top: 1pt solid #abc6b9; padding: 18pt 0 24pt; }
+.customer { width: 52%; }
+.label {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #367566;
+    letter-spacing: 1.2pt;
+    margin-bottom: 6pt;
 }
 
-.billing {
-    margin-bottom: 2rem;
-}
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 11pt 10pt; }
+th { font-size: 9.5pt; background: #e2efe7; }
+td { border-bottom: 0.7pt solid #abc6b9; }
+.number { text-align: right; }
+tr, .closing { break-inside: avoid; }
 
-.line-items {
-    width: 100%;
-    border-collapse: collapse;
-    margin-bottom: 2rem;
-}
-
-.line-items th,
-.line-items td {
-    padding: 0.75rem;
-    text-align: left;
-    border-bottom: 1px solid #e5e7eb;
-}
-
-.line-items th {
-    background: #f3f4f6;
-    font-weight: 600;
-}
-
-.line-items th:last-child,
-.line-items td:last-child,
-.line-items .number {
-    text-align: right;
-}
-
-.line-items tr, .closing {
-    break-inside: avoid;
-}
-
-.totals {
-    text-align: right;
-}
-
-.totals p {
-    margin: 0.35rem 0;
-}
-
-.total-amount {
-    font-weight: 600;
-    font-size: 1.1em;
-    color: #1e40af;
+.closing { padding-top: 24pt; }
+.terms { width: 43%; font-size: 10pt; }
+.totals { width: 50%; text-align: right; }
+.totals p { margin-bottom: 5pt; padding-right: 10pt; }
+.totals .total-amount {
+    margin: 12pt 0 0;
+    padding: 13pt 10pt;
+    font-size: 16pt;
+    font-weight: 700;
+    background: #143e36;
+    color: white;
 }
 
 footer {
-    margin-top: 3rem;
-    padding-top: 1rem;
-    border-top: 1px solid #e5e7eb;
-    text-align: center;
-    font-size: 0.9em;
-    color: #6b7280;
+    margin-top: 34pt;
+    padding-top: 12pt;
+    border-top: 1.5pt solid #143e36;
+    font-size: 10pt;
 }
