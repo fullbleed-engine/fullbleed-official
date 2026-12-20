@@ -33,6 +33,10 @@ Markdown, DOCX and ODT. Try `fullbleed-print draft.docx report.pdf --preview pag
 or [download an editable field report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/field-notes.zip).
 Fullbleed typesets the content using print CSS, so pagination can change.
 
+Moving from **wkhtmltopdf or Python pdfkit**? [Try a two-page report](https://github.com/fullbleed-engine/fullbleed-official/tree/master/examples/pdfkit_migration)
+with your existing page options, then export the equivalent `@page` rules
+as editable CSS.
+
 ## Choose your language
 
 | Language | Install | Start here |
