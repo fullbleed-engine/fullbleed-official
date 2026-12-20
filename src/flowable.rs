@@ -5143,6 +5143,42 @@ mod text_baseline_tests {
     }
 
     #[test]
+    fn short_wavy_decoration_clips_a_regular_curve_at_the_text_edge() {
+        let pt = Pt::from_f32;
+        for (span, count) in [(0.125, 1), (6.0, 1), (6.125, 2), (12.0, 2)] {
+            let mut canvas = Canvas::new(Size {
+                width: pt(60.0),
+                height: pt(60.0),
+            });
+            super::draw_wavy_text_decoration_line(
+                &mut canvas,
+                pt(4.0),
+                pt(20.0),
+                pt(span),
+                pt(2.0),
+            );
+            let doc = canvas.finish();
+            let commands = &doc.pages[0].commands;
+            assert!(commands.iter().any(|cmd| {
+                matches!(cmd, Command::ClipRect { x, width, .. }
+                    if *x == pt(4.0) && *width == pt(span))
+            }));
+            let mut arcs = 0;
+            for cmd in commands {
+                if let Command::CurveTo { x1, x2, x, .. } = cmd {
+                    let start = pt(4.0 + 6.0 * arcs as f32);
+                    assert_eq!(
+                        (*x1, *x2, *x),
+                        (start + pt(3.0), start + pt(3.0), start + pt(6.0))
+                    );
+                    arcs += 1;
+                }
+            }
+            assert_eq!(arcs, count);
+        }
+    }
+
+    #[test]
     fn css_auto_underline_uses_browser_decoration_geometry() {
         let mut style = TextStyle::default();
         style.font_size = Pt::from_f32(15.0);
@@ -6021,8 +6057,9 @@ fn draw_text_decoration_line_with_ink_skip(
     // Chromium computes intercepts on a stripe inset by half a CSS pixel,
     // then outsets only the clipping rectangle by one CSS pixel vertically.
     let half_css_pixel = Pt::from_f32(0.375);
-    let hole_top = y - thickness / 2.0 - half_css_pixel;
-    let hole_height = thickness + half_css_pixel * 2;
+    let pad = wave_excursion(style, thickness) + half_css_pixel;
+    let hole_top = y - thickness / 2.0 - pad;
+    let hole_height = thickness + pad * 2;
     for (left, right) in skip_intervals {
         append_canvas_rect_path(canvas, x + *left, hole_top, *right - *left, hole_height);
     }
@@ -6175,16 +6212,19 @@ fn draw_text_decorations_for_phase(
         underline_y = baseline + offset + underline_thickness / 2.0;
     }
 
+    // Keep the nearest crest at the offset of the equivalent straight line.
+    // The ink-skip stripe must cover both crests and troughs.
+    let excursion = wave_excursion(style, underline_thickness);
+    underline_y += excursion;
+    let half_height = underline_thickness / 2.0 + excursion;
     let underline_skip_intervals = if matches!(phase, TextDecorationPaintPhase::BeforeGlyphs)
         && style.text_decoration.underline
     {
         text.and_then(|text| {
             font_registry.map(|registry| {
                 let half_css_pixel = Pt::from_f32(0.375);
-                let stripe_top =
-                    underline_y - underline_thickness / 2.0 + half_css_pixel - baseline;
-                let stripe_bottom =
-                    underline_y + underline_thickness / 2.0 - half_css_pixel - baseline;
+                let stripe_top = underline_y - half_height + half_css_pixel - baseline;
+                let stripe_bottom = underline_y + half_height - half_css_pixel - baseline;
                 text_decoration_ink_skip_intervals(
                     registry,
                     style,
@@ -6245,32 +6285,50 @@ fn draw_solid_text_decoration_line(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt,
     stroke_text_decoration_segment(canvas, x, y, width);
 }
 
+fn wave_control_height(thickness: Pt) -> Pt {
+    (thickness * 1.25).max(Pt::from_f32(1.0))
+}
+
+fn wave_excursion(style: &TextStyle, thickness: Pt) -> Pt {
+    if matches!(
+        style.text_decoration_style,
+        crate::style::TextDecorationStyleMode::Wavy
+    ) {
+        // Both cubic controls are at height h. The peak of 3ht(1-t) is 3h/4.
+        wave_control_height(thickness).mul_ratio(3, 4)
+    } else {
+        Pt::ZERO
+    }
+}
+
 fn draw_wavy_text_decoration_line(canvas: &mut Canvas, x: Pt, y: Pt, width: Pt, thickness: Pt) {
     if width <= Pt::ZERO {
         return;
     }
-    let amplitude = (thickness * 1.25).max(Pt::from_f32(1.0));
+    let amplitude = wave_control_height(thickness);
     let wave = (thickness * 6.0).max(Pt::from_f32(6.0));
     let half_wave = wave / 2.0;
     let control_delta = half_wave / 2.0;
     let mut cursor = Pt::ZERO;
     let mut up = true;
+    // Compressing the final half-wave can reverse the controls and create
+    // a cusp. Keep the same curve throughout and crop it to the text span.
+    let pad = amplitude + thickness;
+    canvas.save_state();
+    canvas.clip_rect(x, y - pad, width, pad * 2);
     canvas.set_line_cap(0);
     canvas.set_dash(Vec::new(), Pt::ZERO);
     canvas.set_line_width(thickness);
     canvas.move_to(x, y);
     while cursor < width {
-        let segment = half_wave.min(width - cursor);
-        let end_x = x + cursor + segment;
-        let end_y = y;
+        let control_x = x + cursor + control_delta;
         let control_y = if up { y - amplitude } else { y + amplitude };
-        let c1x = x + cursor + control_delta.min(segment);
-        let c2x = end_x - control_delta.min(segment);
-        canvas.curve_to(c1x, control_y, c2x, control_y, end_x, end_y);
-        cursor = cursor + segment;
+        cursor += half_wave;
+        canvas.curve_to(control_x, control_y, control_x, control_y, x + cursor, y);
         up = !up;
     }
     canvas.stroke();
+    canvas.restore_state();
 }
 
 fn draw_styled_text_decoration_line(
