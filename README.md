@@ -4,7 +4,7 @@
 [![PyPI Downloads](https://img.shields.io/pypi/dm/fullbleed)](https://pypistats.org/packages/fullbleed)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**Turn HTML and CSS into PDFs in Python, Rust, JavaScript and C#.**
+**Turn HTML and CSS into PDFs in Python, Go, Rust, JavaScript and C#.**
 
 Design invoices, reports and print runs with local fonts, tables, page numbers and
 repeating headers. Fullbleed runs a Rust layout engine. The Python wheel includes
@@ -27,6 +27,7 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | Python | `python -m pip install fullbleed` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
 | Node.js and TypeScript | `npm install fullbleed` | [Invoice project](https://docs.fullbleed.dev/getting-started/node/) · [npm](https://www.npmjs.com/package/fullbleed) |
 | Browser JavaScript | `npm install fullbleed` | [Live editor](https://docs.fullbleed.dev/assets/browser-demo/) · [React](https://docs.fullbleed.dev/guides/react-pdf/) · [Vue](https://docs.fullbleed.dev/guides/vue-pdf/) |
+| Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
 | Rust | `cargo add fullbleed` | [Quickstart](https://docs.fullbleed.dev/getting-started/rust/) · [crates.io](https://crates.io/crates/fullbleed) |
 | C# and .NET | `dotnet add package FullBleed.DotNet` | [Quickstart](https://docs.fullbleed.dev/getting-started/dotnet/) · [NuGet](https://www.nuget.org/packages/FullBleed.DotNet) |
 
@@ -86,7 +87,17 @@ Open `fullbleed-demo/invoice.pdf`. The folder also contains a preview,
 HTML, CSS and a runnable script. For a Markdown file, use
 `npx fullbleed@0.12.1 markdown notes.md` to create `notes.pdf`.
 
-Find more examples at [docs.fullbleed.dev](https://docs.fullbleed.dev/), including Rust, C# and browser JavaScript.
+### Go
+
+With Go 1.25 or newer, run this in a fresh directory.
+
+```sh
+go run github.com/fullbleed-engine/fullbleed-go/examples/invoice@v0.1.0
+```
+
+Open `fullbleed-demo/invoice.pdf`. The same directory contains a PNG preview,
+`invoice.html` and `invoice.css`. [Edit the template, change the customer or
+print a batch of letters](https://docs.fullbleed.dev/getting-started/go/). Your Go binary includes the print engine and fonts.
 
 ## More quickstarts
 
