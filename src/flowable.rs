@@ -2004,67 +2004,86 @@ fn footnote_body_width(entry: &PageFootnoteEntry, avail_width: Pt) -> Pt {
         .min(avail_width.max(Pt::ZERO))
 }
 
-fn page_footnote_content_height(entries: &[PageFootnoteEntry], avail_width: Pt) -> Pt {
-    let mut height = Pt::ZERO;
-    let mut compact_line_width = Pt::ZERO;
-    let mut compact_line_height = Pt::ZERO;
-    let flush_compact = |height: &mut Pt, line_width: &mut Pt, line_height: &mut Pt| {
-        if *line_width > Pt::ZERO || *line_height > Pt::ZERO {
-            *height += *line_height;
-            *line_width = Pt::ZERO;
-            *line_height = Pt::ZERO;
-        }
-    };
-
-    for entry in entries {
-        let size = entry.body.wrap(avail_width, huge_pt());
-        match entry.display {
-            FootnoteDisplay::Block => {
-                flush_compact(
-                    &mut height,
-                    &mut compact_line_width,
-                    &mut compact_line_height,
-                );
-                height += size.height.max(Pt::ZERO);
-            }
-            FootnoteDisplay::Inline => {
-                compact_line_width += footnote_body_width(entry, avail_width);
-                compact_line_height = compact_line_height.max(size.height.max(Pt::ZERO));
-            }
-            FootnoteDisplay::Compact => {
-                let width = footnote_body_width(entry, avail_width);
-                if compact_line_width > Pt::ZERO && compact_line_width + width > avail_width {
-                    flush_compact(
-                        &mut height,
-                        &mut compact_line_width,
-                        &mut compact_line_height,
-                    );
-                }
-                compact_line_width += width;
-                compact_line_height = compact_line_height.max(size.height.max(Pt::ZERO));
-            }
+impl PageFootnoteAreaStyle {
+    fn separator_height(&self) -> Pt {
+        if self.border_top_visible {
+            self.border_top_width.max(Pt::ZERO)
+        } else {
+            Pt::ZERO
         }
     }
-    flush_compact(
-        &mut height,
-        &mut compact_line_width,
-        &mut compact_line_height,
-    );
-    height
+}
+
+// The frame, max-height partition and painter must agree on every row break.
+// All coordinates are relative to the top-left of the footnote area.
+struct FootnoteRows {
+    width: Pt,
+    x: Pt,
+    y: Pt,
+    row_height: Pt,
+}
+
+impl FootnoteRows {
+    fn new(area: &PageFootnoteAreaStyle, avail_width: Pt) -> Self {
+        Self {
+            width: avail_width.max(Pt::ZERO),
+            x: Pt::ZERO,
+            y: area.separator_height() + area.padding_top.max(Pt::ZERO),
+            row_height: Pt::ZERO,
+        }
+    }
+
+    fn height(&self) -> Pt {
+        self.y + self.row_height
+    }
+
+    fn next_row(&mut self) {
+        self.y = self.height();
+        self.x = Pt::ZERO;
+        self.row_height = Pt::ZERO;
+    }
+
+    fn place(&mut self, entry: &PageFootnoteEntry) -> Rect {
+        let width = match entry.display {
+            FootnoteDisplay::Block => {
+                self.next_row();
+                self.width
+            }
+            FootnoteDisplay::Inline | FootnoteDisplay::Compact => {
+                // Break between compiled notes. A note wider than a whole row
+                // wraps its own contents at the width we pass to draw().
+                let width = footnote_body_width(entry, self.width);
+                if width > self.width - self.x {
+                    self.next_row();
+                }
+                width
+            }
+        };
+        let height = entry.body.wrap(width, huge_pt()).height.max(Pt::ZERO);
+        let rect = Rect {
+            x: self.x,
+            y: self.y,
+            width,
+            height,
+        };
+        self.x += width;
+        self.row_height = self.row_height.max(height);
+        if matches!(entry.display, FootnoteDisplay::Block) {
+            self.next_row();
+        }
+        rect
+    }
 }
 
 pub fn page_footnote_natural_height(entries: &[PageFootnoteEntry], avail_width: Pt) -> Pt {
     let Some(first) = entries.first() else {
         return Pt::ZERO;
     };
-    let border = if first.area.border_top_visible {
-        first.area.border_top_width.max(Pt::ZERO)
-    } else {
-        Pt::ZERO
-    };
-    border
-        + first.area.padding_top.max(Pt::ZERO)
-        + page_footnote_content_height(entries, avail_width)
+    let mut rows = FootnoteRows::new(&first.area, avail_width);
+    for entry in entries {
+        rows.place(entry);
+    }
+    rows.height()
 }
 
 pub fn page_footnote_height(entries: &[PageFootnoteEntry], avail_width: Pt) -> Pt {
@@ -2089,32 +2108,28 @@ pub fn partition_page_footnotes_for_max_height(
     entries: &[PageFootnoteEntry],
     avail_width: Pt,
 ) -> (Vec<PageFootnoteEntry>, Vec<PageFootnoteEntry>) {
-    let Some(maximum) = entries.first().and_then(|entry| entry.area.max_height) else {
+    let Some(first) = entries.first() else {
+        return (Vec::new(), Vec::new());
+    };
+    let Some(maximum) = first.area.max_height else {
         return (entries.to_vec(), Vec::new());
     };
     let maximum = maximum.max(Pt::ZERO);
+    let mut rows = FootnoteRows::new(&first.area, avail_width);
     let mut retained = Vec::with_capacity(entries.len());
     let mut deferred = Vec::new();
-    let mut deferring = false;
 
     for entry in entries {
-        if !deferring {
-            let mut candidate = retained.clone();
-            candidate.push(entry.clone());
-            if page_footnote_natural_height(&candidate, avail_width) > maximum
-                && matches!(entry.policy, FootnotePolicy::Auto)
-            {
-                deferring = true;
+        if deferred.is_empty() {
+            rows.place(entry);
+            if rows.height() <= maximum || !matches!(entry.policy, FootnotePolicy::Auto) {
+                retained.push(entry.clone());
+                continue;
             }
         }
-
-        if deferring {
-            let mut continuation = entry.clone();
-            continuation.area.max_height = None;
-            deferred.push(continuation);
-        } else {
-            retained.push(entry.clone());
-        }
+        let mut continuation = entry.clone();
+        continuation.area.max_height = None;
+        deferred.push(continuation);
     }
 
     (retained, deferred)
@@ -2136,53 +2151,17 @@ pub fn draw_page_footnotes(
     }
     canvas.save_state();
     canvas.clip_rect(x, y, avail_width, height);
-    let border = if first.area.border_top_visible {
-        first.area.border_top_width.max(Pt::ZERO)
-    } else {
-        Pt::ZERO
-    };
+    let border = first.area.separator_height();
     if border > Pt::ZERO {
         canvas.set_fill_color(first.area.border_top_color);
         canvas.draw_rect(x, y, avail_width, border);
     }
-    let mut cursor_y = y + border + first.area.padding_top.max(Pt::ZERO);
-    let mut inline_x = x;
-    let mut inline_height = Pt::ZERO;
+    let mut rows = FootnoteRows::new(&first.area, avail_width);
     for entry in entries {
-        let size = entry.body.wrap(avail_width, huge_pt());
-        let width = footnote_body_width(entry, avail_width);
-        match entry.display {
-            FootnoteDisplay::Block => {
-                if inline_x > x || inline_height > Pt::ZERO {
-                    cursor_y += inline_height;
-                    inline_x = x;
-                    inline_height = Pt::ZERO;
-                }
-                entry
-                    .body
-                    .draw(canvas, x, cursor_y, avail_width, size.height.max(Pt::ZERO));
-                cursor_y += size.height.max(Pt::ZERO);
-            }
-            FootnoteDisplay::Inline => {
-                entry
-                    .body
-                    .draw(canvas, inline_x, cursor_y, width, size.height.max(Pt::ZERO));
-                inline_x += width;
-                inline_height = inline_height.max(size.height.max(Pt::ZERO));
-            }
-            FootnoteDisplay::Compact => {
-                if inline_x > x && inline_x - x + width > avail_width {
-                    cursor_y += inline_height;
-                    inline_x = x;
-                    inline_height = Pt::ZERO;
-                }
-                entry
-                    .body
-                    .draw(canvas, inline_x, cursor_y, width, size.height.max(Pt::ZERO));
-                inline_x += width;
-                inline_height = inline_height.max(size.height.max(Pt::ZERO));
-            }
-        }
+        let rect = rows.place(entry);
+        entry
+            .body
+            .draw(canvas, x + rect.x, y + rect.y, rect.width, rect.height);
     }
     canvas.restore_state();
 }

@@ -11842,6 +11842,46 @@ mod tests {
     }
 
     #[test]
+    fn inline_footnotes_wrap_before_the_clip_and_reserve_the_extra_row() {
+        let html = "<p>Cite<span>First article</span>Here<span>Other source</span>End<span>Last reference</span></p>";
+        let css = r#"
+            @page { size: 210pt 170pt; margin: 10pt;
+                    @footnote { border-top: 1pt solid; padding-top: 3pt; } }
+            html { font: 12pt/16pt Helvetica; }
+            * { margin: 0; }
+            span { float: footnote; footnote-display: inline; }
+        "#;
+        let engine = FullBleed::builder().build().expect("engine");
+        let document = engine.render_to_document(html, css).expect("render");
+        assert_eq!(document.pages.len(), 1);
+        let page = &document.pages[0];
+        let position = |note: &str| {
+            page.commands
+                .iter()
+                .find_map(|command| match command {
+                    Command::DrawString { text, x, y, .. } if text.contains(note) => Some((*x, *y)),
+                    _ => None,
+                })
+                .expect("complete note")
+        };
+        let first = position("First article");
+        let second = position("Other source");
+        let last = position("Last reference");
+        assert_eq!(first.1, second.1);
+        assert!(second.0 > first.0);
+        assert_eq!(last.0, first.0);
+        assert_eq!(last.1 - first.1, Pt::from_f32(16.0));
+        // The rule sits above both rows and the padding in the 150pt page area.
+        assert!(page.commands.iter().any(|command| matches!(
+            command,
+            Command::DrawRect { y, width, height, .. }
+                if *width == Pt::from_f32(190.0)
+                    && *height == Pt::from_f32(1.0)
+                    && *y == Pt::from_f32(124.0)
+        )));
+    }
+
+    #[test]
     fn footnote_max_height_uses_a_compiled_footnote_only_continuation_page() {
         let html = r#"<!doctype html><html><body>
             <div class="lead"></div><p>Line with note<span class="fn">long note one long note two long note three long note four</span></p>
