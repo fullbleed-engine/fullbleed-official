@@ -34460,6 +34460,7 @@ impl StyleDelta {
             && self.line_height.is_none()
             && self.line_height_var.is_none()
             && self.color.is_none()
+            && self.webkit_clear_text_fill.is_none()
             && self.background_color.is_none()
             && self.color_var.is_none()
             && self.background_color_var.is_none()
@@ -34619,13 +34620,17 @@ impl StyleDelta {
             && self.box_shadow.is_none()
             && self.box_shadows.is_none()
             && self.paint_filter.is_none()
+            && self.paint_filter_raw.is_none()
             && self.backdrop_filter.is_none()
+            && self.backdrop_filter_raw.is_none()
             && self.will_change_backdrop_root.is_none()
             && self.mask_backdrop_root.is_none()
             && self.mix_blend_mode.is_none()
             && self.isolation.is_none()
             && self.opacity.is_none()
             && self.opacity_var.is_none()
+            && self.container_names.is_none()
+            && self.container_type.is_none()
             && self.background_paint.is_none()
             && self.background_paints.is_none()
             && self.background_sizes.is_none()
@@ -34647,6 +34652,7 @@ impl StyleDelta {
             && self.mask_composites.is_none()
             && self.mask_border.is_empty()
             && self.clip_path.is_none()
+            && self.legacy_clip.is_none()
             && self.pagination.break_before.is_none()
             && self.pagination.break_after.is_none()
             && self.pagination.break_inside.is_none()
@@ -34704,6 +34710,8 @@ impl StyleDelta {
             && self.running_name.is_none()
             && self.string_set.is_none()
             && self.float_mode.is_none()
+            && self.footnote_policy.is_none()
+            && self.footnote_display.is_none()
             && self.clear_mode.is_none()
             && self.z_index.is_none()
             && self.perspective.is_none()
@@ -44426,6 +44434,44 @@ mod tests {
         let right = resolver.compute_style(&element("div", None, &["right"]), &root, None, &[]);
         assert_eq!(right.float_mode, FloatMode::Right);
         assert_eq!(right.clear_mode, ClearMode::Both);
+    }
+
+    #[test]
+    fn standalone_footnote_rules_survive_the_cascade() {
+        let resolver = StyleResolver::new(
+            ".note { float: footnote; }
+             .note { footnote-display: inline; }
+             .note { footnote-policy: line; }
+             .stack { footnote-display: block !important; }
+             .stack { footnote-policy: block !important; }
+             .stack { footnote-display: compact; footnote-policy: auto; }",
+        );
+        let root = resolver.default_style();
+        let style = |classes: &[&str]| {
+            resolver.compute_style(&element("span", None, classes), &root, None, &[])
+        };
+        let inline = style(&["note"]);
+        assert_eq!(inline.footnote_display, FootnoteDisplay::Inline);
+        assert_eq!(inline.footnote_policy, FootnotePolicy::Line);
+        let stacked = style(&["note", "stack"]);
+        assert_eq!(stacked.footnote_display, FootnoteDisplay::Block);
+        assert_eq!(stacked.footnote_policy, FootnotePolicy::Block);
+    }
+
+    #[test]
+    fn standalone_container_clip_and_fill_rules_are_not_empty() {
+        let resolver = StyleResolver::new(
+            ".card { container-name: sidebar; }
+             .card { container-type: inline-size; }
+             .card { clip: rect(0px, 24px, 24px, 0px); }
+             .card { -webkit-text-fill-color: transparent; }",
+        );
+        let root = resolver.default_style();
+        let style = resolver.compute_style(&element("div", None, &["card"]), &root, None, &[]);
+        assert_eq!(style.container_names, ["sidebar"]);
+        assert_eq!(style.container_type, ContainerQueryType::InlineSize);
+        assert!(style.legacy_clip.is_some());
+        assert!(style.webkit_clear_text_fill);
     }
 
     #[test]
