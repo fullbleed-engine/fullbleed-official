@@ -1,0 +1,66 @@
+name: Notebook PDF
+
+on:
+  pull_request:
+    paths: ['packages/fullbleed-notebook/**', '.github/workflows/notebook.yml']
+  push:
+    branches: [master, main]
+    paths: ['packages/fullbleed-notebook/**', '.github/workflows/notebook.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notebook-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  notebook:
+    name: Notebook (${{ matrix.os }}, ${{ matrix.engine }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            engine: '2.5.56'
+          - os: windows-latest
+            engine: '2.5.55'
+          - os: macos-latest
+            engine: '2.5.56'
+    env:
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        working-directory: packages/fullbleed-notebook
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Build a standalone wheel
+        run: |
+          python -m pip install --only-binary=:all: hatchling
+          python -m hatchling build -t wheel -d dist
+      - name: Install the wheel, released engine and test tools
+        run: >-
+          python -m pip install --only-binary=:all: "fullbleed==${{ matrix.engine }}"
+          "dist/fullbleed_notebook-0.1.0-py3-none-any.whl[jupyter,math]"
+          pytest pypdf==6.19.0 pypdfium2==5.14.0
+      - name: Check the installed command, Python API and nbconvert exporter
+        run: |
+          python -m pip check
+          python -I -m pytest tests -q
+      - name: Render both versions of the saved sample
+        run: |
+          fullbleed-notebook examples/harbor.ipynb --strict --no-input -o dist/harbor.pdf
+          fullbleed-notebook examples/harbor.ipynb --strict -o dist/harbor-code.pdf
+          python -I tests/check_pages.py dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notebook-pdf-${{ runner.os }}
+          path: packages/fullbleed-notebook/dist/
+          if-no-files-found: error
+          retention-days: 14

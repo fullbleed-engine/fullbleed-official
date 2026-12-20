@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fullbleed-notebook"
+version = "0.1.0"
+description = "Export saved Jupyter notebooks to PDF with Fullbleed, from a terminal or nbconvert."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "fullbleed>=2.5.55,<3",
+    "markdown-it-py>=3,<5",
+    "Pillow>=10",
+]
+
+[project.optional-dependencies]
+jupyter = ["nbconvert>=7.16,<8"]
+math = ["matplotlib>=3.9,<4", "mdit-py-plugins>=0.5,<1"]
+
+[project.scripts]
+fullbleed-notebook = "fullbleed_notebook.__main__:main"
+
+[project.entry-points."nbconvert.exporters"]
+fullbleed = "fullbleed_notebook.exporter:FullbleedExporter"
+
+[project.urls]
+Source = "https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-notebook"
+Issues = "https://github.com/fullbleed-engine/fullbleed-official/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fullbleed_notebook"]
+
+[tool.ruff]
+line-length = 104
