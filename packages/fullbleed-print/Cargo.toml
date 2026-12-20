@@ -1,0 +1,18 @@
+[package]
+name = "fullbleed-print"
+version = "0.1.0"
+edition = "2024"
+description = "Print local HTML and CSS to PDF from files or stdin with one native command, embedded fonts and optional PNG previews."
+license = "MIT"
+repository = "https://github.com/fullbleed-engine/fullbleed-official"
+homepage = "https://docs.fullbleed.dev/"
+readme = "README.md"
+keywords = ["pdf", "html", "cli", "html-to-pdf", "printing"]
+categories = ["command-line-utilities", "text-processing"]
+include = ["src/**", "tests/**", "assets/**", "Cargo.toml", "Cargo.lock", "LICENSE", "THIRD_PARTY_LICENSES.md", "README.md"]
+
+[dependencies]
+fullbleed = { version = "=2.5.56", features = ["svg_raster"] }
+
+[profile.release]
+strip = "symbols"

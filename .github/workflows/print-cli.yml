@@ -1,0 +1,80 @@
+name: Standalone PDF command
+
+on:
+  pull_request:
+    paths:
+      - 'packages/fullbleed-print/**'
+      - '.github/workflows/print-cli.yml'
+      - 'python/fullbleed_assets/fonts/NotoSansSymbols2-Regular.ttf'
+  push:
+    branches: [master]
+    paths:
+      - 'packages/fullbleed-print/**'
+      - '.github/workflows/print-cli.yml'
+      - 'python/fullbleed_assets/fonts/NotoSansSymbols2-Regular.ttf'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            arch: x64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            arch: arm64
+          - os: macos-26-intel
+            target: x86_64-apple-darwin
+            arch: x64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            arch: arm64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            suffix: .exe
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: arm64
+            suffix: .exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/fullbleed-print
+    env:
+      RUST_MIN_STACK: '8388608'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/packages/fullbleed-print/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - name: Install Rust
+        run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt --target ${{ matrix.target }}
+      - run: cargo +1.97.0 fmt --check
+      - run: cargo +1.97.0 test --locked --release --target ${{ matrix.target }}
+      - run: cargo +1.97.0 build --locked --release --target ${{ matrix.target }}
+      - name: Check Linux binary for a dynamic loader
+        if: runner.os == 'Linux'
+        run: |
+          readelf -l target/${{ matrix.target }}/release/fullbleed-print > headers.txt
+          if grep -q INTERP headers.txt; then exit 1; fi
+      - name: Run the command extracted from the archive
+        run: python tools/package.py ${{ matrix.target }} target/${{ matrix.target }}/release/fullbleed-print${{ matrix.suffix }} dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fullbleed-print-${{ matrix.target }}
+          path: packages/fullbleed-print/dist
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
