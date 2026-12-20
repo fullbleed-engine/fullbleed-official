@@ -1418,6 +1418,35 @@ struct BorderImageRasterPatch {
     source: Option<String>,
 }
 
+// The scaled length can be a fraction of a millipoint. Keep that
+// fraction through tile counting, including the solid-slice fast path.
+#[derive(Debug, Clone, Copy)]
+struct BorderImageTile {
+    numerator: i128,
+    denominator: i128,
+}
+
+impl BorderImageTile {
+    fn unscaled(length: Pt) -> Self {
+        Self {
+            numerator: i128::from(length.to_milli_i64()),
+            denominator: 1,
+        }
+    }
+
+    fn scaled(length: Pt, source: Pt, destination: Pt) -> Self {
+        debug_assert!(source > Pt::ZERO && destination > Pt::ZERO);
+        Self {
+            numerator: i128::from(length.to_milli_i64()) * i128::from(destination.to_milli_i64()),
+            denominator: i128::from(source.to_milli_i64()),
+        }
+    }
+
+    fn span(self, length: Pt) -> i128 {
+        i128::from(length.to_milli_i64()) * self.denominator
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BackgroundPositionComponent {
     Start(LengthSpec),
@@ -34615,7 +34644,7 @@ impl ContainerFlowable {
         patch: &BorderImageRasterPatch,
         start: Pt,
         length: Pt,
-        natural: Pt,
+        natural: BorderImageTile,
         mode: BorderImageRepeatMode,
     ) -> Vec<(Pt, Pt)> {
         // Antialiasing adjacent opaque fills independently can show the
@@ -34623,8 +34652,8 @@ impl ContainerFlowable {
         // separate fills on axes where `space` actually leaves gaps. Keep
         // undersized `space` regions empty as well.
         let spaced = mode == BorderImageRepeatMode::Space
-            && natural > Pt::ZERO
-            && length.to_milli_i64() % natural.to_milli_i64() != 0;
+            && natural.numerator > 0
+            && natural.span(length) % natural.numerator != 0;
         let paint_mode = if !spaced && Self::solid_border_image_patch(paint, patch).is_some() {
             BorderImageRepeatMode::Stretch
         } else {
@@ -34636,31 +34665,30 @@ impl ContainerFlowable {
     fn border_image_axis_tiles(
         start: Pt,
         length: Pt,
-        natural_tile: Pt,
+        natural_tile: BorderImageTile,
         mode: BorderImageRepeatMode,
     ) -> Vec<(Pt, Pt)> {
         if length <= Pt::ZERO {
             return Vec::new();
         }
-        let natural = natural_tile.to_milli_i64();
-        if mode == BorderImageRepeatMode::Stretch || natural <= 0 {
+        let step = natural_tile.numerator;
+        let scale = natural_tile.denominator;
+        if mode == BorderImageRepeatMode::Stretch || step * 2 < scale {
             return vec![(start, length)];
         }
-        let extent = length.to_milli_i64();
-        // Round each cumulative offset once. Repeating a quantized tile or
-        // gap accumulates error and can leave a strip at the far corner.
-        let offset = |total: i64, index: i64, parts: i64| {
-            let scaled = i128::from(total) * i128::from(index);
-            Pt::from_milli_i64(((scaled + i128::from(parts / 2)) / i128::from(parts)) as i64)
+        let span = natural_tile.span(length);
+        // Quantize the two edges of each tile only after distributing any gaps.
+        let offset = |value: i128, denominator: i128| {
+            Pt::from_milli_i64(((value + denominator / 2) / denominator) as i64)
         };
         match mode {
             BorderImageRepeatMode::Stretch => vec![(start, length)],
             BorderImageRepeatMode::Round => {
-                let count = ((extent + natural / 2) / natural).max(1);
+                let count = ((span + step / 2) / step).max(1);
                 let mut cursor = start;
                 (1..=count)
                     .map(|index| {
-                        let next = start + offset(extent, index, count);
+                        let next = start + offset(i128::from(length.to_milli_i64()) * index, count);
                         let tile = (cursor, next - cursor);
                         cursor = next;
                         tile
@@ -34670,20 +34698,24 @@ impl ContainerFlowable {
             BorderImageRepeatMode::Space => {
                 // Only complete tiles are retained. A region narrower than one
                 // natural tile stays empty instead of clipping a centered tile.
-                let count = extent / natural;
-                let remainder = extent % natural;
-                // Border-image `space` distributes the remainder around as well as
-                // between tiles (unlike background-repeat's edge-anchored spacing).
+                let count = span / step;
+                let remainder = span % step;
+                // Border-image space has a gap at both ends. Use a common
+                // denominator for the tile length and all count + 1 gaps.
+                let gaps = count + 1;
+                let denominator = scale * gaps;
+                let width = step * gaps;
                 (0..count)
                     .map(|index| {
-                        let before = Pt::from_milli_i64(index * natural);
-                        let gaps = offset(remainder, index + 1, count + 1);
-                        (start + before + gaps, natural_tile)
+                        let left = index * width + (index + 1) * remainder;
+                        let x = offset(left, denominator);
+                        (start + x, offset(left + width, denominator) - x)
                     })
                     .collect()
             }
             BorderImageRepeatMode::Repeat => {
-                let tile = natural_tile;
+                let milli = (step + scale / 2) / scale;
+                let tile = Pt::from_milli_i64(i64::try_from(milli).unwrap_or(i64::MAX));
                 let center = start + length * 0.5;
                 let mut first = center - tile * 0.5;
                 while first > start {
@@ -34721,7 +34753,7 @@ impl ContainerFlowable {
         if source_patch_height <= Pt::ZERO || dest_height <= Pt::ZERO {
             return;
         }
-        let natural = source_patch_width * (dest_height.to_f32() / source_patch_height.to_f32());
+        let natural = BorderImageTile::scaled(source_patch_width, source_patch_height, dest_height);
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
         for (tile_x, tile_width) in
@@ -34766,7 +34798,7 @@ impl ContainerFlowable {
         if source_patch_width <= Pt::ZERO || dest_width <= Pt::ZERO {
             return;
         }
-        let natural = source_patch_height * (dest_width.to_f32() / source_patch_width.to_f32());
+        let natural = BorderImageTile::scaled(source_patch_height, source_patch_width, dest_width);
         canvas.save_state();
         canvas.clip_rect(dest_x, dest_y, dest_width, dest_height);
         for (tile_y, tile_height) in
@@ -35100,18 +35132,18 @@ impl ContainerFlowable {
             // CSS Backgrounds 3 falls back to the opposite edge, then to the
             // source dimension without scaling if neither edge supplies one.
             let natural_width = if source_h[0] > Pt::ZERO && dest_h[0] > Pt::ZERO {
-                source_w[1] * (dest_h[0].to_f32() / source_h[0].to_f32())
+                BorderImageTile::scaled(source_w[1], source_h[0], dest_h[0])
             } else if source_h[2] > Pt::ZERO && dest_h[2] > Pt::ZERO {
-                source_w[1] * (dest_h[2].to_f32() / source_h[2].to_f32())
+                BorderImageTile::scaled(source_w[1], source_h[2], dest_h[2])
             } else {
-                source_w[1]
+                BorderImageTile::unscaled(source_w[1])
             };
             let natural_height = if source_w[0] > Pt::ZERO && dest_w[0] > Pt::ZERO {
-                source_h[1] * (dest_w[0].to_f32() / source_w[0].to_f32())
+                BorderImageTile::scaled(source_h[1], source_w[0], dest_w[0])
             } else if source_w[2] > Pt::ZERO && dest_w[2] > Pt::ZERO {
-                source_h[1] * (dest_w[2].to_f32() / source_w[2].to_f32())
+                BorderImageTile::scaled(source_h[1], source_w[2], dest_w[2])
             } else {
-                source_h[1]
+                BorderImageTile::unscaled(source_h[1])
             };
             let x_tiles = Self::border_image_paint_tiles(
                 &paint,
@@ -43830,7 +43862,7 @@ mod grid_and_transform_regression_tests {
             ContainerFlowable::border_image_axis_tiles(
                 Pt::ZERO,
                 Pt::from_milli_i64(length),
-                Pt::from_milli_i64(natural),
+                BorderImageTile::unscaled(Pt::from_milli_i64(natural)),
                 mode,
             )
         };
@@ -43842,12 +43874,56 @@ mod grid_and_transform_regression_tests {
     }
 
     #[test]
+    fn border_image_counts_use_the_unrounded_cross_axis_scale() {
+        use BorderImageRepeatMode::{Round, Space};
+
+        // Scaling a 5 by 3 patch to 10pt high makes it 50/3 pt wide.
+        let natural = BorderImageTile::scaled(Pt::from_i32(5), Pt::from_i32(3), Pt::from_i32(10));
+        let tiles = |length, mode| {
+            ContainerFlowable::border_image_axis_tiles(
+                Pt::ZERO,
+                Pt::from_milli_i64(length),
+                natural,
+                mode,
+            )
+        };
+        assert_eq!(tiles(99_999, Space).len(), 5);
+        assert_eq!(tiles(100_001, Space).len(), 6);
+        assert_eq!(tiles(74_999, Round).len(), 4);
+        assert_eq!(tiles(75_000, Round).len(), 5);
+        let exact = tiles(100_000, Space);
+        assert_eq!(exact.len(), 6);
+        let mut cursor = Pt::ZERO;
+        for (start, width) in exact {
+            assert_eq!(start, cursor);
+            assert!((16_666..=16_667).contains(&width.to_milli_i64()));
+            cursor += width;
+        }
+        assert_eq!(cursor, Pt::from_i32(100));
+
+        // 107pt leaves seven 1pt gaps, one at each end and five inside.
+        let spaced = tiles(107_000, Space);
+        assert_eq!(spaced.len(), 6);
+        let mut cursor = Pt::ZERO;
+        for (start, width) in spaced {
+            assert_eq!(start - cursor, Pt::from_i32(1));
+            cursor = start + width;
+        }
+        assert_eq!(cursor, Pt::from_i32(106));
+    }
+
+    #[test]
     fn border_image_long_edges_distribute_fractional_millipoints() {
         let start = Pt::from_i32(-20);
         let length = Pt::from_milli_i64(300_120);
         let natural = Pt::from_i32(1);
         for mode in [BorderImageRepeatMode::Round, BorderImageRepeatMode::Space] {
-            let tiles = ContainerFlowable::border_image_axis_tiles(start, length, natural, mode);
+            let tiles = ContainerFlowable::border_image_axis_tiles(
+                start,
+                length,
+                BorderImageTile::unscaled(natural),
+                mode,
+            );
             assert_eq!(tiles.len(), 300);
             let mut cursor = start;
             for (position, size) in tiles {
@@ -43872,7 +43948,7 @@ mod grid_and_transform_regression_tests {
             ContainerFlowable::border_image_axis_tiles(
                 Pt::from_f32(20.0),
                 Pt::from_f32(length),
-                Pt::from_f32(10.0),
+                BorderImageTile::unscaled(Pt::from_f32(10.0)),
                 BorderImageRepeatMode::Space,
             )
         };

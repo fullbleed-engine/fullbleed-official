@@ -124,3 +124,45 @@ def test_solid_border_slice_keeps_intentional_gaps(repeat, axis):
     for offset, expected in [(31, (232, 160, 66)), (43, (255, 255, 255)), (54, (232, 160, 66))]:
         point = (offset, 54) if axis == 0 else (54, offset)
         assert image.getpixel(point) == expected
+
+
+@pytest.mark.parametrize("side,count", [("119.999", 5), ("120", 6), ("120.001", 6)])
+def test_border_image_space_counts_scaled_edges_and_fill(side, count):
+    # A 5px slice scaled by a 10pt / 3px border is exactly 50/3 pt.
+    # Rounding its width to 16.667pt before counting loses the sixth tile.
+    tile = Image.new("RGB", (11, 11), "#16786a")
+    tile.paste("#ed6944", (3, 3, 8, 8))
+    stream = io.BytesIO()
+    tile.save(stream, "PNG")
+    encoded = base64.b64encode(stream.getvalue()).decode("ascii")
+    css = f"""
+        @page {{ size: 150pt 150pt; margin: 0 }}
+        * {{ margin: 0; padding: 0 }}
+        div {{ box-sizing: border-box; width: {side}pt; height: {side}pt;
+               border: 10pt solid transparent; background: white;
+               border-image: url(data:image/png;base64,{encoded}) 3 fill / 10pt space }}
+    """
+    html = "<div></div>"
+    engine = fullbleed.PdfEngine()
+    data = bytes(engine.render_pdf(html, css))
+    assert data == bytes(engine.compile_pdf(html, css).render_pdf())
+    native = Image.open(io.BytesIO(bytes(engine.render_image_pages(html, css, 144)[0]))).convert("RGB")
+    with pdfium.PdfDocument(data) as document:
+        page = document[0]
+        bitmap = page.render(scale=2)
+        try:
+            pdf = bitmap.to_pil().convert("RGB")
+        finally:
+            bitmap.close()
+            page.close()
+
+    for image in (native, pdf):
+        # At 144 dpi, (22, 22) is inside the outer gap if only five fit.
+        for point, color in [
+            ((22, 10), (22, 120, 106)),
+            ((10, 22), (22, 120, 106)),
+            ((22, 22), (237, 105, 68)),
+        ]:
+            assert image.getpixel(point) == (color if count == 6 else (255, 255, 255))
+        if side == "120":
+            assert image.crop((21, 21, 219, 219)).getcolors(1) == [(198 * 198, (237, 105, 68))]
