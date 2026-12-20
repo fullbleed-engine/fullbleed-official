@@ -6316,6 +6316,25 @@ impl StyleResolver {
             }
         }
 
+        // The outer SVG viewport takes its dimensions from the CSS cascade.
+        // Apply presentation attributes before author rules, including auto.
+        if element.tag == "svg" {
+            if let Some(width) = element
+                .attrs
+                .get("width")
+                .and_then(|s| svg_dimension_hint(s))
+            {
+                computed.width = width;
+            }
+            if let Some(height) = element
+                .attrs
+                .get("height")
+                .and_then(|s| svg_dimension_hint(s))
+            {
+                computed.height = height;
+            }
+        }
+
         let matches = self.matching_rules(element, ancestors, false);
 
         if let (Some(logger), Some(node)) = (debug, debug_node.as_ref()) {
@@ -22839,6 +22858,20 @@ fn parse_transform_calls(raw: &str) -> Option<Vec<(String, String)>> {
         i += 1;
     }
     if out.is_empty() { None } else { Some(out) }
+}
+
+fn svg_dimension_hint(raw: &str) -> Option<LengthSpec> {
+    let raw = raw.trim();
+    // Unitless SVG user units map to CSS pixels at the root.
+    if let Ok(px) = raw.parse::<f32>() {
+        return (px.is_finite() && px >= 0.0)
+            .then(|| LengthSpec::Absolute(Pt::from_f32(px * 0.75)));
+    }
+    match parse_single_length_spec(raw)? {
+        LengthSpec::Absolute(pt) if pt < Pt::ZERO => None,
+        LengthSpec::Percent(value) if value < 0.0 => None,
+        length => Some(length),
+    }
 }
 
 fn parse_single_length_spec(raw: &str) -> Option<LengthSpec> {

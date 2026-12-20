@@ -13032,10 +13032,10 @@ pub struct SvgFlowable {
     height: Pt,
     svg_xml: String,
     compiled: Arc<SvgCompiledSurface>,
-    // Only external/replaced SVG images resolve a new SVG viewport after CSS
-    // layout and object-fit. Inline SVG keeps its inherited font context and
-    // existing compiled coordinate space. Keep one recent viewport, not an
-    // unbounded cache of per-record sizes in a variable-data job.
+    // Recompile at the used viewport when CSS layout changes its size.
+    // Keep the inherited font and opacity context for inline SVG and cache
+    // only one recent viewport across repeated variable-data renders.
+    viewport_font: Option<Arc<svg::SvgFontContext>>,
     replaced_viewport: Option<Arc<std::sync::Mutex<Option<Arc<SvgCompiledSurface>>>>>,
     raster_fallback: bool,
     image_rendering: ImageRenderingMode,
@@ -13083,6 +13083,7 @@ impl SvgFlowable {
             height,
             svg_xml,
             compiled,
+            viewport_font: font.cloned().map(Arc::new),
             replaced_viewport: None,
             raster_fallback: false,
             image_rendering: ImageRenderingMode::Auto,
@@ -13137,7 +13138,12 @@ impl SvgFlowable {
         if let Some(surface) = cached.as_ref().filter(|surface| surface.size == size) {
             return Arc::clone(surface);
         }
-        let surface = SvgCompiledSurface::compile(&self.svg_xml, size, None, self.raster_fallback);
+        let surface = SvgCompiledSurface::compile(
+            &self.svg_xml,
+            size,
+            self.viewport_font.as_deref(),
+            self.raster_fallback,
+        );
         *cached = Some(Arc::clone(&surface));
         surface
     }
@@ -13206,12 +13212,14 @@ impl SvgFlowable {
                 height: self.height,
             };
         }
-        let width = if avail_width > Pt::ZERO && avail_width < huge_pt() {
+        // A resolved zero viewport suppresses SVG painting. Only an
+        // indefinite layout measurement may fall back to the nominal size.
+        let width = if avail_width >= Pt::ZERO && avail_width < huge_pt() {
             avail_width
         } else {
             self.width
         };
-        let height = if avail_height > Pt::ZERO && avail_height < huge_pt() {
+        let height = if avail_height >= Pt::ZERO && avail_height < huge_pt() {
             avail_height
         } else {
             self.height
@@ -13389,13 +13397,13 @@ impl Flowable for SvgFlowable {
 
     fn draw(&self, canvas: &mut Canvas, x: Pt, y: Pt, avail_width: Pt, avail_height: Pt) {
         canvas.record_destination_point(x, y);
-        if !self.visible {
+        let area = self.layout_size(avail_width, avail_height);
+        if !self.visible || area.width <= Pt::ZERO || area.height <= Pt::ZERO {
             return;
         }
         let tagged = self.tag_role.as_ref().map(|role| {
             canvas.begin_tag(role.as_ref(), self.alt.clone(), None, None, None, false);
         });
-        let area = self.layout_size(avail_width, avail_height);
         let fit_area = self.slice_full_size.unwrap_or(area);
         let (offset_x, offset_y, width, height, _object_clip) =
             self.object_fit_rect(fit_area.width, fit_area.height);
@@ -13501,6 +13509,38 @@ mod svg_flowable_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn inline_svg_relayout_preserves_the_wrapper_context_and_fragment_bounds() {
+        let context = crate::svg::SvgFontContext {
+            style: crate::TextStyle::default(),
+            registry: None,
+            root_opacity_in_wrapper: true,
+        };
+        let width = Pt::from_f32(350.0);
+        let height = Pt::from_f32(140.0);
+        let svg = SvgFlowable::new_pt_with_font_context(
+            Pt::from_f32(225.0),
+            height,
+            "<svg viewBox='0 0 250 100'><rect data-fb-id='art' width='250' height='100'/></svg>",
+            Some(&context),
+        )
+        .with_replaced_viewport()
+        .with_available_size(true);
+        let size = svg.wrap(width, height);
+        assert_eq!(size, Size { width, height });
+        let surface = svg.compiled_for_viewport(size.width, size.height);
+        assert!(surface.root_opacity_in_wrapper);
+        let art = surface
+            .authoring_fragments
+            .iter()
+            .find(|item| item.source_id == "art")
+            .unwrap();
+        assert_eq!(
+            (art.x, art.y, art.width, art.height),
+            (Pt::ZERO, Pt::ZERO, width, height)
+        );
     }
 
     #[test]
