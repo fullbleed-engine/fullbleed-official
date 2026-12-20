@@ -11704,31 +11704,31 @@ fn parse_border_image_repeat_mode(raw: &str) -> Option<BorderImageRepeatMode> {
 fn parse_border_image_slice(raw: &str) -> Option<([BorderImageSliceValue; 4], bool)> {
     let mut fill = false;
     let mut values = Vec::new();
-    for token in split_top_level_whitespace(raw) {
+    for token in crate::css_native::image_border_components(raw)? {
         if token.eq_ignore_ascii_case("fill") {
             if fill {
                 return None;
             }
             fill = true;
         } else {
-            values.push(parse_border_image_slice_value(&token)?);
+            values.push(parse_border_image_slice_value(token)?);
         }
     }
     Some((expand_border_image_quad(&values)?, fill))
 }
 
 fn parse_border_image_width(raw: &str) -> Option<[BorderImageWidthValue; 4]> {
-    let values = split_top_level_whitespace(raw)
-        .iter()
-        .map(|token| parse_border_image_width_value(token))
+    let values = crate::css_native::image_border_components(raw)?
+        .into_iter()
+        .map(parse_border_image_width_value)
         .collect::<Option<Vec<_>>>()?;
     expand_border_image_quad(&values)
 }
 
 fn parse_border_image_outset(raw: &str) -> Option<[BorderImageOutsetValue; 4]> {
-    let values = split_top_level_whitespace(raw)
-        .iter()
-        .map(|token| parse_border_image_outset_value(token))
+    let values = crate::css_native::image_border_components(raw)?
+        .into_iter()
+        .map(parse_border_image_outset_value)
         .collect::<Option<Vec<_>>>()?;
     expand_border_image_quad(&values)
 }
@@ -11799,14 +11799,17 @@ fn apply_border_image_shorthand(raw: &str, delta: &mut StyleDelta) -> bool {
     if sections.len() > 3 {
         return false;
     }
-    let mut sizes: [Vec<String>; 3] = Default::default();
+    let mut sizes: [Vec<&str>; 3] = Default::default();
     let mut repeat_tokens = Vec::new();
     for (index, section) in sections.iter().enumerate() {
         let mut after_sizes = false;
-        for token in split_top_level_whitespace(section) {
-            if parse_border_image_repeat_mode(&token).is_some() {
+        let Some(tokens) = crate::css_native::image_border_components(section) else {
+            return false;
+        };
+        for token in tokens {
+            if parse_border_image_repeat_mode(token).is_some() {
                 repeat_tokens.push(token);
-            } else if let Some(value) = parse_border_image_source_value(&token) {
+            } else if let Some(value) = parse_border_image_source_value(token) {
                 if parsed.source.replace(value).is_some() {
                     return false;
                 }
@@ -48006,6 +48009,37 @@ mod tests {
     }
 
     #[test]
+    fn border_image_components_do_not_require_whitespace_after_functions_or_percentages() {
+        let resolver = StyleResolver::new(
+            r#"
+            .spaced { border-image: linear-gradient(red, blue) 25% 30% fill / 5% 10% round }
+            .compact { border-image: linear-gradient(red, blue)25%30%fill/5%10%round }
+            .long { border-image-source: linear-gradient(red, blue);
+                    border-image-slice: 25%30%fill; border-image-width: 5%10%;
+                    border-image-repeat: round }
+            .url { border-image: url("tiles/a/b.png")12//2 }
+            "#,
+        );
+        let root = resolver.default_style();
+        let border = |class| {
+            resolver
+                .compute_style(&element("div", None, &[class]), &root, None, &[])
+                .border_image
+                .clone()
+        };
+        let spaced = border("spaced");
+        assert!(spaced.fill && spaced.source.is_some());
+        assert_ne!(spaced.slice[0], spaced.slice[1]);
+        assert_ne!(spaced.width[0], spaced.width[1]);
+        assert_eq!(border("compact"), spaced);
+        assert_eq!(border("long"), spaced);
+        let image = border("url");
+        assert!(image.source.is_some());
+        assert_eq!(image.slice, [BorderImageSliceValue::Number(12.0); 4]);
+        assert_eq!(image.outset, [BorderImageOutsetValue::Number(2.0); 4]);
+    }
+
+    #[test]
     fn incomplete_border_image_sections_preserve_previous_declarations() {
         for invalid in [
             "12 /",
@@ -48016,6 +48050,10 @@ mod tests {
             "none / 3",
             "12/round/4",
             "12 / 3 round 4",
+            "12fill / 5px",
+            "12 / 5pxround",
+            "12 / 5 px",
+            "12 % / 5px",
         ] {
             let resolver = StyleResolver::new(&format!(
                 ".x {{ border-image-slice: 15; border-image: {invalid}; }}"

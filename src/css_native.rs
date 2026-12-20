@@ -715,6 +715,38 @@ pub(crate) fn parse_identifier(input: &str) -> Option<String> {
     (tokens.len() == 1).then(|| tokens[0].clone())
 }
 
+/// Split one slash-delimited section of an image border without requiring
+/// whitespace between CSS tokens. Keep dimensions intact and preserve the
+/// original function text for URL, gradient and length parsing.
+pub(crate) fn image_border_components(input: &str) -> Option<Vec<&str>> {
+    let mut values = Vec::new();
+    let mut cursor = skip_css_whitespace(input, 0);
+    while cursor < input.len() {
+        // At most four slices, fill, an image and two repeat keywords.
+        if values.len() == 8 {
+            return None;
+        }
+        let start = cursor;
+        if let Some(len) = css_number_end(&input[cursor..]) {
+            cursor += len;
+            if input.as_bytes().get(cursor) == Some(&b'%') {
+                cursor += 1;
+            } else if could_start_identifier(input, cursor) {
+                // For example, 5pxround is a single (invalid) dimension.
+                cursor = parse_identifier_at(input, cursor)?.1;
+            }
+        } else {
+            cursor = parse_identifier_at(input, cursor)?.1;
+            if input.as_bytes().get(cursor) == Some(&b'(') {
+                cursor = parse_function_arguments_at(input, cursor)?.1;
+            }
+        }
+        values.push(&input[start..cursor]);
+        cursor = skip_css_whitespace(input, cursor);
+    }
+    Some(values)
+}
+
 /// Tokenize the bounded component-value subset used by native property grammars.
 ///
 /// Functions retain their argument source so consumers can apply property-specific comma and
