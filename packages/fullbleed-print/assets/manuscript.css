@@ -1,0 +1,43 @@
+/* Print defaults for Pandoc content. Additional --css files follow these rules. */
+@page {
+  size: A4;
+  margin: 18mm 20mm 20mm;
+  @bottom-right {
+    content: counter(page) "   /   " counter(pages);
+    font: 9pt Inter;
+    color: #455572;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: #182942; font-size: 10.5pt; line-height: 1.52; }
+header { border-top: 5pt solid #db5838; border-bottom: 1pt solid #c2cdda; padding: 14pt 0 13pt; margin-bottom: 18pt; }
+.title { font-size: 32pt; line-height: 1.07; margin: 0 0 7pt; }
+.subtitle { font-size: 14pt; margin: 0 0 8pt; color: #415576; }
+.author { font-weight: bold; margin: 0; }
+.date { font-size: 9pt; color: #a13a20; margin: 1pt 0 0; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.18; break-after: avoid; margin: 15pt 0 6pt; }
+h1, h2 { font-family: "DM Serif Display"; font-weight: normal; }
+h1 { font-size: 23pt; }
+h2 { font-size: 18pt; }
+h3 { font-size: 13pt; color: #a13a20; }
+h4, h5, h6 { font-size: 11pt; }
+p, ul, ol, dl { margin: 0 0 8pt; }
+li p { margin: 0; }
+li { margin-bottom: 3pt; }
+a { color: #224d8a; }
+blockquote { border-left: 3pt solid #db5838; background: #fff4ed; padding: 10pt 13pt 4pt; margin: 12pt 0; }
+figure, pre { margin: 12pt 0; }
+figure { break-inside: avoid; }
+img { max-width: 100%; height: auto; }
+figcaption, caption { font-size: 9pt; color: #415576; margin: 5pt 0; }
+table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 10pt 0 15pt; }
+th, td { padding: 6pt 8pt; border-bottom: 0.6pt solid #c2cdda; text-align: left; }
+th { background: #193355; color: white; }
+tbody tr:nth-child(even) { background: #edf3fb; }
+pre, code { font-family: Inter; font-size: 9pt; background: #edf3fb; }
+pre { padding: 9pt; white-space: pre-wrap; overflow-wrap: anywhere; }
+hr { border: 0; border-top: 1pt solid #c2cdda; }
+.footnotes { margin-top: 16pt; font-size: 9pt; color: #415576; }
+sup { vertical-align: super; font-size: 75%; line-height: 0; }
+.footnote-ref { color: #a13a20; font-weight: bold; }
+.footnote-back { display: none; }

@@ -69,8 +69,10 @@ jobs:
         run: |
           readelf -l target/${{ matrix.target }}/release/fullbleed-print > headers.txt
           if grep -q INTERP headers.txt; then exit 1; fi
+      - name: Get Pandoc for the document tests
+        run: python tools/fetch_pandoc.py ${{ matrix.target }} target/reader
       - name: Run the command extracted from the archive
-        run: python tools/package.py ${{ matrix.target }} target/${{ matrix.target }}/release/fullbleed-print${{ matrix.suffix }} dist
+        run: python tools/package.py ${{ matrix.target }} target/${{ matrix.target }}/release/fullbleed-print${{ matrix.suffix }} dist --pandoc target/reader/pandoc${{ matrix.suffix }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fullbleed-print-${{ matrix.target }}

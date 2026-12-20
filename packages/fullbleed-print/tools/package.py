@@ -6,6 +6,7 @@ import argparse
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import platform
 import struct
@@ -70,12 +71,13 @@ def archive(binary, output, label):
     return dest, packed[f"{base}/{PROGRAM}"]
 
 
-def verify(exe, cwd, samples):
+def verify(exe, cwd, samples, pandoc):
     checks = []
 
-    def run(*args, stdin=b"", status=0):
+    def run(*args, stdin=b"", status=0, env=None):
         result = subprocess.run(
-            [exe, *args], cwd=cwd, input=stdin, capture_output=True, timeout=90
+            [exe, *args], cwd=cwd, input=stdin, capture_output=True, timeout=90,
+            env={**os.environ, **(env or {})},
         )
         require(result.returncode == status, (args, result.returncode, result.stderr[:360]))
         if status:
@@ -157,7 +159,11 @@ def verify(exe, cwd, samples):
         "page-1.png": pages[0].read_bytes(), "page-2.png": pages[1].read_bytes(),
     }.items():
         (samples / name).write_bytes(data)
-    return checks
+    reader = None
+    if pandoc:
+        import documents
+        reader = documents.verify(run, cwd, samples, pandoc.resolve(strict=True))
+    return checks, reader
 
 
 def main():
@@ -165,6 +171,7 @@ def main():
     parser.add_argument("target", choices=TARGETS)
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--pandoc", type=Path, help="Also verify Markdown, DOCX and ODT conversions")
     args = parser.parse_args()
     label = TARGETS[args.target]
     args.output.mkdir(parents=True)
@@ -175,10 +182,10 @@ def main():
         exe = cwd / PROGRAM
         exe.write_bytes(program)
         exe.chmod(0o755)
-        checks = verify(exe, cwd, samples)
+        checks, reader = verify(exe, cwd, samples, args.pandoc)
     report = {
         "name": NAME, "version": VERSION, "engine": ENGINE, "target": args.target,
-        "runner": platform.machine(), "archive": path.name, "sha256": digest(path.read_bytes()),
+        "runner": platform.machine(), "pandoc": reader, "archive": path.name, "sha256": digest(path.read_bytes()),
         "executable": digest(program), "cases": checks,
         "samples": {f.name: digest(f.read_bytes()) for f in sorted(samples.iterdir())},
     }

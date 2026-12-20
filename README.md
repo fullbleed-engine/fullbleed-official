@@ -28,6 +28,11 @@ Run `fullbleed-print demo` to get the Northstar invoice above, editable HTML
 and CSS, and a PNG preview. Use `fullbleed-print report.html report.pdf --css print.css`
 to print your own trusted files.
 
+With [Pandoc](https://pandoc.org/installing.html) installed, you can also print
+Markdown, DOCX and ODT. Try `fullbleed-print draft.docx report.pdf --preview pages`
+or [download an editable field report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/field-notes.zip).
+Fullbleed typesets the content using print CSS, so pagination can change.
+
 ## Choose your language
 
 | Language | Install | Start here |

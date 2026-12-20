@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bicycle trips by day</title>
+<style>
+@page { size: 476pt 138pt; margin: 0 }
+* { margin: 0; padding: 0; box-sizing: border-box }
+body { font-family: Inter; color: #193355 }
+.plot { position: relative; width: 476pt; height: 138pt; background: #f2f5fa }
+.line { position: absolute; left: 13pt; width: 450pt; height: 0.6pt; background: #c5d0e2 }
+.bar { position: absolute; bottom: 26pt; width: 51pt; padding-top: 6pt; background: #193355 }
+.weekend { background: #be4426 }
+strong { display: block; text-align: center; font-size: 10pt; color: #fff }
+.day { position: absolute; bottom: 7pt; width: 51pt; text-align: center; font-size: 9pt }
+</style>
+</head>
+<body>
+<div class="plot">
+  <div class="line" style="bottom:26pt"></div>
+  <div class="line" style="bottom:58pt"></div>
+  <div class="line" style="bottom:90pt"></div>
+  <div class="line" style="bottom:122pt"></div>
+  <div class="bar" style="left:16pt; height:38.72pt"><strong>242</strong></div>
+  <div class="day" style="left:16pt">Mon</div>
+  <div class="bar" style="left:81.5pt; height:46.40pt"><strong>290</strong></div>
+  <div class="day" style="left:81.5pt">Tue</div>
+  <div class="bar" style="left:147pt; height:40.96pt"><strong>256</strong></div>
+  <div class="day" style="left:147pt">Wed</div>
+  <div class="bar" style="left:212.5pt; height:49.92pt"><strong>312</strong></div>
+  <div class="day" style="left:212.5pt">Thu</div>
+  <div class="bar" style="left:278pt; height:56.00pt"><strong>350</strong></div>
+  <div class="day" style="left:278pt">Fri</div>
+  <div class="bar weekend" style="left:343.5pt; height:87.04pt"><strong>544</strong></div>
+  <div class="day" style="left:343.5pt">Sat</div>
+  <div class="bar weekend" style="left:409pt; height:80.00pt"><strong>500</strong></div>
+  <div class="day" style="left:409pt">Sun</div>
+</div>
+</body>
+</html>

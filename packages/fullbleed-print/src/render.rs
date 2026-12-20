@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-use crate::{Result, args::Job};
+use crate::{
+    Result,
+    args::{Format, Job},
+    pandoc,
+};
 use fullbleed::{Asset, AssetBundle, AssetKind, FullBleed};
 use std::{
     env, fs,
@@ -51,7 +55,7 @@ fn read(path: &Path, stream: bool, budget: &mut usize, kind: &str) -> Result<Vec
 }
 
 fn text(path: &Path, stdin: bool, remaining: &mut usize) -> Result<String> {
-    let bytes = read(path, stdin, remaining, "16 MiB HTML and CSS")?;
+    let bytes = read(path, stdin, remaining, "16 MiB document and CSS")?;
     let s = String::from_utf8(bytes)
         .map_err(|_| format!("{} must contain UTF-8 text", path.display()))?;
     Ok(s.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(s))
@@ -104,24 +108,44 @@ pub struct Output {
 pub fn print(job: &Job) -> Result<Output> {
     let mut remaining = TEXT_LIMIT;
     let stdin = job.input == Path::new("-");
-    let html = text(&job.input, stdin, &mut remaining)?;
-    if html.trim().is_empty() {
-        return Err("empty HTML input".into());
-    }
     let mut css = String::from("body { font-family: Inter; }\n");
+    if job.format != Format::Html {
+        css.push_str(include_str!("../assets/manuscript.css"));
+    }
     for file in &job.styles {
         css.push_str(&text(file, false, &mut remaining)?);
         css.push('\n');
     }
+    let limit = remaining;
+    let html = match job.format {
+        Format::Html | Format::Markdown => {
+            let source = text(&job.input, stdin, &mut remaining)?;
+            if source.trim().is_empty() {
+                return Err("empty document input".into());
+            }
+            if job.format == Format::Html {
+                source
+            } else {
+                pandoc::convert(job.format, source.as_bytes(), limit)?
+            }
+        }
+        Format::Docx | Format::Odt => {
+            let source = read(&job.input, stdin, &mut remaining, "16 MiB document and CSS")?;
+            pandoc::convert(job.format, &source, limit)?
+        }
+    };
     let engine = engine(&job.fonts)?;
 
     // This one-shot command resolves all CLI paths before moving to the
     // document directory. Only template image references use that directory.
-    if !stdin {
-        if let Some(parent) = job.input.parent().filter(|p| !p.as_os_str().is_empty()) {
-            env::set_current_dir(parent)?;
-        }
+    if let Some(parent) = job.input.parent().filter(|p| !p.as_os_str().is_empty()) {
+        env::set_current_dir(parent)?;
     }
+    let html = if job.format == Format::Markdown {
+        crate::markdown::resolve(&html, limit)?
+    } else {
+        html
+    };
     let (pdf, report, document) = engine.render_with_glyph_report_and_document(&html, &css)?;
     let pages = document.pages.len();
     if pages == 0 || pages > job.limit {
