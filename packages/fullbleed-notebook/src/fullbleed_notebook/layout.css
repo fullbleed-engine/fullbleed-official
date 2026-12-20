@@ -1,0 +1,51 @@
+@page {
+    size: PAPER_SIZE;
+    margin: 42pt 48pt 48pt;
+    @bottom-right {
+        content: counter(page) "  /  " counter(pages);
+        font-family: Inter;
+        font-size: 8pt;
+        color: #647d83;
+    }
+}
+body {
+    margin: 0;
+    font-family: Inter, "Noto Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2";
+    color: #203944;
+    font-size: 10.5pt;
+    line-height: 1.46;
+    overflow-wrap: anywhere;
+}
+h1, h2, h3, h4, h5, h6, .prompt {
+    break-after: avoid;
+    line-height: 1.18;
+    font-weight: 700;
+    margin: 14pt 0 6pt;
+}
+h1 { font-size: 27pt; margin-top: 0; padding-top: 9pt; border-top: 3pt solid #117768; }
+h2 { font-size: 16pt; color: #0c6258; }
+h3 { font-size: 13pt; }
+p, ul, ol, pre, table, .figure, blockquote { margin: 0 0 10pt; }
+ul, ol { padding-left: 18pt; }
+hr { border: 0; border-top: 1pt solid #c8d9d8; margin: 14pt 0; }
+blockquote { background-color: #eef6f3; border-left: 3pt solid #168372; padding: 9pt 13pt; }
+blockquote p:last-child { margin-bottom: 0; }
+table { border-collapse: collapse; font-size: 9pt; width: 100%; }
+tr { break-inside: avoid; }
+th, td { text-align: left; border-bottom: 0.6pt solid #c8d9d8; padding: 5pt 7pt; }
+th { font-weight: 600; }
+thead th { color: white; background-color: #203944; }
+.prompt { font-size: 8pt; color: #126d62; margin: 6pt 0 3pt; }
+code, pre {
+    font-family: Courier, "Noto Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2";
+    font-size: 9pt;
+    line-height: 1.32;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+}
+pre { padding: 7pt 10pt; background-color: #f2f6f6; }
+.result, .raw { background-color: white; border-left: 1pt solid #b5cccb; }
+.error, .omitted { color: #902c18; background-color: #fff2e9; }
+.figure { break-inside: avoid; text-align: center; }
+img { max-width: 100%; height: auto; max-height: 350pt; }
