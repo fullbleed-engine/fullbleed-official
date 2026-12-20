@@ -1,20 +1,21 @@
-# Print HTML and CSS to PDF with one native command
+# Print HTML, Markdown and Word documents to PDF with one native command
 
 `fullbleed-print` reads a local file or stdin and writes a PDF. The executable
 includes Fullbleed 2.5.56, Inter, DM Serif Display, Bebas Neue and an editable
-invoice. It runs offline without a browser, Python or system fonts.
+invoice. HTML and CSS work offline without a browser, Python or system fonts.
+For Markdown, Word and OpenDocument files, install Pandoc as a local reader.
 
 ## Try the invoice
 
-Download the 0.1.0 archive for your computer. The binaries are unsigned.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.1.0/SHA256SUMS)
+Download the 0.2.0 archive for your computer. The binaries are unsigned.
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/SHA256SUMS)
 and extract it.
 
 | System | Intel / AMD 64-bit | ARM64 |
 | --- | --- | --- |
-| Linux | [Linux x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.1.0/fullbleed-print-0.1.0-linux-x86_64.tar.gz) | [Linux arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.1.0/fullbleed-print-0.1.0-linux-arm64.tar.gz) |
-| macOS | [macOS x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.1.0/fullbleed-print-0.1.0-macos-x86_64.tar.gz) | [macOS Apple silicon](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.1.0/fullbleed-print-0.1.0-macos-arm64.tar.gz) |
-| Windows | [Windows x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.1.0/fullbleed-print-0.1.0-windows-x86_64.zip) | [Windows arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.1.0/fullbleed-print-0.1.0-windows-arm64.zip) |
+| Linux | [Linux x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-linux-x86_64.tar.gz) | [Linux arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-linux-arm64.tar.gz) |
+| macOS | [macOS x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-macos-x86_64.tar.gz) | [macOS Apple silicon](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-macos-arm64.tar.gz) |
+| Windows | [Windows x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-windows-x86_64.zip) | [Windows arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-windows-arm64.zip) |
 
 Open a terminal in the extracted folder. On Windows use `.\fullbleed-print.exe`
 in place of `./fullbleed-print`. To build from a source checkout, run
@@ -32,6 +33,36 @@ Edit the customer in `fullbleed-demo/invoice.html` or change the colors in
 ```sh
 ./fullbleed-print fullbleed-demo/invoice.html revision.pdf --css fullbleed-demo/invoice.css --max-pages 1 --preview proof
 ```
+
+## Turn a draft into a report
+
+[Download the editable report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/field-notes.zip)
+or [open its PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/activity.pdf).
+Install [Pandoc](https://pandoc.org/installing.html), make sure `pandoc --version`
+works in your terminal and extract the sample into the executable's folder.
+
+```sh
+./fullbleed-print activity.docx report.pdf --preview pages
+./fullbleed-print activity.md notes.pdf
+./fullbleed-print activity.odt handout.pdf --css handout.css
+```
+
+Use `--from markdown`, `--from docx`, `--from odt` or `--from html` to override
+the file extension or read that format from stdin. Unrecognized extensions
+and stdin default to HTML. The file and its converted HTML each have a 16 MiB
+limit including your CSS.
+
+- Markdown (`.md` or `.markdown`) uses Pandoc 3.3 or newer. Keep local images
+  beside the document or use relative paths. Remote image URLs are rejected.
+  Raw HTML is disabled in this reader. Use HTML input for hand-written markup.
+- Word (`.docx`) and OpenDocument (`.odt`) need Pandoc 3.6 or newer with its
+  data files bundled. Use embedded images. For legacy `.doc` files, save as
+  DOCX first.
+- Pandoc reads the content and Fullbleed lays it out again. Headings, tables
+  and images can move. Word page breaks, headers and exact page geometry
+  may change. Check the previews before sharing.
+- Print styles start with [manuscript.css](https://github.com/fullbleed-engine/fullbleed-official/blob/fullbleed-print-v0.2.0/packages/fullbleed-print/assets/manuscript.css).
+  Add `--css FILE` to override those rules. Pandoc warnings stop the export.
 
 ## Use in scripts
 

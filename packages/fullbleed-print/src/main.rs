@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 mod args;
+mod markdown;
+mod pandoc;
 mod render;
 
 use args::{Command, Job};
@@ -65,6 +67,7 @@ fn demo(dir: PathBuf) -> Result<Job> {
     save(&css, include_bytes!("../assets/invoice.css"))?;
     Ok(Job {
         input,
+        format: args::Format::Html,
         styles: vec![css],
         fonts: vec![],
         output: dir.join("invoice.pdf"),

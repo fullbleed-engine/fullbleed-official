@@ -46,6 +46,9 @@ fn bad_arguments_use_the_usage_status() {
         vec!["--max-pages", "0", "-", "-"],
         vec!["--max-pages", "2", "--max-pages", "1", "-", "-"],
         vec!["--cat", "-", "-"],
+        vec!["--from", "markdown", "--from", "html", "-", "-"],
+        vec!["--from", "unknown", "-", "-"],
+        vec!["-", "-", "--from"],
         vec!["--", "-"],
         vec!["demo", "x", "y"],
     ] {

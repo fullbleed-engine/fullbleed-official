@@ -1,19 +1,54 @@
 // SPDX-License-Identifier: MIT
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Format {
+    Html,
+    Markdown,
+    Docx,
+    Odt,
+}
+
+impl Format {
+    pub fn named(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "html" | "htm" => Some(Self::Html),
+            "md" | "markdown" => Some(Self::Markdown),
+            "docx" => Some(Self::Docx),
+            "odt" => Some(Self::Odt),
+            _ => None,
+        }
+    }
+
+    pub fn infer(path: &Path) -> Self {
+        path.extension()
+            .and_then(|s| s.to_str())
+            .and_then(Self::named)
+            .unwrap_or(Self::Html)
+    }
+}
 
 pub const HELP: &str = "\
-Print trusted local HTML and CSS to PDF.
+Print trusted local documents to PDF.
 
 Usage:
-  fullbleed-print INPUT.html OUTPUT.pdf [OPTIONS]
+  fullbleed-print INPUT OUTPUT.pdf [OPTIONS]
   fullbleed-print - - [OPTIONS]
   fullbleed-print demo [DIRECTORY]
+
+HTML works by itself. Markdown (.md, .markdown) needs Pandoc 3.3 or newer
+on PATH. Word (.docx) and OpenDocument (.odt) need Pandoc 3.6 or newer.
+These formats are typeset from their content with a print stylesheet.
 
 Use - for stdin or stdout. Files and preview directories must be new.
 Relative image paths start in the input file's directory or, for stdin,
 the current directory. Only print trusted input. HTML can read local images.
 
 Options:
+  --from FORMAT     html, markdown, docx or odt. Stdin defaults to HTML.
   --css FILE        Append a UTF-8 stylesheet. Repeat to cascade styles.
   --font FILE       Register a local TTF or OTF font. Repeat for more fonts.
   --max-pages N     Fail after layout if more than N pages (default 1000).
@@ -27,7 +62,8 @@ Options:
 Examples:
   fullbleed-print demo
   fullbleed-print report.html report.pdf --css print.css --preview pages
-  fullbleed-print - letter.pdf --font Brand.ttf
+  fullbleed-print draft.docx article.pdf --max-pages 8
+  fullbleed-print - letter.pdf --from markdown --font Brand.ttf
 ";
 
 pub enum Command {
@@ -40,6 +76,7 @@ pub enum Command {
 
 pub struct Job {
     pub input: PathBuf,
+    pub format: Format,
     pub output: PathBuf,
     pub styles: Vec<PathBuf>,
     pub fonts: Vec<PathBuf>,
@@ -77,6 +114,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, String> {
     let mut files = vec![];
     let mut styles = vec![];
     let mut fonts = vec![];
+    let mut from = None;
     let mut limit = None;
     let mut preview = None;
     let mut dpi = None;
@@ -86,6 +124,13 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, String> {
             "--" => {
                 files.extend(args.by_ref());
                 break;
+            }
+            "--from" if from.is_none() => {
+                let name = value(&mut args, &label)?;
+                from = Some(
+                    Format::named(&name.to_string_lossy())
+                        .ok_or("--from expects html, markdown, docx or odt")?,
+                );
             }
             "--css" => styles.push(value(&mut args, &label)?.into()),
             "--font" => fonts.push(value(&mut args, &label)?.into()),
@@ -116,7 +161,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, String> {
                         .ok_or("--dpi must be 36 to 300")?,
                 );
             }
-            "--max-pages" | "--preview" | "--dpi" => return Err(format!("duplicate {label}")),
+            "--from" | "--max-pages" | "--preview" | "--dpi" => {
+                return Err(format!("duplicate {label}"));
+            }
             "-" => files.push(arg),
             s if s.starts_with('-') => return Err(format!("unknown option {label}")),
             _ => files.push(arg),
@@ -136,6 +183,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, String> {
     }
     Ok(Command::Print(Job {
         input: input.into(),
+        format: from.unwrap_or_else(|| Format::infer(Path::new(input))),
         output: output.into(),
         styles,
         fonts,
