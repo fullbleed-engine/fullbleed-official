@@ -4150,96 +4150,37 @@ fn node_to_flowables_in_scope(
                             root_opacity_in_wrapper: true,
                         };
                         let attrs = element.attributes.borrow();
-                        let (inline_w, inline_h) = inline_dimensions(inline_style.as_deref());
-                        let (width, height) = resolve_svg_dimensions(
-                            inline_w,
-                            inline_h,
-                            attrs.get("width"),
-                            attrs.get("height"),
-                            attrs.get("viewBox").or_else(|| attrs.get("viewbox")),
+                        let sizing = inline_svg_sizing(
                             &style,
+                            attrs.get("viewBox").or_else(|| attrs.get("viewbox")),
                         );
                         let alt = attrs
                             .get("aria-label")
                             .or_else(|| attrs.get("title"))
                             .map(|s| s.to_string());
-                        if svg_raster_fallback && crate::svg::svg_needs_raster_fallback(&xml) {
-                            if let Some(data_uri) =
-                                crate::svg::rasterize_svg_to_data_uri_with_font_context(
-                                    &xml,
-                                    width,
-                                    height,
-                                    Some(&font_context),
-                                )
-                            {
-                                let image = ImageFlowable::new_pt(width, height, data_uri)
-                                    .with_object_fit(style.object_fit)
-                                    .with_object_position(style.object_position)
-                                    .with_image_rendering(style.image_rendering)
-                                    .with_font_metrics(style.font_size, style.root_font_size)
-                                    .with_visible(style.visibility.paints())
-                                    .with_tag_role("Figure")
-                                    .with_alt(alt);
-                                replaced_svg_flowables(
-                                    Box::new(image) as Box<dyn Flowable>,
-                                    &style,
-                                    width,
-                                    height,
-                                )
-                            } else {
-                                let xml_len = xml.len() as u64;
-                                let t_svg = StoryTimer::start(perf);
-                                let svg = SvgFlowable::new_pt_with_font_context(
-                                    width,
-                                    height,
-                                    xml,
-                                    Some(&font_context),
-                                )
-                                .with_form_enabled(svg_form)
-                                .with_visible(style.visibility.paints())
-                                .with_tag_role("Figure")
-                                .with_alt(alt);
-                                if let Some(perf_logger) = perf {
-                                    let ms = t_svg.elapsed_ms();
-                                    perf_logger.log_span_ms("svg.compile", None, ms);
-                                    perf_logger.log_counts(
-                                        "svg.compile",
-                                        None,
-                                        &[("bytes", xml_len)],
-                                    );
-                                }
-                                replaced_svg_flowables(
-                                    Box::new(svg) as Box<dyn Flowable>,
-                                    &style,
-                                    width,
-                                    height,
-                                )
-                            }
-                        } else {
-                            let xml_len = xml.len() as u64;
-                            let t_svg = StoryTimer::start(perf);
-                            let svg = SvgFlowable::new_pt_with_font_context(
-                                width,
-                                height,
-                                xml,
-                                Some(&font_context),
-                            )
-                            .with_form_enabled(svg_form)
-                            .with_visible(style.visibility.paints())
-                            .with_tag_role("Figure")
-                            .with_alt(alt);
-                            if let Some(perf_logger) = perf {
-                                let ms = t_svg.elapsed_ms();
-                                perf_logger.log_span_ms("svg.compile", None, ms);
-                                perf_logger.log_counts("svg.compile", None, &[("bytes", xml_len)]);
-                            }
-                            replaced_svg_flowables(
-                                Box::new(svg) as Box<dyn Flowable>,
-                                &style,
-                                width,
-                                height,
-                            )
+                        let raster_fallback =
+                            svg_raster_fallback && crate::svg::svg_needs_raster_fallback(&xml);
+                        let xml_len = xml.len() as u64;
+                        let t_svg = StoryTimer::start(perf);
+                        let svg = SvgFlowable::new_pt_with_font_context(
+                            sizing.nominal_width,
+                            sizing.nominal_height,
+                            xml,
+                            Some(&font_context),
+                        )
+                        .with_replaced_raster_fallback(raster_fallback, style.image_rendering)
+                        .with_form_enabled(svg_form)
+                        .with_visible(style.visibility.paints())
+                        .with_tag_role("Figure")
+                        .with_alt(alt);
+                        if let Some(perf_logger) = perf {
+                            let ms = t_svg.elapsed_ms();
+                            perf_logger.log_span_ms("svg.compile", None, ms);
+                            perf_logger.log_counts("svg.compile", None, &[("bytes", xml_len)]);
                         }
+                        // The SVG compiler maps viewBox to the used viewport. Keep
+                        // the HTML wrapper for opacity, borders and fragmentation.
+                        wrapped_svg_flowables(svg.with_replaced_viewport(), &style, sizing)
                     })(),
                     "hr" => {
                         let spacer = Spacer::new_pt(style.to_text_style().line_height * 0.5);
@@ -10358,7 +10299,8 @@ mod tests {
     fn svg_auto_dimensions_use_viewbox_when_present() {
         let resolver = StyleResolver::new("");
         let style = resolver.default_style();
-        let (w, h) = resolve_svg_dimensions(None, None, None, None, Some("0 0 220 120"), &style);
+        let size = inline_svg_sizing(&style, Some("0 0 220 120"));
+        let (w, h) = (size.nominal_width, size.nominal_height);
         assert!(
             approx_eq_pt(w, 165.0) && approx_eq_pt(h, 90.0),
             "expected viewBox fallback to 220x120px -> 165x90pt, got {}x{}",
@@ -10371,7 +10313,8 @@ mod tests {
     fn svg_auto_dimensions_do_not_collapse_to_single_point() {
         let resolver = StyleResolver::new("");
         let style = resolver.default_style();
-        let (w, h) = resolve_svg_dimensions(None, None, None, None, None, &style);
+        let size = inline_svg_sizing(&style, None);
+        let (w, h) = (size.nominal_width, size.nominal_height);
         assert!(
             w > Pt::from_f32(1.0) && h > Pt::from_f32(1.0),
             "expected non-trivial default SVG size, got {}x{}",
@@ -10383,15 +10326,10 @@ mod tests {
     #[test]
     fn svg_single_dimension_uses_viewbox_aspect_ratio() {
         let resolver = StyleResolver::new("");
-        let style = resolver.default_style();
-        let (w, h) = resolve_svg_dimensions(
-            Some(Pt::from_f32(165.0)),
-            None,
-            None,
-            None,
-            Some("0 0 220 120"),
-            &style,
-        );
+        let mut style = resolver.default_style();
+        style.width = LengthSpec::Absolute(Pt::from_f32(165.0));
+        let size = inline_svg_sizing(&style, Some("0 0 220 120"));
+        let (w, h) = (size.nominal_width, size.nominal_height);
         assert!(
             approx_eq_pt(w, 165.0) && approx_eq_pt(h, 90.0),
             "expected inferred height from viewBox ratio, got {}x{}",
@@ -18798,35 +18736,20 @@ fn replaced_svg_image_flowables(
         }];
     }
 
+    wrapped_svg_flowables(svg, style, sizing)
+}
+
+fn wrapped_svg_flowables(
+    svg: SvgFlowable,
+    style: &ComputedStyle,
+    sizing: ReplacedImageSizing,
+) -> Vec<LayoutItem> {
     let mut replaced_style = style.clone();
     replaced_style.width = sizing.width;
     replaced_style.height = sizing.height;
     replaced_style.aspect_ratio = sizing.aspect_ratio;
     let child = LayoutItem::Block {
         flowable: Box::new(svg.with_available_size(true)) as Box<dyn Flowable>,
-        flex_grow: 0.0,
-        flex_shrink: 1.0,
-        width_spec: None,
-        order: 0,
-    };
-    container_flowables(vec![child], &replaced_style)
-}
-
-fn replaced_svg_flowables(
-    flowable: Box<dyn Flowable>,
-    style: &ComputedStyle,
-    width: Pt,
-    height: Pt,
-) -> Vec<LayoutItem> {
-    let mut replaced_style = style.clone();
-    if css_size_is_auto(replaced_style.width) {
-        replaced_style.width = LengthSpec::Absolute(width);
-    }
-    if css_size_is_auto(replaced_style.height) {
-        replaced_style.height = LengthSpec::Absolute(height);
-    }
-    let child = LayoutItem::Block {
-        flowable,
         flex_grow: 0.0,
         flex_shrink: 1.0,
         width_spec: None,
@@ -18930,82 +18853,17 @@ fn svg_image_intrinsic_dimensions(xml: &str) -> Option<(Pt, Pt)> {
     }
 }
 
-fn resolve_svg_dimensions(
-    inline_width: Option<Pt>,
-    inline_height: Option<Pt>,
-    attr_width: Option<&str>,
-    attr_height: Option<&str>,
-    view_box: Option<&str>,
-    style: &ComputedStyle,
-) -> (Pt, Pt) {
-    let default_width = Pt::from_f32(300.0 * 0.75);
-    let default_height = Pt::from_f32(150.0 * 0.75);
-    let css_width = resolve_non_auto_css_dimension(
-        style.width,
-        default_width,
-        style.font_size,
-        style.root_font_size,
-        false,
-    );
-    let css_height = resolve_non_auto_css_dimension(
-        style.height,
-        default_height,
-        style.font_size,
-        style.root_font_size,
-        true,
-    );
-    let viewbox_size = parse_svg_viewbox_dimensions(view_box);
-    let viewbox_ratio = viewbox_size.and_then(|(w, h)| {
-        let h = h.to_f32();
-        if h <= 0.0 || !h.is_finite() {
-            None
-        } else {
-            Some(w.to_f32() / h)
-        }
-    });
-
-    let mut width = inline_width
-        .or_else(|| parse_dimension(attr_width))
-        .or(css_width);
-    let mut height = inline_height
-        .or_else(|| parse_dimension(attr_height))
-        .or(css_height);
-
-    if width.is_none() {
-        if let (Some(h), Some(ratio)) = (height, viewbox_ratio) {
-            if ratio.is_finite() && ratio > 0.0 {
-                width = Some(Pt::from_f32(h.to_f32() * ratio));
-            }
-        }
-    }
-    if height.is_none() {
-        if let (Some(w), Some(ratio)) = (width, viewbox_ratio) {
-            if ratio.is_finite() && ratio > 0.0 {
-                height = Some(Pt::from_f32(w.to_f32() / ratio));
-            }
-        }
-    }
-
-    if width.is_none() && height.is_none() {
-        if let Some((vbw, vbh)) = viewbox_size {
-            width = Some(vbw);
-            height = Some(vbh);
-        } else {
-            width = Some(default_width);
-            height = Some(default_height);
-        }
-    } else {
-        if width.is_none() {
-            width = Some(default_width);
-        }
-        if height.is_none() {
-            height = Some(default_height);
-        }
-    }
-
-    (
-        width.unwrap_or(default_width).max(Pt::from_f32(1.0)),
-        height.unwrap_or(default_height).max(Pt::from_f32(1.0)),
+fn inline_svg_sizing(style: &ComputedStyle, view_box: Option<&str>) -> ReplacedImageSizing {
+    let intrinsic = parse_svg_viewbox_dimensions(view_box);
+    // A viewBox supplies a ratio, so an auto axis follows the other axis
+    // after percentages and min/max sizes resolve. Without a ratio, use
+    // the 300 x 150 CSS px defaults only for otherwise unspecified axes.
+    let fallback = intrinsic.is_none() && style.aspect_ratio.is_none();
+    resolve_replaced_image_sizing(
+        style,
+        fallback.then_some(Pt::from_f32(225.0)),
+        fallback.then_some(Pt::from_f32(112.5)),
+        intrinsic,
     )
 }
 
@@ -19279,61 +19137,4 @@ fn no_wrap(style: &ComputedStyle) -> bool {
             style.white_space,
             WhiteSpaceMode::NoWrap | WhiteSpaceMode::Pre
         )
-}
-
-fn inline_dimensions(style: Option<&str>) -> (Option<Pt>, Option<Pt>) {
-    let style = match style {
-        Some(value) => value,
-        None => return (None, None),
-    };
-    let declarations = match crate::css_native::parse_declaration_block(style) {
-        Ok(value) => value,
-        Err(_) => return (None, None),
-    };
-    let mut width = None;
-    let mut height = None;
-    for declaration in declarations.normal().chain(declarations.important()) {
-        let slot = if declaration.name_eq("width") {
-            &mut width
-        } else if declaration.name_eq("height") {
-            &mut height
-        } else {
-            continue;
-        };
-        if let Some(value) = inline_dimension_to_points(&declaration.value) {
-            *slot = value;
-        }
-    }
-    (width, height)
-}
-
-fn inline_dimension_to_points(value: &str) -> Option<Option<Pt>> {
-    let value = value.trim();
-    if let Some(px) = crate::css_native::parse_absolute_length_px(value) {
-        if px < 0.0 {
-            return None;
-        }
-        return Some(Some(Pt::from_f32(px * 0.75)));
-    }
-    let lower = value.to_ascii_lowercase();
-    if matches!(
-        lower.as_str(),
-        "auto" | "min-content" | "max-content" | "stretch" | "contain"
-    ) || lower.ends_with('%')
-        || [
-            "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch", "ic", "ric", "lh", "rlh", "vw",
-            "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "lvw", "lvh", "dvw", "dvh", "cqw",
-            "cqh", "cqi", "cqb", "cqmin", "cqmax",
-        ]
-        .iter()
-        .any(|unit| lower.ends_with(unit))
-        || ["calc(", "min(", "max(", "clamp(", "fit-content("]
-            .iter()
-            .any(|prefix| lower.starts_with(prefix) && lower.ends_with(')'))
-    {
-        // These are valid CSS sizes but cannot be resolved without layout context. The previous
-        // typed path likewise returned no intrinsic point override for them.
-        return Some(None);
-    }
-    None
 }
