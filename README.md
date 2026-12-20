@@ -20,6 +20,14 @@ the engine, fonts and CLI, with no browser or third-party Python dependencies.
 Open either PDF above. [Download the designs, data and fonts](https://docs.fullbleed.dev/examples/)
 or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/showcase-authoring/).
 
+## Print from a terminal
+
+[Download the standalone command](packages/fullbleed-print/README.md) or build
+it from this checkout with `cargo install --locked --path packages/fullbleed-print`.
+Run `fullbleed-print demo` to get the Northstar invoice above, editable HTML
+and CSS, and a PNG preview. Use `fullbleed-print report.html report.pdf --css print.css`
+to print your own trusted files.
+
 ## Choose your language
 
 | Language | Install | Start here |
