@@ -93,12 +93,16 @@ Path("invoice.pdf").write_bytes(pdf)
 With Node.js 22 or newer, run this in a fresh folder.
 
 ```sh
-npx fullbleed@0.12.1 demo
+npx fullbleed@0.14.0 demo
 ```
 
 Open `fullbleed-demo/invoice.pdf`. The folder also contains a preview,
 HTML, CSS and a runnable script. For a Markdown file, use
-`npx fullbleed@0.12.1 markdown notes.md` to create `notes.pdf`.
+`npx fullbleed@0.14.0 markdown notes.md` to create `notes.pdf`.
+
+Working in React? [Edit a workshop ticket](https://fullbleed-engine.github.io/fullbleed-node/react/) or
+[print your own component](https://docs.fullbleed.dev/guides/react-pdf/#print-an-existing-react-component). Use `PdfDownloadButton` in the browser
+or `renderReactPdf` on Node.js with the same JSX and print CSS.
 
 ### Go
 
