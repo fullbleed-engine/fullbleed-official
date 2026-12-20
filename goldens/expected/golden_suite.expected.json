@@ -1,6 +1,6 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-12-18T22:03:12.498526+00:00",
+  "generated_at_utc": "2026-12-20T13:21:24.019204+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
@@ -71,8 +71,8 @@
       "report": "examples/coastal_menu/report.py",
       "pdf": {
         "path": "examples/coastal_menu/output/coastal_menu.pdf",
-        "bytes": 15793,
-        "sha256": "544211c9c3b426c680dedc7bada1ec14e723654a430051c1fb58f65be8d0c63a"
+        "bytes": 15819,
+        "sha256": "e5f05d564bf51baca0bb0a8381db30622a22d2bc67929d8996801dc9a790e186"
       },
       "png": {
         "count": 1,
@@ -80,8 +80,8 @@
           {
             "name": "coastal_menu_page1.png",
             "path": "examples/coastal_menu/output/coastal_menu_page1.png",
-            "bytes": 245067,
-            "sha256": "70e55e3552a21e368379b05afa4d0b5a3d3c16f1923e0d2e0c37b5f8938c917d"
+            "bytes": 245136,
+            "sha256": "6c10a063122c873321732afd435f6f08aea193f3ad7c608a2868eff6f5cb6f73"
           }
         ]
       },

@@ -49,6 +49,8 @@ def render(attrs, dimensions, *, form=False, compiled=False):
         ('width="120" height="48"', "width: 100%; height: auto", 350, 140),
         ('width="120" height="48"', "width: 350pt; height: 140pt", 350, 140),
         ('width="120" height="48"', "", 90, 36),
+        ('width="2.5in" height="1in"', "", 180, 72),
+        ("", "width:0; min-width:175pt; height:70pt", 175, 70),
         ('style="width:100%"', "max-width:250pt", 250, 100),
         ('style="width:80pt"', "width:50% !important", 175, 70),
     ],
@@ -64,9 +66,13 @@ def test_svg_used_size_and_following_content(attrs, css, width, height):
 
 @pytest.mark.parametrize("form", [False, True])
 @pytest.mark.parametrize("compiled", [False, True])
-def test_svg_meet_centers_in_the_final_viewport_and_applies_opacity_once(form, compiled):
+def test_svg_meet_centers_in_the_final_viewport_and_applies_opacity_once(
+    form, compiled
+):
     # 250:100 fitted into 350 x 70 paints 175 x 70 at x=87.5.
-    page = render('opacity="0.5"', "width:100%; height:70pt", form=form, compiled=compiled)
+    page = render(
+        'opacity="0.5"', "width:100%; height:70pt", form=form, compiled=compiled
+    )
     for x in (85, 265):
         assert page.getpixel((x, 35)) == WHITE
     for x in (90, 260):
@@ -77,3 +83,23 @@ def test_svg_meet_centers_in_the_final_viewport_and_applies_opacity_once(form, c
 def test_svg_none_maps_the_viewbox_to_both_used_axes():
     page = render('preserveAspectRatio="none"', "width:100%; height:70pt")
     assert page.getpixel((1, 1)) == page.getpixel((348, 68)) == BLUE
+
+
+@pytest.mark.parametrize(
+    ("attrs", "css", "following_y"),
+    [
+        ('width="0" height="0"', "", 0),
+        ("", "width:0; height:70pt", 70),
+        ("", "width:100%; max-width:0; height:70pt", 70),
+        ("", "width:100%; height:0", 0),
+    ],
+)
+def test_zero_viewport_suppresses_paint_without_hiding_the_next_row(
+    attrs, css, following_y
+):
+    page = render(attrs, css)
+    assert all(
+        color != BLUE
+        for count, color in page.getcolors(maxcolors=page.width * page.height)
+    )
+    assert page.getpixel((10, following_y + 2)) == RED

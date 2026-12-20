@@ -13212,12 +13212,14 @@ impl SvgFlowable {
                 height: self.height,
             };
         }
-        let width = if avail_width > Pt::ZERO && avail_width < huge_pt() {
+        // A resolved zero viewport suppresses SVG painting. Only an
+        // indefinite layout measurement may fall back to the nominal size.
+        let width = if avail_width >= Pt::ZERO && avail_width < huge_pt() {
             avail_width
         } else {
             self.width
         };
-        let height = if avail_height > Pt::ZERO && avail_height < huge_pt() {
+        let height = if avail_height >= Pt::ZERO && avail_height < huge_pt() {
             avail_height
         } else {
             self.height
@@ -13395,13 +13397,13 @@ impl Flowable for SvgFlowable {
 
     fn draw(&self, canvas: &mut Canvas, x: Pt, y: Pt, avail_width: Pt, avail_height: Pt) {
         canvas.record_destination_point(x, y);
-        if !self.visible {
+        let area = self.layout_size(avail_width, avail_height);
+        if !self.visible || area.width <= Pt::ZERO || area.height <= Pt::ZERO {
             return;
         }
         let tagged = self.tag_role.as_ref().map(|role| {
             canvas.begin_tag(role.as_ref(), self.alt.clone(), None, None, None, false);
         });
-        let area = self.layout_size(avail_width, avail_height);
         let fit_area = self.slice_full_size.unwrap_or(area);
         let (offset_x, offset_y, width, height, _object_clip) =
             self.object_fit_rect(fit_area.width, fit_area.height);

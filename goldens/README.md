@@ -168,3 +168,17 @@ The 1,443 changed pixels in the reviewed 1224 × 1584 preview fall inside
 stay the same. The bank statement and coastal menu are byte-identical.
 All seven local PDF and PNG outputs match the
 [Windows CI artifact](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50392202306/artifacts/17271076760).
+
+### Coastal Menu SVG rule lengths
+
+The two divider lines in [RightPanel](../examples/coastal_menu/components/right_panel.py)
+use a 100 × 2 viewBox. The engine previously ignored their SVG width and
+height attributes in inches. It drew each line 75 pt wide. The accent now
+measures 68.4 pt (0.95 in) and the divider measures 322.56 pt (4.48 in).
+The heights change from 1.5 pt each to 2.16 and 0.864 pt. The three paths
+in the glass below move down by 0.024 pt.
+
+The 2,297 changed pixels in the 2448 × 1224 preview are confined to
+`(1707, 522, 2353, 664)`. The text and word positions are unchanged.
+The Acme and bank documents match their previous hashes. All seven local
+PDF and PNG outputs match the [Windows CI artifact](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50627552325/artifacts/17367731846).
