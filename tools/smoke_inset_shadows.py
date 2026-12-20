@@ -46,6 +46,9 @@ CASES = [
     ("collapsed-hole", "20px 0 0 50px", "20px", [(25, 60, "shadow"), (80, 60, "shadow"), (135, 60, "shadow"), (21, 21, "white")]),
     ("translated-away", "160px 0 0 0", "20px", [(25, 60, "shadow"), (80, 60, "shadow"), (135, 60, "shadow"), (21, 21, "white")]),
     ("blur-translated-away", "160px 0 12px 0", "20px", [(25, 60, "shadow"), (80, 60, "shadow"), (135, 60, "shadow"), (80, 25, "shadow"), (21, 21, "white")]),
+    # The spread closes the hole. Even at 300 dpi the three blur passes
+    # must leave this uniform shadow opaque throughout the padding box.
+    ("blur-wide", "0 0 96px 80px", "0", [(25, 60, "shadow"), (80, 60, "shadow"), (135, 60, "shadow")]),
     ("blur-rounded", "0 0 12px 12px", "24px", [(24, 24, "white"), (135, 95, "white")]),
     ("blur-negative", "24px 0 12px -12px", "0", [(80, 60, "background"), (135, 60, "background")]),
     ("empty-control", "0 0 0 0", "20px", [(25, 60, "background"), (80, 25, "background"), (80, 60, "background"), (21, 21, "white")]),

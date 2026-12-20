@@ -1078,7 +1078,7 @@ pub(crate) fn blur_rgba_svg_filter(image: &RgbaImage, sigma: f32) -> RgbaImage {
     if window <= 1 {
         return image.clone();
     }
-    let padding = 3usize.saturating_mul((window + 1) / 2);
+    let padding = 3usize.saturating_mul(window.div_ceil(2));
     let Some(padded_width) = (image.width as usize).checked_add(padding.saturating_mul(2)) else {
         return image.clone();
     };
@@ -1189,7 +1189,13 @@ struct CssShadowPlanGauss {
     pass_sizes: [usize; 3],
     border: usize,
     sliding_window: usize,
-    weight: u64,
+    scale: BlurScale,
+}
+
+#[derive(Clone, Copy)]
+enum BlurScale {
+    Fixed(u64),
+    Divide(u64),
 }
 
 impl CssShadowPlanGauss {
@@ -1202,6 +1208,22 @@ impl CssShadowPlanGauss {
             return None;
         }
 
+        // Each output sums up to 255 times the product of the three
+        // widths. At 300 dpi a 96 CSS px shadow already needs 33 bits.
+        let w = window as u64;
+        let last = w.checked_add(u64::from(window % 2 == 0))?;
+        let divisor = w.checked_mul(w)?.checked_mul(last)?;
+        if divisor > u64::MAX / 256 {
+            return None;
+        }
+        // Preserve the existing 32-bit reciprocal for ordinary masks.
+        // For wide kernels it can lose entire alpha levels, even when
+        // accumulating in 64 bits. Round the exact quotient instead.
+        let scale = if divisor <= u64::from(u32::MAX) / 255 {
+            BlurScale::Fixed(((1u64 << 32) + divisor / 2) / divisor)
+        } else {
+            BlurScale::Divide(divisor)
+        };
         let pass_sizes = [
             window - 1,
             window - 1,
@@ -1212,19 +1234,11 @@ impl CssShadowPlanGauss {
         } else {
             3 * (window / 2) - 1
         };
-        let window_squared = (window as u64) * (window as u64);
-        let window_cubed = window_squared * (window as u64);
-        let divisor = if window & 1 == 1 {
-            window_cubed
-        } else {
-            window_cubed + window_squared
-        };
-        let weight = ((1u64 << 32) + divisor / 2) / divisor;
         Some(Self {
             pass_sizes,
             border,
             sliding_window: border * 2 + 1,
-            weight,
+            scale,
         })
     }
 
@@ -1236,16 +1250,19 @@ impl CssShadowPlanGauss {
 fn css_shadow_plan_gauss_step(
     leading_edge: u8,
     plan: CssShadowPlanGauss,
-    sums: &mut [u32; 3],
-    buffers: &mut [u32],
+    sums: &mut [u64; 3],
+    buffers: &mut [u64],
     starts: [usize; 3],
     ends: [usize; 3],
     cursors: &mut [usize; 3],
 ) -> u8 {
-    sums[0] += u32::from(leading_edge);
+    sums[0] += u64::from(leading_edge);
     sums[1] += sums[0];
     sums[2] += sums[1];
-    let output = ((plan.weight * u64::from(sums[2]) + (1u64 << 31)) >> 32) as u8;
+    let output = match plan.scale {
+        BlurScale::Fixed(weight) => ((weight * sums[2] + (1u64 << 31)) >> 32) as u8,
+        BlurScale::Divide(divisor) => ((sums[2] + divisor / 2) / divisor) as u8,
+    };
 
     let cursor = cursors[2];
     sums[2] -= buffers[cursor];
@@ -1267,7 +1284,7 @@ fn css_shadow_plan_gauss_step(
 
     let cursor = cursors[0];
     sums[0] -= buffers[cursor];
-    buffers[cursor] = u32::from(leading_edge);
+    buffers[cursor] = u64::from(leading_edge);
     cursors[0] = if cursor + 1 < ends[0] {
         cursor + 1
     } else {
@@ -1281,7 +1298,7 @@ fn css_shadow_plan_gauss_scan(
     source: &[u8],
     plan: CssShadowPlanGauss,
     destination: &mut Vec<u8>,
-    buffers: &mut [u32],
+    buffers: &mut [u64],
 ) {
     let destination_length = source.len() + plan.border * 2;
     destination.resize(destination_length, 0);
@@ -1297,7 +1314,7 @@ fn css_shadow_plan_gauss_scan(
         plan.buffer_size(),
     ];
     let mut cursors = starts;
-    let mut sums = [0u32; 3];
+    let mut sums = [0u64; 3];
     let mut destination_index = 0usize;
 
     for &leading_edge in source {
@@ -1323,7 +1340,7 @@ fn css_shadow_plan_gauss_scan(
     // materializing three intermediate box-filter surfaces.
     buffers.fill(0);
     cursors = starts;
-    sums = [0u32; 3];
+    sums = [0u64; 3];
     let mut source_index = source.len();
     let mut reverse_destination = destination_length;
     while reverse_destination > destination_index {
@@ -1359,7 +1376,7 @@ fn blur_rgba_plan_gauss(image: &RgbaImage, sigma: f32) -> RgbaImage {
     let mut output = vec![0u8; image.data.len()];
     let mut line = vec![0u8; width.max(height)];
     let mut expanded = Vec::with_capacity(width.max(height) + plan.border * 2);
-    let mut buffers = vec![0u32; plan.buffer_size()];
+    let mut buffers = vec![0u64; plan.buffer_size()];
 
     for channel in 0..4 {
         for y in 0..height {
@@ -1427,7 +1444,7 @@ pub(crate) fn blur_rgba_css_shadow(image: &RgbaImage, sigma: f32) -> RgbaImage {
 
     let mut horizontal = vec![0u8; width * height];
     let mut expanded = Vec::with_capacity(width.max(height) + plan.border * 2);
-    let mut buffers = vec![0u32; plan.buffer_size()];
+    let mut buffers = vec![0u64; plan.buffer_size()];
     for y in 0..height {
         let row_start = y * width;
         css_shadow_plan_gauss_scan(
@@ -1924,6 +1941,25 @@ mod tests {
         assert_eq!(svg.get_pixel(50, 80)[3], 12);
         assert_eq!(svg.get_pixel(80, 80)[3], 130);
         assert_eq!(svg.get_pixel(120, 80)[3], 252);
+    }
+
+    #[test]
+    fn wide_blur_preserves_a_constant_interior() {
+        // At 300 dpi a 96 CSS px shadow has sigma 150. Even a uniform
+        // opaque row exceeds a 32-bit sum before the third pass is scaled.
+        for sigma in [136.0, 136.7, 150.0, 270.0] {
+            let plan = CssShadowPlanGauss::new(sigma).unwrap();
+            let mut buffers = vec![0; plan.buffer_size()];
+            let mut expanded = Vec::new();
+            for level in [255, 199, 0] {
+                let source = vec![level; plan.sliding_window + 8];
+                css_shadow_plan_gauss_scan(&source, plan, &mut expanded, &mut buffers);
+                let interior = &expanded[plan.border * 2..source.len()];
+                assert_eq!(interior, [level; 9], "sigma {sigma}");
+                assert!(expanded.iter().all(|&sample| sample <= level));
+                assert!(expanded.iter().eq(expanded.iter().rev()));
+            }
+        }
     }
 
     #[test]
