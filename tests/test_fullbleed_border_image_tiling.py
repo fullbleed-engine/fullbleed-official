@@ -7,6 +7,7 @@ import fullbleed
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image
+from pypdf import PdfReader
 
 
 def test_border_image_space_tiles_and_center_scale_fallbacks(tmp_path):
@@ -166,3 +167,36 @@ def test_border_image_space_counts_scaled_edges_and_fill(side, count):
             assert image.getpixel(point) == (color if count == 6 else (255, 255, 255))
         if side == "120":
             assert image.crop((21, 21, 219, 219)).getcolors(1) == [(198 * 198, (237, 105, 68))]
+
+
+def test_repeat_preserves_fractional_slice_spacing_in_the_pdf():
+    # The top edge is 301pt long. Its two-color 2x6 slice scales to 1/3pt.
+    # All 903 copies fit exactly without clipping the first or last stripe.
+    tile = Image.new("RGB", (4, 8), "#0d6967")
+    tile.paste("#fa6851", (2, 0, 3, 6))
+    stream = io.BytesIO()
+    tile.save(stream, "PNG")
+    encoded = base64.b64encode(stream.getvalue()).decode("ascii")
+    css = f"""
+        @page {{ size: 303pt 12pt; margin: 0 }}
+        * {{ margin: 0; padding: 0 }}
+        div {{ box-sizing: border-box; width: 303pt; height: 12pt;
+               border: 1pt solid transparent;
+               border-image: url(data:image/png;base64,{encoded}) 6 1 1 / 1pt / 0 repeat stretch }}
+    """
+    engine = fullbleed.PdfEngine()
+    html = "<div></div>"
+    data = bytes(engine.render_pdf(html, css))
+    assert data == bytes(engine.compile_pdf(html, css).render_pdf())
+    page = PdfReader(io.BytesIO(data)).pages[0]
+    positions = []
+
+    def collect(operator, operands, matrix, _text_matrix):
+        if operator == b"Do":
+            positions.append((matrix[4], matrix[4] + matrix[0]))
+
+    page.extract_text(visitor_operand_before=collect)
+    assert len(positions) == 903
+    for i, (left, right) in enumerate(positions):
+        assert left == pytest.approx(1 + i / 3, abs=0.0005)
+        assert right == pytest.approx(1 + (i + 1) / 3, abs=0.0005)
