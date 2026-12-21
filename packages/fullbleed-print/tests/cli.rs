@@ -35,9 +35,24 @@ fn missing_glyphs_do_not_write_partial_pdf_bytes() {
 }
 
 #[test]
+fn launching_without_arguments_shows_help() {
+    let result = call(&[], &[]);
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    assert_eq!(result.stdout, call(&["--help"], &[]).stdout);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("fullbleed-print report.html"));
+}
+
+#[test]
 fn bad_arguments_use_the_usage_status() {
     for args in [
-        vec![],
+        vec!["-"],
+        vec!["--from", "html", "-"],
+        vec!["--"],
+        vec!["--css", "sheet.css"],
+        vec![""],
+        vec!["draft.txt"],
+        vec!["a.html", "b.pdf", "c.pdf"],
         vec!["--dpi", "72", "-", "-"],
         vec!["--css", "--preview", "dir", "-", "-"],
         vec!["--preview", "a", "--preview", "b", "-", "x.pdf"],

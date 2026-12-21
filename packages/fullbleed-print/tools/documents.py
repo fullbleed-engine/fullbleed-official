@@ -44,6 +44,10 @@ def verify(run, cwd, samples, pandoc):
         run("Field notes/" + filename, output, "--preview", ext, "--max-pages", "1", env=setup)
         pdf = (cwd / output).read_bytes()
         check(pdf.startswith(b"%PDF-") and b"/Image" in pdf, f"missing {ext} chart")
+        run("Field notes/" + filename, env=setup)
+        inferred = folder / "activity.pdf"
+        check(inferred.read_bytes() == pdf, f"{ext} one-file output differs")
+        inferred.unlink()
         proof = (cwd / ext / "page-1.png").read_bytes()
         check(proof.startswith(b"\x89PNG\r\n\x1a\n"), "missing proof")
         (samples / output).write_bytes(pdf)

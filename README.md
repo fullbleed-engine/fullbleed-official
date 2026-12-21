@@ -24,13 +24,13 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 
 [Download the standalone command](packages/fullbleed-print/README.md) or build
 it from this checkout with `cargo install --locked --path packages/fullbleed-print`.
-Run `fullbleed-print demo` to get the Northstar invoice above, editable HTML
-and CSS, and a PNG preview. Use `fullbleed-print report.html report.pdf --css print.css`
-to print your own trusted files.
+Run `fullbleed-print report.html` to create `report.pdf` beside your trusted
+HTML file. An existing PDF stays untouched. Or try `fullbleed-print demo`
+to get the Northstar invoice above, editable HTML and CSS, and a PNG preview.
 
 With [Pandoc](https://pandoc.org/installing.html) installed, you can also print
 Markdown, DOCX and ODT. Try `fullbleed-print draft.docx report.pdf --preview pages`
-or [download an editable field report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/field-notes.zip).
+or [download an editable field report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/field-notes.zip).
 Fullbleed typesets the content using print CSS, so pagination can change.
 
 Moving from **wkhtmltopdf or Python pdfkit**? [Try a two-page report](https://github.com/fullbleed-engine/fullbleed-official/tree/master/examples/pdfkit_migration)

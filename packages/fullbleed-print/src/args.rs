@@ -24,10 +24,13 @@ impl Format {
     }
 
     pub fn infer(path: &Path) -> Self {
+        Self::from_extension(path).unwrap_or(Self::Html)
+    }
+
+    fn from_extension(path: &Path) -> Option<Self> {
         path.extension()
             .and_then(|s| s.to_str())
             .and_then(Self::named)
-            .unwrap_or(Self::Html)
     }
 }
 
@@ -35,7 +38,7 @@ pub const HELP: &str = "\
 Print trusted local documents to PDF.
 
 Usage:
-  fullbleed-print INPUT OUTPUT.pdf [OPTIONS]
+  fullbleed-print INPUT [OUTPUT.pdf] [OPTIONS]
   fullbleed-print - - [OPTIONS]
   fullbleed-print demo [DIRECTORY]
 
@@ -43,7 +46,9 @@ HTML works by itself. Markdown (.md, .markdown) needs Pandoc 3.3 or newer
 on PATH. Word (.docx) and OpenDocument (.odt) need Pandoc 3.6 or newer.
 These formats are typeset from their content with a print stylesheet.
 
-Use - for stdin or stdout. Files and preview directories must be new.
+Omit OUTPUT.pdf to save next to the input (report.html becomes report.pdf).
+Use - for stdin or stdout. Stdin needs an output path or a second -.
+Files and preview directories must be new. Run without arguments for help.
 Relative image paths start in the input file's directory or, for stdin,
 the current directory. Only print trusted input. HTML can read local images.
 
@@ -61,7 +66,8 @@ Options:
 
 Examples:
   fullbleed-print demo
-  fullbleed-print report.html report.pdf --css print.css --preview pages
+  fullbleed-print report.html
+  fullbleed-print report.html draft.pdf --css print.css --preview pages
   fullbleed-print draft.docx article.pdf --max-pages 8
   fullbleed-print - letter.pdf --from markdown --font Brand.ttf
 ";
@@ -92,6 +98,9 @@ fn value(args: &mut impl Iterator<Item = OsString>, flag: &str) -> Result<OsStri
 }
 
 pub fn parse(args: Vec<OsString>) -> Result<Command, String> {
+    if args.is_empty() {
+        return Ok(Command::Help);
+    }
     if let [one] = &args[..] {
         match one.to_str() {
             Some("--help" | "-h") => return Ok(Command::Help),
@@ -169,22 +178,31 @@ pub fn parse(args: Vec<OsString>) -> Result<Command, String> {
             _ => files.push(arg),
         }
     }
-    let [input, output] = files.as_slice() else {
-        return Err("expected an HTML input and PDF output, or demo".into());
-    };
-    if input.is_empty() || output.is_empty() {
+    if files.iter().any(|path| path.is_empty()) {
         return Err("paths cannot be empty".into());
     }
+    let (input, output) = match files.as_slice() {
+        [input, output] => (Path::new(input), PathBuf::from(output)),
+        [input] if input == "-" => return Err("stdin needs a PDF output path or -".into()),
+        [input] => {
+            let path = Path::new(input);
+            if from.is_none() && Format::from_extension(path).is_none() {
+                return Err("unknown input format, specify --from or a PDF output path".into());
+            }
+            (path, path.with_extension("pdf"))
+        }
+        _ => return Err("expected an input and optional PDF output, or demo".into()),
+    };
     if dpi.is_some() && preview.is_none() {
         return Err("--dpi requires --preview DIR".into());
     }
-    if output == "-" && preview.is_some() {
+    if output == Path::new("-") && preview.is_some() {
         return Err("--preview requires a PDF file as the output".into());
     }
     Ok(Command::Print(Job {
         input: input.into(),
-        format: from.unwrap_or_else(|| Format::infer(Path::new(input))),
-        output: output.into(),
+        format: from.unwrap_or_else(|| Format::infer(input)),
+        output,
         styles,
         fonts,
         preview,
