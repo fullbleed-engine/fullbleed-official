@@ -93,15 +93,17 @@ def test_nested_button_group_fits_its_content_at_the_row_end(display, wrapper):
 @pytest.mark.parametrize("tag", ["div", "span"])
 @pytest.mark.parametrize("display", ["flex", "inline-flex", "grid", "inline-grid"])
 def test_list_item_uses_its_own_layout_for_icons_and_labels(display, tag):
+    # PDFium returns ink bounds. Compare the same initial glyph in all
+    # three positions so its side bearing cancels out.
     _, pos = render_positions(
-        f'<ul><li><{tag}>Icon</{tag}><{tag}>Label</{tag}></li></ul>',
+        f'<div>Indent</div><ul><li><{tag}>Icon</{tag}><{tag}>Item</{tag}></li></ul>',
         f"li {{ display:{display}; gap:12pt; grid-template-columns:40pt 90pt; padding:0 4pt }}"
         "li > :first-child { width:40pt }",
-        ["Icon", "Label"],
+        ["Indent", "Icon", "Item"],
     )
     icon_x, icon_y = pos["Icon"]
-    assert icon_x == pytest.approx(14, abs=1)
-    assert pos["Label"] == pytest.approx((icon_x + 52, icon_y), abs=1)
+    assert icon_x == pytest.approx(pos["Indent"][0] + 4, abs=0.5)
+    assert pos["Item"] == pytest.approx((icon_x + 52, icon_y), abs=0.5)
 
 
 def test_nested_flex_inputs_do_not_shrink_the_pdf_or_preview():
