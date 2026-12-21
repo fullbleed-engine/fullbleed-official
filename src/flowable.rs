@@ -26643,6 +26643,26 @@ impl FlexFlowable {
 }
 
 impl Flowable for FlexFlowable {
+    fn intrinsic_width(&self) -> Option<Pt> {
+        // A flex descendant in an auto-sized item has a max-content width.
+        // Calling wrap here would instead claim the entire available row.
+        // Grid tracks use a separate sizing algorithm.
+        if self.line_item_limit.is_some() {
+            return None;
+        }
+        match self.direction {
+            FlexDirection::Row => self.intrinsic_container_width(Pt::ZERO, true),
+            // A column's flex bases are heights, not inline contributions.
+            FlexDirection::Column => self
+                .items
+                .iter()
+                .filter(|item| !item.child.out_of_flow())
+                .try_fold(Pt::ZERO, |width, item| {
+                    Some(width.max(item.child.intrinsic_width()?))
+                }),
+        }
+    }
+
     fn flex_min_content_width(&self, avail_width: Pt) -> Option<Pt> {
         self.intrinsic_container_width(avail_width, false)
     }

@@ -11147,7 +11147,17 @@ fn compile_list_items(
                     | DisplayMode::InlineFlex
                     | DisplayMode::InlineGrid
             );
-            let (marker_override, marker_pseudo_style) = if is_inline {
+            // A flex or grid display replaces the CSS list-item box. Retain
+            // the semantic LI and LBody, but do not synthesize a marker.
+            let layout_container = matches!(
+                style.display,
+                DisplayMode::Flex
+                    | DisplayMode::InlineFlex
+                    | DisplayMode::Grid
+                    | DisplayMode::InlineGrid
+            );
+            let suppress_marker = is_inline || layout_container;
+            let (marker_override, marker_pseudo_style) = if suppress_marker {
                 (None, None)
             } else {
                 marker_presentation(resolver, &info, &style, ancestors, counters)
@@ -11156,7 +11166,7 @@ fn compile_list_items(
             let round_marker_baseline = marker_style.font_size > style.font_size
                 || (nested_list_context && is_first_rendered_item);
             let has_marker_content_override = marker_override.is_some();
-            let marker_image = if !is_inline && !has_marker_content_override {
+            let marker_image = if !suppress_marker && !has_marker_content_override {
                 list_marker_image_flowable(
                     marker_style,
                     asset_bundle.as_deref(),
@@ -11170,7 +11180,7 @@ fn compile_list_items(
                 .ok()
                 .filter(|value| *value > 0)
                 .unwrap_or(1);
-            let marker_prefix = if is_inline {
+            let marker_prefix = if suppress_marker {
                 None
             } else {
                 match marker_override {
@@ -11181,7 +11191,7 @@ fn compile_list_items(
             };
             let marker_is_inside =
                 matches!(style.list_style_position, ListStylePositionMode::Inside);
-            let marker_bullet = if !is_inline
+            let marker_bullet = if !suppress_marker
                 && !marker_is_inside
                 && !has_marker_content_override
                 && marker_image.is_none()
@@ -11190,7 +11200,7 @@ fn compile_list_items(
             } else {
                 None
             };
-            let marker_cjk = if !is_inline
+            let marker_cjk = if !suppress_marker
                 && !marker_is_inside
                 && !has_marker_content_override
                 && marker_image.is_none()
@@ -11199,7 +11209,7 @@ fn compile_list_items(
             } else {
                 None
             };
-            let numbering = if is_inline
+            let numbering = if suppress_marker
                 || (marker_prefix.is_none() && marker_image.is_none() && marker_bullet.is_none())
             {
                 "None"
@@ -11226,7 +11236,40 @@ fn compile_list_items(
             let mut li_ancestors = ancestors.to_vec();
             li_ancestors.push(info.clone());
             let mut consumed_inside_marker = false;
-            let li_body: Box<dyn Flowable> = if marker_is_inside
+            let mut item_width = style.width;
+            let li_body: Box<dyn Flowable> = if layout_container {
+                // Compile children once with the same ordering, gap, pseudo
+                // and placement rules as other flex/grid containers. The LI
+                // wrapper below already owns the item's border and padding.
+                let (layout, width) = compile_flex_layout(
+                    &child,
+                    resolver,
+                    &style,
+                    &mut li_ancestors,
+                    counters,
+                    font_registry.clone(),
+                    asset_bundle.clone(),
+                    report.as_deref_mut(),
+                    svg_form,
+                    svg_raster_fallback,
+                    perf,
+                    doc_id,
+                    &before_items,
+                    &after_items,
+                    None,
+                );
+                item_width = width;
+                Box::new(
+                    ContainerFlowable::new_pt(
+                        vec![Box::new(layout)],
+                        style.font_size,
+                        style.root_font_size,
+                    )
+                    .with_self_visible(style.visibility.paints())
+                    .with_pagination(style.pagination)
+                    .with_tag_role("LBody"),
+                )
+            } else if marker_is_inside
                 && marker_prefix.is_some()
                 && !has_structured_pseudo
                 && inline_children_only_with_links(
@@ -11235,7 +11278,8 @@ fn compile_list_items(
                     &style,
                     &li_ancestors,
                     Some(&counters.link_semantics),
-                ) {
+                )
+            {
                 let text = extract_rendered_text(
                     &child,
                     resolver,
@@ -11406,6 +11450,8 @@ fn compile_list_items(
                 li_flowable
             };
 
+            let mut style = style;
+            style.width = item_width;
             let items = vec![LayoutItem::Block {
                 flowable: li_flowable,
                 flex_grow: 0.0,
@@ -13967,7 +14013,7 @@ struct CompiledFlexList {
     numbering: &'static str,
 }
 
-fn flex_container_flowables(
+fn compile_flex_layout(
     node: &NodeRef,
     resolver: &StyleResolver,
     style: &ComputedStyle,
@@ -13982,8 +14028,8 @@ fn flex_container_flowables(
     doc_id: Option<usize>,
     before_items: &[LayoutItem],
     after_items: &[LayoutItem],
-    mut list: Option<CompiledFlexList>,
-) -> Vec<LayoutItem> {
+    mut list: Option<&mut CompiledFlexList>,
+) -> (FlexFlowable, LengthSpec) {
     fn align_self_override(mode: AlignSelfMode) -> Option<AlignItems> {
         match mode {
             AlignSelfMode::Auto => None,
@@ -14838,7 +14884,43 @@ fn flex_container_flowables(
     } else {
         None
     };
-    let container_width = inline_grid_width.unwrap_or(style.width);
+    (flex, inline_grid_width.unwrap_or(style.width))
+}
+
+fn flex_container_flowables(
+    node: &NodeRef,
+    resolver: &StyleResolver,
+    style: &ComputedStyle,
+    ancestors: &mut Vec<ElementInfo>,
+    counters: &mut CounterState,
+    font_registry: Option<Arc<FontRegistry>>,
+    asset_bundle: Option<Arc<AssetBundle>>,
+    report: Option<&mut GlyphCoverageReport>,
+    svg_form: bool,
+    svg_raster_fallback: bool,
+    perf: Option<&crate::perf::PerfLogger>,
+    doc_id: Option<usize>,
+    before_items: &[LayoutItem],
+    after_items: &[LayoutItem],
+    mut list: Option<CompiledFlexList>,
+) -> Vec<LayoutItem> {
+    let (flex, container_width) = compile_flex_layout(
+        node,
+        resolver,
+        style,
+        ancestors,
+        counters,
+        font_registry,
+        asset_bundle,
+        report,
+        svg_form,
+        svg_raster_fallback,
+        perf,
+        doc_id,
+        before_items,
+        after_items,
+        list.as_mut(),
+    );
     let container =
         ContainerFlowable::new_pt(vec![Box::new(flex)], style.font_size, style.root_font_size)
             .with_establishes_abs_containing_block(establishes_abs_containing_block(&style))

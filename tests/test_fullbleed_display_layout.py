@@ -70,6 +70,42 @@ def test_inline_block_anchor_keeps_block_child_and_link_geometry(href):
         assert right - left < 80
 
 
+@pytest.mark.parametrize("display", ["flex", "inline-flex"])
+@pytest.mark.parametrize("wrapper", [
+    "{}",
+    "<div><div>{}</div></div>",
+    '<a href="https://example.org/order"><div>{}</div></a>',
+])
+def test_nested_button_group_fits_its_content_at_the_row_end(display, wrapper):
+    button = wrapper.format(f'<span style="display:{display}">Open</span>')
+    _, pos = render_positions(
+        f'<div class="row"><span>Title</span><div class="group">{button}</div></div>',
+        ".row { display:flex; justify-content:space-between } .group { flex:none }",
+        ["Title", "Open"],
+    )
+    left, y = pos["Title"]
+    right, button_y = pos["Open"]
+    assert left == pytest.approx(10, abs=2)
+    assert 345 < right < 368
+    assert button_y == pytest.approx(y, abs=1)
+
+
+@pytest.mark.parametrize("tag", ["div", "span"])
+@pytest.mark.parametrize("display", ["flex", "inline-flex", "grid", "inline-grid"])
+def test_list_item_uses_its_own_layout_for_icons_and_labels(display, tag):
+    # PDFium returns ink bounds. Compare the same initial glyph in all
+    # three positions so its side bearing cancels out.
+    _, pos = render_positions(
+        f'<div>Indent</div><ul><li><{tag}>Icon</{tag}><{tag}>Item</{tag}></li></ul>',
+        f"li {{ display:{display}; gap:12pt; grid-template-columns:40pt 90pt; padding:0 4pt }}"
+        "li > :first-child { width:40pt }",
+        ["Indent", "Icon", "Item"],
+    )
+    icon_x, icon_y = pos["Icon"]
+    assert icon_x == pytest.approx(pos["Indent"][0] + 4, abs=0.5)
+    assert pos["Item"] == pytest.approx((icon_x + 52, icon_y), abs=0.5)
+
+
 def test_nested_flex_inputs_do_not_shrink_the_pdf_or_preview():
     engine = fullbleed.PdfEngine()
     html = """<!doctype html><html><body style="margin:0">

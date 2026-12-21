@@ -15649,6 +15649,64 @@ mod tests {
     }
 
     #[test]
+    fn nested_flex_content_leaves_room_for_space_between() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let css = "@page{size:400px 330px;margin:0}body{margin:0;font:14px Arial}
+                   header{display:flex;justify-content:space-between}
+                   .group{flex:none;background:#cfc}";
+        for display in ["flex", "inline-flex"] {
+            for wrapping in ["nowrap", "wrap"] {
+                let html = format!(
+                    "<header style='flex-wrap:{wrapping}'><span>Title</span>\
+                     <div class='group'><div><div style='display:{display}'>Flex</div></div></div></header>"
+                );
+                let doc = engine.render_to_document(&html, css).expect("render");
+                let commands = &doc.pages[0].commands;
+                assert!(
+                    commands.iter().any(|cmd| {
+                        matches!(cmd, Command::DrawString { text, x, .. }
+                        if text == "Flex" && *x > Pt::from_f32(264.0))
+                    }),
+                    "{display}, {wrapping}"
+                );
+                assert!(!commands.iter().any(|cmd| matches!(cmd, Command::Scale(..))));
+            }
+        }
+    }
+
+    #[test]
+    fn list_items_lay_out_their_own_flex_children() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let css = "@page{size:300px 40px;margin:0}body,ul,ol{margin:0;padding:0}
+            li{display:flex;list-style:none;gap:12pt} .icon{width:40pt}";
+        for list in ["ul", "ol"] {
+            for tag in ["div", "span"] {
+                let html = format!(
+                    "<{list}><li><{tag} class='icon'>ICON</{tag}><{tag}>Label</{tag}></li></{list}>"
+                );
+                let doc = engine.render_to_document(&html, css).expect("render");
+                assert_eq!(doc.pages.len(), 1);
+                let position = |label: &str| {
+                    doc.pages[0]
+                        .commands
+                        .iter()
+                        .find_map(|cmd| match cmd {
+                            Command::DrawString { text, x, y, .. } if text == label => {
+                                Some((*x, *y))
+                            }
+                            _ => None,
+                        })
+                        .expect("label")
+                };
+                let (left, y) = position("ICON");
+                let (right, label_y) = position("Label");
+                assert_eq!(label_y, y, "{list} {tag}");
+                assert_eq!(right - left, Pt::from_f32(52.0), "{list} {tag}");
+            }
+        }
+    }
+
+    #[test]
     fn nested_flex_percentage_input_keeps_the_page_at_full_scale() {
         let engine = FullBleed::builder().build().expect("engine");
         for display in ["inline-flex", "flex"] {
