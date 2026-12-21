@@ -311,6 +311,7 @@ pub struct FullBleed {
     watermark: Option<WatermarkSpec>,
     asset_css: String,
     asset_bundle: Arc<AssetBundle>,
+    linked_stylesheets: Arc<HashMap<String, Arc<str>>>,
     render_context_cache: Mutex<RenderContextCache>,
 }
 
@@ -2239,6 +2240,7 @@ pub struct FullBleedBuilder {
     page_margins: std::collections::BTreeMap<usize, Margins>,
     watermark: Option<WatermarkSpec>,
     asset_bundle: AssetBundle,
+    linked_stylesheets: Arc<HashMap<String, Arc<str>>>,
 }
 
 #[derive(Clone)]
@@ -2266,7 +2268,7 @@ const RENDER_CONTEXT_CACHE_MAX_ENTRIES: usize = 32;
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct RenderContextKey {
     css: String,
-    embedded: Vec<html::EmbeddedStylesheet>,
+    embedded: Vec<html::DocumentStylesheet>,
 }
 
 struct RenderContextCache {
@@ -4045,6 +4047,7 @@ impl FullBleed {
             watermark: self.watermark.clone(),
             asset_css: self.asset_css.clone(),
             asset_bundle: self.asset_bundle.clone(),
+            linked_stylesheets: Arc::clone(&self.linked_stylesheets),
             render_context_cache: Mutex::new(RenderContextCache::new()),
         }
     }
@@ -4078,11 +4081,18 @@ impl FullBleed {
     }
 
     fn emit_html_asset_warnings(&self, doc_id: usize, html: &str) {
-        self.emit_html_asset_warnings_from_document(doc_id, &html_dom::parse_html(html));
+        let document = html_dom::parse_html(html);
+        let styles = html::document_stylesheets(&document, &self.linked_stylesheets);
+        self.emit_html_asset_warnings_from_document(doc_id, &document, &styles);
     }
 
-    fn emit_html_asset_warnings_from_document(&self, doc_id: usize, document: &NodeRef) {
-        let warnings = html::scan_html_asset_warnings_from_document(document);
+    fn emit_html_asset_warnings_from_document(
+        &self,
+        doc_id: usize,
+        document: &NodeRef,
+        styles: &html::DocumentStylesheets,
+    ) {
+        let warnings = html::scan_html_asset_warnings_from_document(document, styles);
         if warnings.is_empty() {
             return;
         }
@@ -7435,7 +7445,10 @@ impl FullBleed {
         // Include the first document's sheets in this initial lookup; the
         // subsequent render reuses the stylesheet context and emits diagnostics.
         let embedded = first_html
-            .map(|html| html::embedded_stylesheets(&html_dom::parse_html(html)))
+            .map(|html| {
+                html::document_stylesheets(&html_dom::parse_html(html), &self.linked_stylesheets)
+                    .sources
+            })
             .unwrap_or_default();
         let context = self.build_render_context_with_styles(css, embedded, None);
         context
@@ -7447,16 +7460,16 @@ impl FullBleed {
 
     fn prepare_html_input(&self, html: &str, css: &str, doc_id: usize) -> PreparedHtmlInput {
         let document = html_dom::parse_html(html);
-        let embedded = html::embedded_stylesheets(&document);
-        self.emit_html_asset_warnings_from_document(doc_id, &document);
-        let context = self.build_render_context_with_styles(css, embedded, Some(doc_id));
+        let styles = html::document_stylesheets(&document, &self.linked_stylesheets);
+        self.emit_html_asset_warnings_from_document(doc_id, &document, &styles);
+        let context = self.build_render_context_with_styles(css, styles.sources, Some(doc_id));
         PreparedHtmlInput { document, context }
     }
 
     fn build_render_context_with_styles(
         &self,
         css: &str,
-        embedded: Vec<html::EmbeddedStylesheet>,
+        embedded: Vec<html::DocumentStylesheet>,
         doc_id: Option<usize>,
     ) -> RenderContext {
         let t_css = Timer::now();
@@ -9264,6 +9277,7 @@ impl FullBleedBuilder {
             page_margins: std::collections::BTreeMap::new(),
             watermark: None,
             asset_bundle: AssetBundle::default(),
+            linked_stylesheets: Arc::default(),
         }
     }
 
@@ -9668,6 +9682,32 @@ impl FullBleedBuilder {
         self
     }
 
+    /// Supply CSS for matching HTML `<link rel="stylesheet">` elements.
+    ///
+    /// The parsed `href` is an exact, case-sensitive key. It is never fetched
+    /// or resolved as a path. The last registration for a key replaces its CSS.
+    /// Unlike bundle CSS, these rules apply only where a matching link occurs,
+    /// in document order alongside `<style>` elements.
+    ///
+    /// ```
+    /// use fullbleed::FullBleed;
+    ///
+    /// let engine = FullBleed::builder()
+    ///     .register_stylesheet("/print.css", "@page { size: A5 }")
+    ///     .build()?;
+    /// let html = r#"<link rel="stylesheet" href="/print.css"><p>Receipt</p>"#;
+    /// let pdf = engine.render_to_buffer(html, "")?;
+    /// # Ok::<(), fullbleed::FullBleedError>(())
+    /// ```
+    pub fn register_stylesheet(
+        mut self,
+        href: impl Into<String>,
+        css: impl Into<Arc<str>>,
+    ) -> Self {
+        Arc::make_mut(&mut self.linked_stylesheets).insert(href.into(), css.into());
+        self
+    }
+
     /// Validate settings, load registered assets, and create the engine.
     ///
     /// Invalid configuration or bundled font data is returned as an error.
@@ -9749,6 +9789,7 @@ impl FullBleedBuilder {
             watermark: self.watermark,
             asset_css,
             asset_bundle: Arc::new(self.asset_bundle),
+            linked_stylesheets: self.linked_stylesheets,
             render_context_cache: Mutex::new(RenderContextCache::new()),
         })
     }
@@ -11438,6 +11479,47 @@ mod tests {
             engine.render_image_pages(&embedded, "", 72).unwrap(),
             engine.render_image_pages(plain, css, 72).unwrap()
         );
+    }
+
+    #[test]
+    fn linked_stylesheets_reach_compiled_previews_and_streaming_batches() {
+        let css = "@page {size:200pt 160pt;margin:12pt} body{font-family:Helvetica} p {color:blue}";
+        let engine = FullBleed::builder()
+            .register_stylesheet("a.css", "p {color:red}")
+            .register_stylesheet("a.css", css)
+            .build()
+            .unwrap();
+        let plain = "<p>Styled document</p>";
+        let html = format!(r#"<link rel="stylesheet" href="a.css">{plain}"#);
+        let expected = engine.render_to_buffer(plain, css).unwrap();
+        assert_ne!(engine.render_to_buffer(plain, "").unwrap(), expected);
+        assert_eq!(engine.render_to_buffer(&html, "").unwrap(), expected);
+        assert_eq!(
+            engine
+                .compile_document(&html, "")
+                .unwrap()
+                .render_to_buffer()
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            engine.render_image_pages(&html, "", 72).unwrap(),
+            engine.render_image_pages(plain, css, 72).unwrap()
+        );
+        assert_eq!(
+            engine.initial_batch_page_size(Some(&html), "").unwrap(),
+            engine.render_to_document(plain, css).unwrap().page_size
+        );
+        let mut actual = Vec::new();
+        engine
+            .render_many_to_writer_parallel(&[html.clone(), html], "", &mut actual)
+            .unwrap();
+        let mut control = Vec::new();
+        let docs = [plain.to_owned(), plain.to_owned()];
+        engine
+            .render_many_to_writer(&docs, css, &mut control)
+            .unwrap();
+        assert_eq!(actual, control);
     }
 
     #[test]

@@ -533,6 +533,14 @@ class PdfEngine(metaclass=_NativeFacadeType):
     def document_css_required(self, value, /):
         _call(self._handle, "PdfEngine.set_document_css_required", value)
 
+    def register_stylesheet(self, /, href, css):
+        """Supply CSS text for an exact HTML stylesheet link, without fetching it.
+
+        Matching links apply in document order. Registering the same href again
+        replaces its CSS for future renders and compilations.
+        """
+        return _call(self._handle, "PdfEngine.register_stylesheet", href, css)
+
     def register_bundle(self, /, bundle):
         if not isinstance(bundle, AssetBundle):
             raise TypeError("bundle must be an AssetBundle")

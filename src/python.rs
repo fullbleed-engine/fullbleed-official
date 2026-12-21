@@ -479,6 +479,7 @@ fn build_features(py: Python<'_>) -> PyResult<PyObject> {
     out.set_item("logical_table_pagination", true)?;
     out.set_item("bundled_standard_font_previews", true)?;
     out.set_item("embedded_stylesheets", true)?;
+    out.set_item("linked_stylesheets", true)?;
     out.set_item(
         "compiled_flow_compression_modes",
         PyList::new(py, ["throughput", "compact"])?,
@@ -9651,6 +9652,14 @@ impl PdfEngine {
             document_css_media: Some("all".to_string()),
             document_css_required: false,
         })
+    }
+
+    fn register_stylesheet(&mut self, href: String, css: String) -> PyResult<()> {
+        if href.is_empty() {
+            return Err(PyValueError::new_err("href must not be empty"));
+        }
+        self.builder = self.builder.clone().register_stylesheet(href, css);
+        self.rebuild_from_builder()
     }
 
     fn register_bundle(&mut self, bundle: PyRef<'_, PyAssetBundle>) -> PyResult<()> {

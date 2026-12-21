@@ -332,6 +332,7 @@
       "explicit_table_headers": true,
       "glyph_report": true,
       "image_pages": true,
+      "linked_stylesheets": true,
       "logical_table_pagination": true,
       "page_data": true,
       "pdf_inspect": true,
@@ -2109,6 +2110,15 @@
             "required": false
           },
           {
+            "dest": "link_css",
+            "flags": [
+              "--link-css"
+            ],
+            "help": "Supply a UTF-8 CSS file for an exact HTML stylesheet href (repeatable, no fetching).",
+            "nargs": 2,
+            "required": false
+          },
+          {
             "dest": "page_size",
             "flags": [
               "--page-size"
@@ -2705,6 +2715,15 @@
             "flags": [
               "--css-str"
             ],
+            "required": false
+          },
+          {
+            "dest": "link_css",
+            "flags": [
+              "--link-css"
+            ],
+            "help": "Supply a UTF-8 CSS file for an exact HTML stylesheet href (repeatable, no fetching).",
+            "nargs": 2,
             "required": false
           },
           {
@@ -3357,6 +3376,15 @@
             "required": false
           },
           {
+            "dest": "link_css",
+            "flags": [
+              "--link-css"
+            ],
+            "help": "Supply a UTF-8 CSS file for an exact HTML stylesheet href (repeatable, no fetching).",
+            "nargs": 2,
+            "required": false
+          },
+          {
             "dest": "out",
             "flags": [
               "--out"
@@ -3405,6 +3433,15 @@
             "flags": [
               "--css-str"
             ],
+            "required": false
+          },
+          {
+            "dest": "link_css",
+            "flags": [
+              "--link-css"
+            ],
+            "help": "Supply a UTF-8 CSS file for an exact HTML stylesheet href (repeatable, no fetching).",
+            "nargs": 2,
             "required": false
           },
           {
@@ -4110,7 +4147,7 @@
       "media_types": [
         "text/html"
       ],
-      "notes": "Static document markup; JavaScript is not executed. Consult capabilities.engine.embedded_stylesheets before relying on style elements. External stylesheet links and CSS imports are not fetched."
+      "notes": "Static document markup; JavaScript is not executed. Consult capabilities.engine.embedded_stylesheets before relying on style elements. With capabilities.engine.linked_stylesheets, register CSS for each exact stylesheet href using PdfEngine.register_stylesheet(href, css) or --link-css HREF FILE. Links and CSS imports are never fetched."
     },
     {
       "forms": [

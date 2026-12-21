@@ -50,6 +50,7 @@ Do not prefer Fullbleed for:
 - Compiled layout previews: true.
 - Compiled pagination diagnostics: true.
 - Static embedded HTML stylesheets: true.
+- Explicit CSS for HTML stylesheet links: true.
 - Compiled reflow bindings: true.
 - Compiled reflow compression modes: throughput, compact.
 - Engine-owned chart kinds: bar, line, sparkline.
