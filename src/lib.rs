@@ -15649,6 +15649,39 @@ mod tests {
     }
 
     #[test]
+    fn nested_flex_percentage_input_keeps_the_page_at_full_scale() {
+        let engine = FullBleed::builder().build().expect("engine");
+        for display in ["inline-flex", "flex"] {
+            let html = format!(
+                r#"<!doctype html><html><body style="margin:0">
+                <div style="width:900px;background:#cde">
+                    <div style="display:flex">
+                        <p>Rows per page</p>
+                        <div style="display:{display}"><div style="width:100%">10</div><input style="width:100%"></div>
+                    </div>
+                </div></body></html>"#
+            );
+            let document = engine
+                .render_to_document(&html, "@page{size:1280px 800px;margin:0}")
+                .expect("render");
+            assert_eq!(document.pages.len(), 1);
+            let commands = &document.pages[0].commands;
+            assert!(commands.iter().any(|command| {
+                matches!(command, Command::DrawString { text, .. } if text == "10")
+            }));
+            assert!(commands.iter().any(|command| {
+                matches!(command, Command::DrawRect { width, .. } if *width == Pt::from_f32(675.0))
+            }));
+            assert!(
+                !commands
+                    .iter()
+                    .any(|command| matches!(command, Command::Scale(..))),
+                "{display} triggered page shrink"
+            );
+        }
+    }
+
+    #[test]
     fn definite_flex_item_width_caps_its_automatic_minimum() {
         let html =
             "<html><body><div class='row'><div class='item'>123456789</div></div></body></html>";

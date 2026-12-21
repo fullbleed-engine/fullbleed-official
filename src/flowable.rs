@@ -24454,7 +24454,15 @@ impl FlexFlowable {
         maximum: bool,
     ) -> Option<Pt> {
         let item = &self.items[item_index];
-        if let Some(spec) = item.basis {
+        // The row's own width is still indefinite here. Resolving a percentage
+        // against the ancestor would count that width once per child. Measure
+        // content now and resolve the original basis at the final row width.
+        let flex_row =
+            self.line_item_limit.is_none() && matches!(self.direction, FlexDirection::Row);
+        if let Some(spec) = item
+            .basis
+            .filter(|spec| !flex_row || !spec.has_percentage_component())
+        {
             if let Some(width) = self.resolved_row_outer_basis(item_index, spec, avail_width) {
                 return Some(width);
             }
@@ -47541,6 +47549,56 @@ mod grid_and_transform_regression_tests {
         assert_eq!(
             widths,
             vec![css_px_to_pt(30.0), css_px_to_pt(90.0), css_px_to_pt(90.0),]
+        );
+    }
+
+    #[test]
+    fn intrinsic_flex_row_defers_percentage_bases_until_layout() {
+        let item = |basis| {
+            (
+                Box::new(FlexIntrinsicProbe {
+                    min_width: Pt::from_f32(20.0),
+                    max_width: Pt::from_f32(40.0),
+                }) as Box<dyn Flowable>,
+                0.0,
+                0.0,
+                Some(basis),
+                None,
+            )
+        };
+        let flex = FlexFlowable::new_pt(
+            vec![
+                item(LengthSpec::Percent(0.5)),
+                item(LengthSpec::Calc(CalcLength {
+                    percent: 0.25,
+                    abs: Pt::from_f32(5.0),
+                    ..CalcLength::zero()
+                })),
+                item(LengthSpec::Absolute(Pt::from_f32(25.0))),
+            ],
+            FlexDirection::Row,
+            JustifyContent::FlexStart,
+            AlignItems::FlexStart,
+            AlignContent::FlexStart,
+            LengthSpec::Absolute(Pt::ZERO),
+            false,
+            Pt::from_f32(12.0),
+            Pt::from_f32(12.0),
+        );
+        for width in [Pt::from_f32(300.0), Pt::from_f32(600.0)] {
+            assert_eq!(flex.flex_min_content_width(width), Some(Pt::from_f32(65.0)));
+            assert_eq!(
+                flex.flex_max_content_width(width),
+                Some(Pt::from_f32(105.0))
+            );
+        }
+        let layout = flex.compute_layout(Pt::from_f32(300.0), Pt::from_f32(100.0));
+        let FlexLayout::RowNoWrap { widths, .. } = layout.layout else {
+            panic!("expected one flex row");
+        };
+        assert_eq!(
+            widths,
+            vec![Pt::from_f32(150.0), Pt::from_f32(80.0), Pt::from_f32(25.0)]
         );
     }
 
