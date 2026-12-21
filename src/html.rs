@@ -3265,7 +3265,14 @@ fn node_to_flowables_in_scope(
                     doc_id,
                 )
             } else {
-                match info.tag.as_str() {
+                // Inline-block anchors use the same shrink-to-fit box as a
+                // span. Keep ordinary links on their existing path so block
+                // links with generated leaders still fill the line.
+                let layout_tag = match info.tag.as_str() {
+                    "a" if matches!(style.display, DisplayMode::InlineBlock) => "span",
+                    tag => tag,
+                };
+                match layout_tag {
                     "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => (|| {
                         let role = match info.tag.as_str() {
                             "h1" => "H1",
@@ -4337,11 +4344,11 @@ fn node_to_flowables_in_scope(
                             }]
                         }
                     })(),
-                    "body" | "div" | "span" | "i" | "a" | "section" | "article" | "header"
-                    | "footer" | "aside" | "nav" | "main" | "blockquote" | "figure"
-                    | "figcaption" | "dl" | "dt" | "dd" => (|| {
+                    "body" | "div" | "span" | "i" | "section" | "article" | "header" | "footer"
+                    | "aside" | "nav" | "main" | "blockquote" | "figure" | "figcaption" | "dl"
+                    | "dt" | "dd" => (|| {
                         let container_role = block_container_role(info.tag.as_str());
-                        let direct_text_role = direct_text_structure_role(info.tag.as_str());
+                        let direct_text_role = direct_text_structure_role(layout_tag);
                         if is_table_container_display(style.display) {
                             table_container_flowables(
                                 node,
@@ -12517,7 +12524,7 @@ fn direct_text_structure_role(tag: &str) -> &'static str {
         "dt" => "Lbl",
         "blockquote" => "BlockQuote",
         "figcaption" => "P",
-        "span" | "i" | "a" => "Span",
+        "span" | "i" => "Span",
         _ => "P",
     }
 }
