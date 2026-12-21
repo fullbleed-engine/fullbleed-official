@@ -1,6 +1,6 @@
 use crate::canvas::{
-    Canvas, Command, Document, META_NAMED_STRING_PREFIX, META_PAGINATION_EVENT_KEY,
-    META_RUNNING_ELEMENT_PREFIX,
+    Canvas, Command, Document, META_DIAGNOSTIC_SCOPE_BEGIN_KEY, META_DIAGNOSTIC_SCOPE_END_KEY,
+    META_NAMED_STRING_PREFIX, META_PAGINATION_EVENT_KEY, META_RUNNING_ELEMENT_PREFIX,
 };
 use crate::debug::{DebugLogger, json_escape};
 use crate::doc_context::{DocContext, GeneratedContentValues, RunningElementValue};
@@ -24,8 +24,13 @@ struct PageGeneratedContent {
     named_strings: HashMap<String, GeneratedContentValues<String>>,
 }
 
+struct PageAssignment<T> {
+    value: T,
+    at_start: bool,
+}
+
 fn resolve_page_generated_values<T: Clone>(
-    occurrences: &HashMap<String, Vec<T>>,
+    occurrences: &HashMap<String, Vec<PageAssignment<T>>>,
     carried: &mut HashMap<String, T>,
 ) -> HashMap<String, GeneratedContentValues<T>> {
     let names = carried
@@ -37,13 +42,18 @@ fn resolve_page_generated_values<T: Clone>(
     for name in names {
         let previous = carried.get(&name).cloned();
         let on_page = occurrences.get(&name).map(Vec::as_slice).unwrap_or(&[]);
-        let first_on_page = on_page.first().cloned();
-        let last_on_page = on_page.last().cloned();
+        let first_on_page = on_page.first();
+        let last_on_page = on_page.last().map(|entry| entry.value.clone());
         let values = GeneratedContentValues {
-            // `start` retains a value already established before the page;
-            // on the first page, its first assignment establishes the value.
-            start: previous.clone().or_else(|| first_on_page.clone()),
-            first: first_on_page.clone().or_else(|| previous.clone()),
+            // An assignment at the start of the page replaces the entry value.
+            // A later heading cannot supply a missing entry value retroactively.
+            start: first_on_page
+                .filter(|entry| entry.at_start)
+                .map(|entry| entry.value.clone())
+                .or_else(|| previous.clone()),
+            first: first_on_page
+                .map(|entry| entry.value.clone())
+                .or_else(|| previous.clone()),
             last: last_on_page.clone().or_else(|| previous.clone()),
             first_except: on_page.is_empty().then_some(previous.clone()).flatten(),
         };
@@ -55,13 +65,37 @@ fn resolve_page_generated_values<T: Clone>(
     resolved
 }
 
+// CSS opacity, clipping and blend groups may move page content into a
+// form. Visit those layers in place, but never replay standalone resources
+// (in particular, the templates for the running elements themselves).
+fn page_commands(commands: &[Command]) -> impl Iterator<Item = &Command> {
+    let mut current = commands.iter();
+    let mut parents = Vec::new();
+    std::iter::from_fn(move || {
+        loop {
+            if let Some(command) = current.next() {
+                if let Command::DefineForm { commands, .. }
+                | Command::DefineIsolatedForm { commands, .. } = command
+                {
+                    if crate::canvas::is_page_text_layer(commands) {
+                        parents.push(current.clone());
+                        current = commands.iter();
+                    }
+                }
+                return Some(command);
+            }
+            current = parents.pop()?;
+        }
+    })
+}
+
 fn collect_page_generated_content(
     pages: &[crate::canvas::Page],
     running_layouts: &crate::running_layout::RunningLayouts,
 ) -> Vec<PageGeneratedContent> {
     let mut form_sizes = HashMap::<String, (Pt, Pt)>::new();
     for page in pages {
-        for command in &page.commands {
+        for command in page_commands(&page.commands) {
             if let Command::DefineForm {
                 resource_id,
                 width,
@@ -86,13 +120,26 @@ fn collect_page_generated_content(
     let mut carried_strings = HashMap::<String, String>::new();
     let mut pages_resolved = Vec::with_capacity(pages.len());
     for page in pages {
-        let mut running = HashMap::<String, Vec<RunningElementValue>>::new();
-        let mut strings = HashMap::<String, Vec<String>>::new();
-        for command in &page.commands {
+        let mut running = HashMap::<String, Vec<PageAssignment<RunningElementValue>>>::new();
+        let mut strings = HashMap::<String, Vec<PageAssignment<String>>>::new();
+        let mut at_start = true;
+        let mut positioned_depth = 0usize;
+        for command in page_commands(&page.commands) {
             let Command::Meta { key, value } = command else {
                 continue;
             };
-            if let Some(name) = key.strip_prefix(META_RUNNING_ELEMENT_PREFIX) {
+            // A wrapper can open before its first child assigns a title. Only
+            // a completed in-flow box ends the start of the page. In particular,
+            // fixed background decorations can paint before the first heading.
+            if key == META_DIAGNOSTIC_SCOPE_BEGIN_KEY && value == "out-of-flow" {
+                positioned_depth += 1;
+            } else if key == META_DIAGNOSTIC_SCOPE_END_KEY {
+                if value == "out-of-flow" {
+                    positioned_depth = positioned_depth.saturating_sub(1);
+                } else if value == "flowable" && positioned_depth == 0 {
+                    at_start = false;
+                }
+            } else if let Some(name) = key.strip_prefix(META_RUNNING_ELEMENT_PREFIX) {
                 let size = form_sizes
                     .get(value)
                     .copied()
@@ -101,17 +148,23 @@ fn collect_page_generated_content(
                     running
                         .entry(name.to_string())
                         .or_default()
-                        .push(RunningElementValue {
-                            resource_id: value.clone(),
-                            width,
-                            height,
+                        .push(PageAssignment {
+                            value: RunningElementValue {
+                                resource_id: value.clone(),
+                                width,
+                                height,
+                            },
+                            at_start,
                         });
                 }
             } else if let Some(name) = key.strip_prefix(META_NAMED_STRING_PREFIX) {
                 strings
                     .entry(name.to_string())
                     .or_default()
-                    .push(value.clone());
+                    .push(PageAssignment {
+                        value: value.clone(),
+                        at_start,
+                    });
             }
         }
         pages_resolved.push(PageGeneratedContent {

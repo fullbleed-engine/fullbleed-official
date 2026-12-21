@@ -8,7 +8,7 @@ pub const META_FLOWABLE_BBOX_KEY: &str = "__fb_bbox";
 pub const META_HTML_CANVAS_BACKGROUND_KEY: &str = "__fb_html_canvas_background";
 pub const META_HTML_PAGE_AREA_KEY: &str = "__fb_html_page_area";
 pub(crate) const META_HTML_SHADOW_CLIP_KEY: &str = "__fb_html_shadow_clip";
-pub(crate) const META_PAGE_TEXT_LAYER_KEY: &str = "__fb_page_text_layer";
+const META_PAGE_TEXT_LAYER_KEY: &str = "__fb_page_text_layer";
 pub const META_HTML_SCROLLABLE_BOTTOM_KEY: &str = "__fb_html_scrollable_bottom";
 pub const META_HTML_SCROLLABLE_RIGHT_KEY: &str = "__fb_html_scrollable_right";
 pub const META_HTML_SCROLLABLE_TOP_KEY: &str = "__fb_html_scrollable_top";
@@ -28,6 +28,12 @@ pub const META_READING_TEXT_END_KEY: &str = "fb.reading.text.end";
 // including compiled/reflow rendering, without changing BeginTag's public shape.
 pub(crate) const META_LIST_NUMBERING_KEY: &str = "__fb_list_numbering";
 pub(crate) const META_HTML_FIGURE_GROUP_KEY: &str = "__fb_html_figure_group";
+
+/// A compositing group that retains the surrounding page's text context.
+pub(crate) fn is_page_text_layer(commands: &[Command]) -> bool {
+    crate::inline_opacity::shares_group_scope(commands)
+        || matches!(commands.first(), Some(Command::Meta { key, .. }) if key == META_PAGE_TEXT_LAYER_KEY)
+}
 
 /// A compact projective vector transform retained only while the display list
 /// is being compiled. Geometry is lowered to ordinary PDF path commands at
@@ -2180,17 +2186,24 @@ impl Canvas {
     }
 
     /// A CSS layer moves page content into a Form for compositing only.
-    /// Keep the page font for synthetic bold so PDF selection geometry
-    /// stays fixed when opacity or clipping changes.
+    /// Preserve page text semantics across this boundary, including synthetic
+    /// bold selection geometry and assignments to page headers and footers.
     pub(crate) fn finish_page_layer(self) -> Vec<Command> {
         let Some(page) = self.finish().pages.into_iter().next() else {
             return Vec::new();
         };
         let mut commands = page.commands;
-        if commands
-            .iter()
-            .any(|cmd| matches!(cmd, Command::DrawSyntheticBoldGlyphRun { .. }))
-        {
+        if commands.iter().any(|cmd| match cmd {
+            Command::DrawSyntheticBoldGlyphRun { .. } => true,
+            Command::Meta { key, .. } => {
+                key.starts_with(META_NAMED_STRING_PREFIX)
+                    || key.starts_with(META_RUNNING_ELEMENT_PREFIX)
+            }
+            Command::DefineForm { commands, .. } | Command::DefineIsolatedForm { commands, .. } => {
+                is_page_text_layer(commands)
+            }
+            _ => false,
+        }) {
             commands.insert(
                 0,
                 Command::Meta {

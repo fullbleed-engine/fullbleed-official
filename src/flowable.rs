@@ -42169,6 +42169,26 @@ impl MetaFlowable {
         wrapped
     }
 
+    fn rewrap_continuation(&self, child: Box<dyn Flowable>) -> Self {
+        let mut wrapped = self.rewrap(child);
+        // A string-set assignment belongs to the element's first box. Replaying
+        // it would hide first-except headers and overwrite nested assignments.
+        if self
+            .metadata
+            .iter()
+            .any(|(key, _)| key.starts_with(META_NAMED_STRING_PREFIX))
+        {
+            wrapped.metadata = Arc::new(
+                self.metadata
+                    .iter()
+                    .filter(|(key, _)| !key.starts_with(META_NAMED_STRING_PREFIX))
+                    .cloned()
+                    .collect(),
+            );
+        }
+        wrapped
+    }
+
     fn records_authored_bounds(&self) -> bool {
         self.metadata
             .iter()
@@ -42277,7 +42297,10 @@ impl Flowable for MetaFlowable {
                 }
                 failure
             })?;
-        Ok((Box::new(self.rewrap(first)), Box::new(self.rewrap(second))))
+        Ok((
+            Box::new(self.rewrap(first)),
+            Box::new(self.rewrap_continuation(second)),
+        ))
     }
 
     fn with_inline_bidi_levels(&self, levels: &[unicode_bidi::Level]) -> Option<Box<dyn Flowable>> {
@@ -42405,7 +42428,10 @@ impl Flowable for MetaFlowable {
         avail_width: Pt,
     ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
         let (first, second) = self.child.split_before_page_footnotes(avail_width)?;
-        Some((Box::new(self.rewrap(first)), Box::new(self.rewrap(second))))
+        Some((
+            Box::new(self.rewrap(first)),
+            Box::new(self.rewrap_continuation(second)),
+        ))
     }
 
     fn has_out_of_flow_descendant(&self) -> bool {
@@ -42448,7 +42474,15 @@ impl Flowable for MetaFlowable {
         let retained = retained.map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>);
         let extracted = extracted
             .into_iter()
-            .map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>)
+            .enumerate()
+            .map(|(index, child)| {
+                let fragment = if retained.is_none() && index == 0 {
+                    self.rewrap(child)
+                } else {
+                    self.rewrap_continuation(child)
+                };
+                Box::new(fragment) as Box<dyn Flowable>
+            })
             .collect();
         (retained, extracted)
     }
@@ -42516,7 +42550,7 @@ impl Flowable for MetaFlowable {
             .split_with_context(avail_width, avail_height, context)?;
         Some((
             Box::new(self.rewrap(first)) as Box<dyn Flowable>,
-            Box::new(self.rewrap(second)) as Box<dyn Flowable>,
+            Box::new(self.rewrap_continuation(second)) as Box<dyn Flowable>,
         ))
     }
 
@@ -42524,7 +42558,12 @@ impl Flowable for MetaFlowable {
         if let Some(effect) = self.inline_opacity {
             canvas.begin_inline_opacity(effect);
         }
-        canvas.meta(META_DIAGNOSTIC_SCOPE_BEGIN_KEY, "flowable");
+        let scope = if self.child.out_of_flow() {
+            "out-of-flow"
+        } else {
+            "flowable"
+        };
+        canvas.meta(META_DIAGNOSTIC_SCOPE_BEGIN_KEY, scope);
         for (k, v) in self.metadata.iter() {
             canvas.meta(k.clone(), v.clone());
         }
@@ -42537,7 +42576,7 @@ impl Flowable for MetaFlowable {
             avail_height,
             self.child.wrap(avail_width, avail_height),
         );
-        canvas.meta(META_DIAGNOSTIC_SCOPE_END_KEY, "flowable");
+        canvas.meta(META_DIAGNOSTIC_SCOPE_END_KEY, scope);
         if let Some(effect) = self.inline_opacity {
             canvas.end_inline_opacity(effect);
         }
@@ -42833,7 +42872,7 @@ impl Flowable for MetaFlowable {
             .split_grid_row_fragment(avail_width, avail_height)?;
         Some((
             Box::new(self.rewrap(first)),
-            Box::new(self.rewrap(second)),
+            Box::new(self.rewrap_continuation(second)),
             first_has_content,
         ))
     }
@@ -42844,7 +42883,10 @@ impl Flowable for MetaFlowable {
         avail_height: Pt,
     ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
         let (first, second) = self.child.split_grid_row_span(avail_width, avail_height)?;
-        Some((Box::new(self.rewrap(first)), Box::new(self.rewrap(second))))
+        Some((
+            Box::new(self.rewrap(first)),
+            Box::new(self.rewrap_continuation(second)),
+        ))
     }
 
     fn is_grid_placeholder(&self) -> bool {
@@ -45140,6 +45182,33 @@ mod grid_and_transform_regression_tests {
         assert_eq!(inset.top_right_y, Pt::from_f32(15.0));
         assert_eq!(inset.bottom_right_x, Pt::ZERO);
         assert_eq!(inset.bottom_left_y, Pt::ZERO);
+    }
+
+    #[test]
+    fn continuation_preserves_owner_metadata_without_reassigning_named_strings() {
+        let owner = ("fb.owner.source_id".to_string(), "section".to_string());
+        let title = (
+            format!("{META_NAMED_STRING_PREFIX}title"),
+            "First".to_string(),
+        );
+        let chapter = (
+            format!("{META_NAMED_STRING_PREFIX}chapter"),
+            "A".to_string(),
+        );
+        let line = || Box::new(Spacer::new_pt(Pt::from_f32(20.0))) as Box<dyn Flowable>;
+        let child = ContainerFlowable::new_pt(
+            vec![line(), line(), line()],
+            Pt::from_f32(10.0),
+            Pt::from_f32(10.0),
+        );
+        let metadata = vec![title, owner.clone(), chapter];
+        let wrapped = MetaFlowable::new(Box::new(child), metadata.clone());
+        let (first, second) = wrapped
+            .split(Pt::from_f32(180.0), Pt::from_f32(40.0))
+            .expect("split after the second line");
+        assert_eq!(first.diagnostic_metadata(), metadata);
+        assert_eq!(second.diagnostic_metadata(), vec![owner]);
+        assert_eq!(wrapped.diagnostic_metadata(), metadata);
     }
 
     #[test]

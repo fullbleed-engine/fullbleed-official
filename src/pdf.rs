@@ -4374,10 +4374,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let mut graphics_state_stack: Vec<(Pt, String, Color, u8)> = Vec::new();
         let mut emitted_paired_text = false;
         let mut resume_at = 0;
-        let page_text = page_index.is_some()
-            || crate::inline_opacity::shares_group_scope(commands)
-            || matches!(commands.first(), Some(Command::Meta { key, .. })
-                if key == crate::canvas::META_PAGE_TEXT_LAYER_KEY);
+        let page_text = page_index.is_some() || crate::canvas::is_page_text_layer(commands);
         let mut tag_stack: Vec<usize> = Vec::new();
         let mut link_scope_stack: Vec<(usize, usize)> = Vec::new();
         let content_stream = form_context
