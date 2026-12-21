@@ -1058,6 +1058,37 @@ pub struct BoxShadowSpec {
     pub color_var: Option<String>,
 }
 
+struct ResolvedBoxShadow {
+    offset_x: Pt,
+    offset_y: Pt,
+    blur: Pt,
+    spread: Pt,
+    opacity: f32,
+    color: Color,
+}
+
+impl BoxShadowSpec {
+    fn resolve(&self, bounds: Rect, font_size: Pt, root_font_size: Pt) -> ResolvedBoxShadow {
+        ResolvedBoxShadow {
+            offset_x: self
+                .offset_x
+                .resolve_width(bounds.width, font_size, root_font_size),
+            offset_y: self
+                .offset_y
+                .resolve_height(bounds.height, font_size, root_font_size),
+            blur: self
+                .blur
+                .resolve_width(bounds.width, font_size, root_font_size)
+                .max(Pt::ZERO),
+            spread: self
+                .spread
+                .resolve_width(bounds.width, font_size, root_font_size),
+            opacity: self.opacity,
+            color: self.color,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FilterDropShadowSpec {
     pub offset_x: Pt,
@@ -14048,7 +14079,7 @@ pub struct TableCell {
     row_group_border_hidden: ResolvedEdgeHidden,
     row_group_starts: bool,
     row_group_ends: bool,
-    pub box_shadow: Option<BoxShadowSpec>,
+    box_shadows: Option<Arc<[BoxShadowSpec]>>,
     pub tag_role: Option<Arc<str>>,
     pub scope: Option<String>,
     table_semantics: Option<Arc<crate::table_semantics::TableSemanticNode>>,
@@ -14087,7 +14118,7 @@ impl TableCell {
         padding: EdgeSizes,
         background: Option<Color>,
         border: BorderSpec,
-        box_shadow: Option<BoxShadowSpec>,
+        box_shadows: &[BoxShadowSpec],
         tag_role: Option<Arc<str>>,
         scope: Option<String>,
         col_span: usize,
@@ -14133,7 +14164,7 @@ impl TableCell {
             row_group_border_hidden: ResolvedEdgeHidden::none(),
             row_group_starts: false,
             row_group_ends: false,
-            box_shadow,
+            box_shadows: (!box_shadows.is_empty()).then(|| Arc::from(box_shadows)),
             tag_role,
             scope,
             table_semantics: None,
@@ -14247,7 +14278,7 @@ impl TableCell {
         placeholder.text.clear();
         placeholder.background = None;
         placeholder.border_radius = None;
-        placeholder.box_shadow = None;
+        placeholder.box_shadows = None;
         placeholder.tag_role = None;
         placeholder.scope = None;
         placeholder.authoring_source_id = None;
@@ -14764,61 +14795,44 @@ impl TableCell {
             .resolve(avail_width, self.style.font_size, self.root_font_size)
     }
 
-    fn draw_inset_box_shadow(
+    fn draw_box_shadows(
         &self,
         canvas: &mut Canvas,
-        x: Pt,
-        y: Pt,
-        width: Pt,
-        height: Pt,
+        bounds: Rect,
         radii: Option<ResolvedClipPathRadii>,
+        inset: bool,
     ) {
-        let Some(shadow) = self.box_shadow.as_ref() else {
+        let Some(shadows) = &self.box_shadows else {
             return;
         };
-        if !shadow.inset || shadow.opacity <= 0.0 {
-            return;
+        let radii = radii.unwrap_or(ResolvedClipPathRadii {
+            top_left_x: Pt::ZERO,
+            top_left_y: Pt::ZERO,
+            top_right_x: Pt::ZERO,
+            top_right_y: Pt::ZERO,
+            bottom_right_x: Pt::ZERO,
+            bottom_right_y: Pt::ZERO,
+            bottom_left_x: Pt::ZERO,
+            bottom_left_y: Pt::ZERO,
+        });
+        // The first declared shadow is on top within each painting phase.
+        for shadow in shadows.iter().rev() {
+            if shadow.inset != inset || shadow.opacity <= 0.0 {
+                continue;
+            }
+            let resolved = shadow.resolve(bounds, self.style.font_size, self.root_font_size);
+            if inset {
+                ContainerFlowable::draw_resolved_inset_shadow(canvas, bounds, radii, resolved);
+            } else {
+                ContainerFlowable::draw_resolved_outer_shadow(
+                    canvas,
+                    bounds,
+                    radii,
+                    resolved,
+                    self.background.is_some(),
+                );
+            }
         }
-
-        let blur = shadow
-            .blur
-            .resolve_width(width, self.style.font_size, self.root_font_size)
-            .max(Pt::ZERO);
-        let offset_x =
-            shadow
-                .offset_x
-                .resolve_width(width, self.style.font_size, self.root_font_size);
-        let offset_y =
-            shadow
-                .offset_y
-                .resolve_height(height, self.style.font_size, self.root_font_size);
-        let spread = shadow
-            .spread
-            .resolve_width(width, self.style.font_size, self.root_font_size);
-
-        ContainerFlowable::draw_resolved_inset_shadow(
-            canvas,
-            x,
-            y,
-            width,
-            height,
-            radii.unwrap_or(ResolvedClipPathRadii {
-                top_left_x: Pt::ZERO,
-                top_left_y: Pt::ZERO,
-                top_right_x: Pt::ZERO,
-                top_right_y: Pt::ZERO,
-                bottom_right_x: Pt::ZERO,
-                bottom_right_y: Pt::ZERO,
-                bottom_left_x: Pt::ZERO,
-                bottom_left_y: Pt::ZERO,
-            }),
-            offset_x,
-            offset_y,
-            spread,
-            blur,
-            shadow.opacity.clamp(0.0, 1.0),
-            shadow.color,
-        );
     }
 
     fn draw_text_line(&self, canvas: &mut Canvas, x: Pt, y: Pt, text: &str) {
@@ -14969,7 +14983,7 @@ impl std::fmt::Debug for TableCell {
             .field("row_group_border_hidden", &self.row_group_border_hidden)
             .field("row_group_starts", &self.row_group_starts)
             .field("row_group_ends", &self.row_group_ends)
-            .field("box_shadow", &self.box_shadow)
+            .field("box_shadows", &self.box_shadows)
             .field("tag_role", &self.tag_role)
             .field("scope", &self.scope)
             .field("col_span", &self.col_span)
@@ -17616,6 +17630,17 @@ impl TableFlowable {
                 (cell_height - layout_border.top - layout_border.bottom).max(Pt::ZERO);
             let paint_self = cell.self_visible;
             if paint_self {
+                let cell_box = Rect {
+                    x: cell_x,
+                    y: cell_y,
+                    width: col_width,
+                    height: cell_height,
+                };
+                // CSS Backgrounds 3 §6.1.3 excludes outer shadows on internal
+                // table boxes in the collapsed border model.
+                if separate {
+                    cell.draw_box_shadows(canvas, cell_box, radii, false);
+                }
                 if let Some(bg) = cell.background {
                     let (background_x, background_y, background_width, background_height) =
                         if matches!(self.border_collapse, BorderCollapseMode::Collapse) {
@@ -17671,23 +17696,15 @@ impl TableFlowable {
                     }
                 }
                 if separate {
-                    cell.draw_inset_box_shadow(
-                        canvas,
-                        inner_x,
-                        inner_y,
-                        inner_width,
-                        inner_height,
-                        inner_radii,
-                    );
+                    let padding_box = Rect {
+                        x: inner_x,
+                        y: inner_y,
+                        width: inner_width,
+                        height: inner_height,
+                    };
+                    cell.draw_box_shadows(canvas, padding_box, inner_radii, true);
                 } else {
-                    cell.draw_inset_box_shadow(
-                        canvas,
-                        cell_x,
-                        cell_y,
-                        col_width,
-                        cell_height,
-                        None,
-                    );
+                    cell.draw_box_shadows(canvas, cell_box, None, true);
                 }
 
                 if border.top > Pt::ZERO
@@ -36736,20 +36753,13 @@ impl ContainerFlowable {
     }
 
     fn paint_outside_border(
-        &self,
+        covered: bool,
         canvas: &mut Canvas,
         ink: Rect,
         border: Rect,
         radii: ResolvedClipPathRadii,
         paint: impl FnOnce(&mut Canvas),
     ) {
-        // An opaque border-box fill already hides the interior. Avoid a
-        // second antialiased clip on its edge in that common case.
-        let color_layer = self.state.background_paints.len().saturating_sub(1);
-        let covered = self.state.background.is_some()
-            && self.state.background_opacity >= 1.0
-            && Self::background_layer_value(&self.state.background_clips, color_layer)
-                == BackgroundClipBox::Border;
         canvas.paint_outer_shadow(ink, |canvas| {
             if covered {
                 paint(canvas);
@@ -36792,23 +36802,44 @@ impl ContainerFlowable {
         if shadow.inset {
             return;
         }
-        let offset_x =
-            shadow
-                .offset_x
-                .resolve_width(width, self.state.font_size, self.state.root_font_size);
-        let offset_y =
-            shadow
-                .offset_y
-                .resolve_height(height, self.state.font_size, self.state.root_font_size);
-        let blur = shadow
-            .blur
-            .resolve_width(width, self.state.font_size, self.state.root_font_size)
-            .max(Pt::ZERO);
-        let spread =
-            shadow
-                .spread
-                .resolve_width(width, self.state.font_size, self.state.root_font_size);
+        let border = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let mut resolved = shadow.resolve(border, self.state.font_size, self.state.root_font_size);
+        resolved.color = self.apply_paint_filter_color(resolved.color);
+        // An opaque border-box fill already hides the interior. Avoid a
+        // second antialiased clip on its edge in that common case.
+        let color_layer = self.state.background_paints.len().saturating_sub(1);
+        let covered = self.state.background.is_some()
+            && self.state.background_opacity >= 1.0
+            && Self::background_layer_value(&self.state.background_clips, color_layer)
+                == BackgroundClipBox::Border;
+        Self::draw_resolved_outer_shadow(canvas, border, radii, resolved, covered);
+    }
 
+    fn draw_resolved_outer_shadow(
+        canvas: &mut Canvas,
+        border: Rect,
+        radii: ResolvedClipPathRadii,
+        shadow: ResolvedBoxShadow,
+        covered: bool,
+    ) {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = border;
+        let ResolvedBoxShadow {
+            offset_x,
+            offset_y,
+            blur,
+            spread,
+            ..
+        } = shadow;
         let base_x = x + offset_x - spread;
         let base_y = y + offset_y - spread;
         let base_w = (width + spread * 2).max(Pt::ZERO);
@@ -36821,13 +36852,7 @@ impl ContainerFlowable {
         if blur <= Pt::ZERO && spread == Pt::ZERO && offset_x == Pt::ZERO && offset_y == Pt::ZERO {
             return;
         }
-        let border = Rect {
-            x,
-            y,
-            width,
-            height,
-        };
-        let shadow_color = self.apply_paint_filter_color(shadow.color);
+        let shadow_color = shadow.color;
         if blur <= Pt::ZERO {
             let ink = Rect {
                 x: base_x,
@@ -36835,7 +36860,7 @@ impl ContainerFlowable {
                 width: base_w,
                 height: base_h,
             };
-            self.paint_outside_border(canvas, ink, border, radii, |canvas| {
+            Self::paint_outside_border(covered, canvas, ink, border, radii, |canvas| {
                 let opacity = shadow.opacity.clamp(0.0, 1.0);
                 canvas.set_opacity(opacity, opacity);
                 canvas.set_fill_color(shadow_color);
@@ -36897,7 +36922,7 @@ impl ContainerFlowable {
             width: form_width,
             height: form_height,
         };
-        self.paint_outside_border(canvas, ink, border, radii, |canvas| {
+        Self::paint_outside_border(covered, canvas, ink, border, radii, |canvas| {
             canvas.draw_css_shadow_filtered_form(
                 ink.x, ink.y, ink.width, ink.height, form_id, filter,
             );
@@ -36917,52 +36942,37 @@ impl ContainerFlowable {
         if !shadow.inset {
             return;
         }
-        let blur = shadow
-            .blur
-            .resolve_width(width, self.state.font_size, self.state.root_font_size)
-            .max(Pt::ZERO);
-        let offset_x =
-            shadow
-                .offset_x
-                .resolve_width(width, self.state.font_size, self.state.root_font_size);
-        let offset_y =
-            shadow
-                .offset_y
-                .resolve_height(height, self.state.font_size, self.state.root_font_size);
-        let spread =
-            shadow
-                .spread
-                .resolve_width(width, self.state.font_size, self.state.root_font_size);
-        Self::draw_resolved_inset_shadow(
-            canvas,
+        let bounds = Rect {
             x,
             y,
             width,
             height,
-            radii,
-            offset_x,
-            offset_y,
-            spread,
-            blur,
-            shadow.opacity,
-            self.apply_paint_filter_color(shadow.color),
-        );
+        };
+        let mut resolved = shadow.resolve(bounds, self.state.font_size, self.state.root_font_size);
+        resolved.color = self.apply_paint_filter_color(resolved.color);
+        Self::draw_resolved_inset_shadow(canvas, bounds, radii, resolved);
     }
 
     fn draw_resolved_inset_shadow(
         canvas: &mut Canvas,
-        x: Pt,
-        y: Pt,
-        width: Pt,
-        height: Pt,
+        bounds: Rect,
         radii: ResolvedClipPathRadii,
-        offset_x: Pt,
-        offset_y: Pt,
-        spread: Pt,
-        blur: Pt,
-        opacity: f32,
-        color: Color,
+        shadow: ResolvedBoxShadow,
     ) {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = bounds;
+        let ResolvedBoxShadow {
+            offset_x,
+            offset_y,
+            spread,
+            blur,
+            opacity,
+            color,
+        } = shadow;
         if opacity <= 0.0 || width <= Pt::ZERO || height <= Pt::ZERO {
             return;
         }
@@ -43847,7 +43857,7 @@ mod table_percentage_width_tests {
                 widths: EdgeSizes::zero(),
                 color: Color::BLACK,
             },
-            None,
+            &[],
             None,
             None,
             1,
@@ -43995,7 +44005,7 @@ mod table_content_tagging_tests {
                 widths: EdgeSizes::zero(),
                 color: Color::BLACK,
             },
-            None,
+            &[],
             Some(Arc::from("TD")),
             None,
             1,

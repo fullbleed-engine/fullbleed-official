@@ -2033,7 +2033,7 @@ fn anonymous_table_cell_run_flowables(
                 widths: cell_style.border_width,
                 color: border_colors.top,
             },
-            cell_style.box_shadow.clone(),
+            &cell_style.box_shadows,
             Some(Arc::<str>::from("TD")),
             None,
             1,
@@ -18023,7 +18023,7 @@ fn table_flowable(
                 cell_padding,
                 effective_cell_background,
                 border,
-                cell_style.box_shadow.clone(),
+                &cell_style.box_shadows,
                 Some(Arc::<str>::from(if tag == "th" { "TH" } else { "TD" })),
                 if tag == "th" {
                     html_th_scope_to_pdf_scope(cell_el.attributes.borrow().get("scope"))
