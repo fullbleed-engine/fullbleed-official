@@ -23,15 +23,21 @@ Actual Fullbleed output. Open either preview for its PDF, or [explore the design
 
 ## Generate an editable invoice in one command
 
-With [uv](https://docs.astral.sh/uv/) installed, try the Python CLI.
+With [uv](https://docs.astral.sh/uv/) installed, try the Python CLI from
+the 2.5.57 GitHub release.
 
 ```sh
-uvx fullbleed@2.5.56 demo
+uvx --no-index --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.57 fullbleed@2.5.57 demo
 ```
 
 Open `fullbleed-demo/output/invoice.pdf`. The folder also contains a PNG
 preview, editable JSON, HTML and CSS templates, and a Python script. After
-an edit, run `uv run --with fullbleed==2.5.56 fullbleed-demo/report.py`.
+an edit, run the project with the same version.
+
+```sh
+uv run --no-index --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.57 --with fullbleed==2.5.57 fullbleed-demo/report.py
+```
+
 For pip, see [Your first PDF](#your-first-pdf).
 
 ## Choose your language
@@ -381,6 +387,16 @@ observed hot-median speedup over the ordinary path was 43.8x.
 
 New to Python or setting up on a fresh machine? Start with `docs/install-non-technical.md`.
 
+For version 2.5.57, install the GitHub wheel matching your platform.
+
+```sh
+python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.57 fullbleed==2.5.57
+```
+
+A plain pip install selects the latest compatible version on PyPI.
+The [project storage request](https://github.com/pypi/support/issues/13657)
+tracks the limit.
+
 ```bash
 python -m pip install fullbleed
 ```
@@ -388,7 +404,7 @@ python -m pip install fullbleed
 From a local wheel:
 
 ```bash
-python -m pip install C:\path\to\fullbleed-2.5.56-cp310-abi3-win_amd64.whl
+python -m pip install C:\path\to\fullbleed-2.5.57-cp310-abi3-win_amd64.whl
 ```
 
 From a source checkout with Rust installed, no Python build package is needed:

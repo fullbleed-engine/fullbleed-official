@@ -1,3 +1,40 @@
+# Fullbleed Release Notes - 2.5.57
+
+## Print navigation menus and button rows
+
+This patch brings three fixes from
+[PR #230](https://github.com/fullbleed-engine/fullbleed-official/pull/230)
+to the 2.5 series.
+
+- [#227](https://github.com/fullbleed-engine/fullbleed-official/issues/227)
+  Ordered and unordered lists accept flex and grid layouts, including their
+  inline variants. The engine preserves list markers, item numbers and
+  tagged list structure.
+- [#228](https://github.com/fullbleed-engine/fullbleed-official/issues/228)
+  An inline-block anchor can hold a block such as a styled `div`. Adjacent
+  buttons can share a line, with or without `href`. This patch covers layout.
+  Native PDF link annotations remain a 2.6 feature.
+- [#229](https://github.com/fullbleed-engine/fullbleed-official/issues/229)
+  Static PDFs and page images use the first color in `light-dark()`. Invalid
+  color pairs leave an earlier valid declaration in place.
+
+## Install the patch
+
+For a Rust application, use `cargo add fullbleed@2.5.57`. With a compatible
+2.5 requirement already in Cargo.toml, run
+`cargo update -p fullbleed --precise 2.5.57`.
+
+Use the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.57)
+for Python wheels while the [PyPI storage request](https://github.com/pypi/support/issues/13657)
+is open. In a fresh CPython 3.10 or newer environment, run
+
+```sh
+python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.57 fullbleed==2.5.57
+python -m fullbleed demo
+```
+
+See the [release checks](docs/release/2.5.57-runbook.md).
+
 # Fullbleed Release Notes - 2.5.56
 
 ## Checking bold headings for overflow
