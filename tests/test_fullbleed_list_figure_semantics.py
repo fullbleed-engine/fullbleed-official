@@ -83,6 +83,22 @@ def test_list_attributes_match_visible_numbering_in_every_render_lane(profile, m
     assert all(node["/A"]["/O"] == "/List" for node in lists)
 
 
+@pytest.mark.parametrize("display", ["flex", "grid"])
+def test_list_layout_preserves_labels_and_structure(display):
+    reader = render(
+        f'<ol reversed start="8" style="display:{display};grid-template-columns:120pt 120pt;gap:20pt">'
+        '<li>First</li><li value="4">Next</li></ol>', "tagged",
+    )
+    listing, = [node for node in structures(reader) if node["/S"] == "/L"]
+    assert listing["/A"]["/ListNumbering"] == "/Decimal"
+    entries = children(listing)
+    assert [entry["/S"] for entry in entries] == ["/LI", "/LI"]
+    for entry in entries:
+        assert [node["/S"] for node in children(entry)] == ["/Lbl", "/LBody"]
+    text = reader.pages[0].extract_text()
+    assert "8." in text and "4." in text
+
+
 @pytest.mark.parametrize("profile", PROFILES)
 def test_nested_lists_and_item_overrides_keep_their_own_numbering(profile):
     reader = render('''<ol><li>{{name}}<ul style="list-style-type:square"><li>Child</li></ul></li>

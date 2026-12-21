@@ -3716,6 +3716,7 @@ fn node_to_flowables_in_scope(
                                 doc_id,
                                 &before_items,
                                 &after_items,
+                                None,
                             );
                         }
 
@@ -4591,7 +4592,16 @@ fn node_to_flowables_in_scope(
                         }]
                     })(),
                     "ul" | "ol" => (|| {
-                        let (items, numbering) = list_flowables(
+                        let mut items = Vec::new();
+                        let mut flex_items = matches!(
+                            style.display,
+                            DisplayMode::Flex
+                                | DisplayMode::InlineFlex
+                                | DisplayMode::Grid
+                                | DisplayMode::InlineGrid
+                        )
+                        .then(HashMap::new);
+                        let numbering = compile_list_items(
                             node,
                             resolver,
                             &style,
@@ -4604,7 +4614,36 @@ fn node_to_flowables_in_scope(
                             svg_raster_fallback,
                             perf,
                             doc_id,
+                            |index, child_items| {
+                                if let Some(by_child) = &mut flex_items {
+                                    by_child.insert(index, child_items);
+                                } else {
+                                    items.extend(child_items);
+                                }
+                            },
                         );
+                        if let Some(children) = flex_items {
+                            return flex_container_flowables(
+                                node,
+                                resolver,
+                                &style,
+                                ancestors,
+                                counters,
+                                font_registry.clone(),
+                                asset_bundle.clone(),
+                                report.as_deref_mut(),
+                                svg_form,
+                                svg_raster_fallback,
+                                perf,
+                                doc_id,
+                                &before_items,
+                                &after_items,
+                                Some(CompiledFlexList {
+                                    children,
+                                    numbering,
+                                }),
+                            );
+                        }
                         let items = inject_pseudo_items(items, &before_items, &after_items);
                         let containers = container_flowables_with_role_options(
                             items,
@@ -4747,6 +4786,7 @@ fn node_to_flowables_in_scope(
                                 doc_id,
                                 &before_items,
                                 &after_items,
+                                None,
                             )
                         } else if matches!(
                             style.display,
@@ -4998,6 +5038,7 @@ fn node_to_flowables_in_scope(
                                 doc_id,
                                 &before_items,
                                 &after_items,
+                                None,
                             )
                         } else {
                             let children = collect_children(
@@ -10971,7 +11012,7 @@ mod tests {
     }
 }
 
-fn list_flowables(
+fn compile_list_items(
     node: &NodeRef,
     resolver: &StyleResolver,
     parent_style: &ComputedStyle,
@@ -10984,8 +11025,8 @@ fn list_flowables(
     svg_raster_fallback: bool,
     perf: Option<&crate::perf::PerfLogger>,
     doc_id: Option<usize>,
-) -> (Vec<LayoutItem>, &'static str) {
-    let mut out = Vec::new();
+    mut emit: impl FnMut(usize, Vec<LayoutItem>),
+) -> &'static str {
     let mut list_numbering = None;
     let mut report = report;
     let ordered = node
@@ -11001,7 +11042,7 @@ fn list_flowables(
     let nested_list_context = ancestors.iter().any(|ancestor| ancestor.tag == "li");
     let mut rendered_item_count = 0usize;
 
-    for child in node.children() {
+    for (child_index, child) in node.children().enumerate() {
         if let Some(element) = child.as_element() {
             let tag_is_li = element.name.local.as_ref() == "li";
             let mut info = element_info(&child, resolver.has_sibling_selectors());
@@ -11022,8 +11063,9 @@ fn list_flowables(
             if matches!(style.display, DisplayMode::Contents) {
                 let mut li_ancestors = ancestors.to_vec();
                 li_ancestors.push(info);
+                let mut contents = Vec::new();
                 for li_child in child.children() {
-                    out.extend(node_to_flowables(
+                    contents.extend(node_to_flowables(
                         &li_child,
                         resolver,
                         &style,
@@ -11038,6 +11080,7 @@ fn list_flowables(
                         doc_id,
                     ));
                 }
+                emit(child_index, contents);
                 continue;
             }
             let is_first_rendered_item = rendered_item_count == 0;
@@ -11373,21 +11416,27 @@ fn list_flowables(
             if is_inline {
                 if let Some(container) = container_flowable_with_role(items, &style, Some("LI")) {
                     let valign = vertical_align_from_style(&style);
-                    out.push(LayoutItem::Inline {
-                        flowable: container,
-                        valign,
-                        flex_grow: style.flex_grow,
-                        flex_shrink: style.flex_shrink,
-                        width_spec: flex_item_basis(&style),
-                        order: 0,
-                    });
+                    emit(
+                        child_index,
+                        vec![LayoutItem::Inline {
+                            flowable: container,
+                            valign,
+                            flex_grow: style.flex_grow,
+                            flex_shrink: style.flex_shrink,
+                            width_spec: flex_item_basis(&style),
+                            order: 0,
+                        }],
+                    );
                 }
             } else {
-                out.extend(container_flowables_with_role(items, &style, Some("LI")));
+                emit(
+                    child_index,
+                    container_flowables_with_role(items, &style, Some("LI")),
+                );
             }
         }
     }
-    (out, list_numbering.unwrap_or("None"))
+    list_numbering.unwrap_or("None")
 }
 
 fn pdf_list_numbering(style: &ComputedStyle, ordered: bool) -> &'static str {
@@ -13911,6 +13960,13 @@ fn push_generated_flex_item(
     ));
 }
 
+// Preserve DOM child indices so grid placement and CSS order apply to
+// the same boxes as the list labels, even across whitespace and hidden items.
+struct CompiledFlexList {
+    children: HashMap<usize, Vec<LayoutItem>>,
+    numbering: &'static str,
+}
+
 fn flex_container_flowables(
     node: &NodeRef,
     resolver: &StyleResolver,
@@ -13926,6 +13982,7 @@ fn flex_container_flowables(
     doc_id: Option<usize>,
     before_items: &[LayoutItem],
     after_items: &[LayoutItem],
+    mut list: Option<CompiledFlexList>,
 ) -> Vec<LayoutItem> {
     fn align_self_override(mode: AlignSelfMode) -> Option<AlignItems> {
         match mode {
@@ -14198,20 +14255,24 @@ fn flex_container_flowables(
             let inline_style = el.attributes.borrow().get("style").map(|s| s.to_string());
             resolver.compute_style(&child_info, style, inline_style.as_deref(), ancestors)
         });
-        let child_items = node_to_flowables(
-            &child,
-            resolver,
-            style,
-            ancestors,
-            counters,
-            font_registry.clone(),
-            asset_bundle.clone(),
-            report.as_deref_mut(),
-            svg_form,
-            svg_raster_fallback,
-            perf,
-            doc_id,
-        );
+        let child_items = if let Some(list) = &mut list {
+            list.children.remove(&child_idx).unwrap_or_default()
+        } else {
+            node_to_flowables(
+                &child,
+                resolver,
+                style,
+                ancestors,
+                counters,
+                font_registry.clone(),
+                asset_bundle.clone(),
+                report.as_deref_mut(),
+                svg_form,
+                svg_raster_fallback,
+                perf,
+                doc_id,
+            )
+        };
         if child_items.is_empty() {
             continue;
         }
@@ -14291,7 +14352,11 @@ fn flex_container_flowables(
             .map(|it| it.flex_shrink())
             .reduce(f32::max)
             .unwrap_or(1.0);
-        let order = child_items.iter().map(|it| it.order()).min().unwrap_or(0);
+        let order = if list.is_some() {
+            child_style.as_ref().map_or(0, |child| child.order)
+        } else {
+            child_items.iter().map(|it| it.order()).min().unwrap_or(0)
+        };
         let width_spec = child_items
             .iter()
             .filter_map(|it| it.width_spec())
@@ -14863,7 +14928,11 @@ fn flex_container_flowables(
             .with_self_visible(style.visibility.paints())
             .with_pagination(style.pagination);
 
-    let container = if let Some(role) =
+    let container = if let Some(list) = list {
+        container
+            .with_tag_role("L")
+            .with_list_numbering(list.numbering)
+    } else if let Some(role) =
         node.as_element()
             .and_then(|element| match element.name.local.as_ref() {
                 "figure" => Some("Figure"),
@@ -14876,7 +14945,8 @@ fn flex_container_flowables(
                 "h5" => Some("H5"),
                 "h6" => Some("H6"),
                 _ => None,
-            }) {
+            })
+    {
         let container = container.with_tag_role(role);
         if role == "Figure" {
             container.with_html_figure_group()

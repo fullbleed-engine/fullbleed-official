@@ -2446,9 +2446,15 @@ impl<'a> HtmlParser<'a> {
     fn suspend_active_formatting_for_block(&mut self) {
         while self.stack.len() > 1
             && self.stack.last().is_some_and(|node| {
-                self.active_formatting
-                    .iter()
-                    .any(|entry| entry.node == *node)
+                // Anchors have a transparent content model. Popping one here
+                // would turn its block child into a sibling and reconstruct
+                // a second anchor inside that child. Paragraph and nested
+                // anchor recovery still run in apply_start_tag_recovery.
+                !node_tag_eq(node, "a")
+                    && self
+                        .active_formatting
+                        .iter()
+                        .any(|entry| entry.node == *node)
             })
         {
             self.stack.pop();
@@ -3074,6 +3080,16 @@ mod tests {
         assert_eq!(document.select("li").unwrap().count(), 2);
         assert_eq!(document.select("b > i").unwrap().count(), 1);
         assert_eq!(document.select("body > i").unwrap().count(), 1);
+    }
+
+    #[test]
+    fn anchors_keep_their_authored_block_children() {
+        let doc =
+            parse_html("<a><div>A</div></a><a href='/b'><div>B</div><section>C</section></a>");
+        assert_eq!(doc.select("body > a").unwrap().count(), 2);
+        assert_eq!(doc.select("a > div").unwrap().count(), 2);
+        assert_eq!(doc.select("a[href] > section").unwrap().count(), 1);
+        assert_eq!(doc.select("a").unwrap().count(), 2);
     }
 
     #[test]
