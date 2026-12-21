@@ -1435,7 +1435,21 @@ fn render_commands(
                     1.0
                 };
                 let form_ts = Transform::from_row(sx, 0.0, 0.0, sy, x.to_f32(), draw_y);
-                let mut form_state = state.clone();
+                // A CSS shadow is recorded on a fresh Canvas. Its default
+                // black fill may have no explicit SetFillColor command. Keep
+                // the device mapping but composite through the caller's clip
+                // and opacity only after blurring, as in the PDF writer.
+                let mut form_state = if *css_shadow {
+                    RasterState {
+                        transform: state.transform,
+                        mask_shader_phase: state.mask_shader_phase,
+                        discrete_image_sampling: state.discrete_image_sampling,
+                        pdf_semantics: state.pdf_semantics,
+                        ..RasterState::default()
+                    }
+                } else {
+                    state.clone()
+                };
                 form_state.blend_mode = MixBlendMode::Normal;
                 form_state.transform = form_state.transform.post_concat(form_ts);
                 let filter_transform = base_transform.pre_concat(form_state.transform);
@@ -1476,9 +1490,6 @@ fn render_commands(
                     shadow_padding as f32,
                     shadow_padding as f32,
                 ));
-                if *css_shadow {
-                    form_state.clip_mask = None;
-                }
                 let mut form_stack: Vec<RasterState> = Vec::new();
                 let mut form_path = PathBuilder::new();
                 let mut form_has_path = false;
@@ -4945,6 +4956,44 @@ mod tests {
             let [r, g, b, _a] = p.0;
             !(r == 255 && g == 255 && b == 255)
         })
+    }
+
+    #[test]
+    fn css_shadow_uses_its_own_default_fill() {
+        use crate::canvas::Canvas;
+        use crate::types::Size;
+
+        let side = Pt::from_f32(32.0);
+        let size = Size {
+            width: side,
+            height: side,
+        };
+        let mut source = Canvas::new(size);
+        source.set_fill_color(Color::BLACK);
+        source.draw_rect(Pt::ZERO, Pt::ZERO, side, side);
+        let mut canvas = Canvas::new(size);
+        canvas.set_fill_color(Color::rgb(1.0, 0.0, 0.0));
+        canvas.define_form(
+            "shadow",
+            side,
+            side,
+            source.finish().pages[0].commands.clone(),
+        );
+        let mut filter = PaintFilterSpec::identity();
+        filter.blur_radius = Pt::from_f32(2.0);
+        canvas.draw_css_shadow_filtered_form(
+            Pt::ZERO,
+            Pt::ZERO,
+            side,
+            side,
+            "shadow".to_string(),
+            filter,
+        );
+        let pages = document_to_png_pages(&canvas.finish(), 72, None, false).unwrap();
+        let image = crate::image_native::load_from_memory(&pages[0])
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(image.get_pixel(16, 16).0, [0, 0, 0, 255]);
     }
 
     #[test]
