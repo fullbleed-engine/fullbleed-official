@@ -3,6 +3,7 @@
 from io import BytesIO
 
 import fullbleed
+from PIL import Image
 from pypdf import PdfReader
 import pypdfium2 as pdfium
 import pytest
@@ -67,6 +68,33 @@ def test_inline_block_anchor_keeps_block_child_and_link_geometry(href):
         left, _, right, _ = link["/Rect"]
         assert left <= pos["Open" + n][0] <= right
         assert right - left < 80
+
+
+def test_nested_flex_inputs_do_not_shrink_the_pdf_or_preview():
+    engine = fullbleed.PdfEngine()
+    html = """<!doctype html><html><body style="margin:0">
+        <div style="width:900px;background:#cde">
+          <div style="display:flex">
+            <p>Rows per page</p>
+            <div style="display:inline-flex"><div style="width:100%">10</div><input style="width:100%"></div>
+          </div>
+        </div>
+    </body></html>"""
+    css = "@page { size: 1280px 800px; margin: 0 }"
+
+    def check_edge(image):
+        assert image.size == (1280, 800)
+        # At 96 dpi one CSS pixel is one image pixel. Check the last
+        # column of the row and the first column of the page beyond it.
+        assert image.getpixel((899, 5))[:3] == (204, 221, 238)
+        assert image.getpixel((900, 5))[:3] != (204, 221, 238)
+
+    preview, = engine.render_image_pages(html, css, 96)
+    with Image.open(BytesIO(preview)) as image:
+        check_edge(image)
+    with pdfium.PdfDocument(bytes(engine.render_pdf(html, css))) as doc:
+        assert len(doc) == 1
+        check_edge(doc[0].render(scale=96 / 72).to_pil())
 
 
 def test_static_light_dark_print_matches_explicit_light_colors():
