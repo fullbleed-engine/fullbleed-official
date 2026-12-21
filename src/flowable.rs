@@ -34784,9 +34784,11 @@ impl ContainerFlowable {
             return vec![(start, length)];
         }
         let span = natural_tile.span(length);
-        // Quantize the two edges of each tile only after distributing any gaps.
+        // Round only the final edges. A centered repeat can start before
+        // the clip, so use floor division even for negative offsets.
         let offset = |value: i128, denominator: i128| {
-            Pt::from_milli_i64(((value + denominator / 2) / denominator) as i64)
+            let milli = (value + denominator / 2).div_euclid(denominator);
+            Pt::from_milli_i64(milli.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
         };
         match mode {
             BorderImageRepeatMode::Stretch => vec![(start, length)],
@@ -34821,19 +34823,21 @@ impl ContainerFlowable {
                     .collect()
             }
             BorderImageRepeatMode::Repeat => {
-                let milli = (step + scale / 2) / scale;
-                let tile = Pt::from_milli_i64(i64::try_from(milli).unwrap_or(i64::MAX));
-                let center = start + length * 0.5;
-                let mut first = center - tile * 0.5;
-                while first > start {
-                    first -= tile;
-                }
+                // Center one tile, then add pairs until the region is covered.
+                // Keep the scaled width as a ratio so a fractional millipoint
+                // of error cannot accumulate across the entire border.
+                let pairs = (span + step - 1) / (2 * step);
+                let count = 1 + 2 * pairs;
+                let edge = |i| offset(span + (2 * i - count) * step, 2 * scale);
+                let mut left = edge(0);
                 let mut tiles = Vec::new();
-                let mut cursor = first;
-                let end = start + length;
-                while cursor < end {
-                    tiles.push((cursor, tile));
-                    cursor += tile;
+                for i in 1..=count {
+                    let right = edge(i);
+                    // Keep partial tiles at full size for the caller's clip.
+                    if right > left && right > Pt::ZERO && left < length {
+                        tiles.push((start + left, right - left));
+                    }
+                    left = right;
                 }
                 tiles
             }
@@ -44158,6 +44162,39 @@ mod grid_and_transform_regression_tests {
             // The last space gap is 120/301 millipoints, rounding to zero.
             assert_eq!(cursor, start + length, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn border_image_repeat_centers_the_unrounded_tile_and_clips_the_ends() {
+        let step = BorderImageTile::scaled(Pt::from_i32(2), Pt::from_i32(6), Pt::from_i32(1));
+        let start = Pt::from_i32(-7);
+        let tiles = |length| {
+            ContainerFlowable::border_image_axis_tiles(
+                start,
+                Pt::from_i32(length),
+                step,
+                BorderImageRepeatMode::Repeat,
+            )
+        };
+        // Exactly 903 tiles fit. Repeating a rounded 0.333pt width would
+        // accumulate a 0.15pt shift on either side of the centered tile.
+        let exact = tiles(301);
+        assert_eq!(exact.len(), 903);
+        for (i, (x, width)) in exact.into_iter().enumerate() {
+            let edge = |n: i64| start + Pt::from_milli_i64((n * 1000 + 1) / 3);
+            assert_eq!(x, edge(i as i64));
+            assert_eq!(x + width, edge(i as i64 + 1));
+        }
+        // Six tile widths still require a central tile and two half tiles.
+        // Preserve their full dimensions for the clip, including the overhang.
+        let partial = tiles(2);
+        assert_eq!(partial.len(), 7);
+        assert_eq!(partial[0].0 - start, Pt::from_milli_i64(-167));
+        assert_eq!(partial[3].0 - start, Pt::from_milli_i64(833));
+        assert_eq!(
+            partial[6].0 + partial[6].1 - start,
+            Pt::from_milli_i64(2167)
+        );
     }
 
     #[test]
