@@ -1,6 +1,6 @@
 [package]
 name = "fullbleed-print"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Print HTML and CSS to PDF with embedded fonts and PNG previews. Read Markdown, DOCX and ODT with optional Pandoc."
 license = "MIT"

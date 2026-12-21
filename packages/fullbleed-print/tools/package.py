@@ -44,7 +44,14 @@ def digest(data):
 
 def archive(binary, output, label):
     base = f"{NAME}-{VERSION}-{label}"
-    files = {PROGRAM: binary.read_bytes()}
+    # Keep the one-file example and the editable demo on the same source.
+    html = (ROOT / "assets/invoice.html").read_bytes()
+    css = (ROOT / "assets/invoice.css").read_bytes()
+    require(html.count(b"</head>") == 1 and b"</style" not in css.lower(), "invoice template")
+    files = {
+        PROGRAM: binary.read_bytes(),
+        "northstar.html": html.replace(b"</head>", b"<style>\n" + css + b"</style></head>"),
+    }
     for name in ["LICENSE", "THIRD_PARTY_LICENSES.md", "README.md"]:
         files[name] = (ROOT / name).read_bytes()
     windows = label.startswith("windows")
@@ -68,10 +75,10 @@ def archive(binary, output, label):
             require(t.getmember(f"{base}/{PROGRAM}").mode == 0o755, "executable bit")
             packed = {item.name: t.extractfile(item).read() for item in t}
     require(packed == {f"{base}/{k}": v for k, v in files.items()}, "archive contents")
-    return dest, packed[f"{base}/{PROGRAM}"]
+    return dest, packed[f"{base}/{PROGRAM}"], packed[f"{base}/northstar.html"]
 
 
-def verify(exe, cwd, samples, pandoc):
+def verify(exe, cwd, samples, pandoc, example):
     checks = []
 
     def run(*args, stdin=b"", status=0, env=None):
@@ -87,14 +94,20 @@ def verify(exe, cwd, samples, pandoc):
 
     version = run("--version").decode().strip()
     require(version == f"{NAME} {VERSION} (Fullbleed {ENGINE})", "wrong engine")
-    require(b"stdin" in run("--help"), "help")
+    help_text = run("--help")
+    require(b"stdin" in help_text and run() == help_text, "first launch help")
+    require(list(cwd.iterdir()) == [exe], "first launch wrote files")
     require(b"Inter-OFL" in run("--licenses"), "license text")
+    (cwd / "northstar.html").write_bytes(example)
+    run("northstar.html")
     run("demo", "Northstar Studio")
     demo = cwd / "Northstar Studio"
     html = (demo / "invoice.html").read_bytes()
     css = (demo / "invoice.css").read_bytes()
     pdf = (demo / "invoice.pdf").read_bytes()
     png = (demo / "preview/page-1.png").read_bytes()
+    require((cwd / "northstar.pdf").read_bytes() == pdf, "one-file example differs from demo")
+    require((cwd / "northstar.html").read_bytes() == example, "example source changed")
     require(html == (ROOT / "assets/invoice.html").read_bytes(), "HTML bytes")
     require(css == (ROOT / "assets/invoice.css").read_bytes(), "CSS bytes")
     require(pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF"), "invoice PDF")
@@ -104,6 +117,14 @@ def verify(exe, cwd, samples, pandoc):
     run("demo", "Northstar Studio", status=1)
     run("Northstar Studio/invoice.html", "copy.pdf", "--css", "Northstar Studio/invoice.css")
     require((cwd / "copy.pdf").read_bytes() == pdf, "editable demo")
+    source = demo / "April.draft.HTML"
+    source.write_bytes(html)
+    run("Northstar Studio/April.draft.HTML", "--css", "Northstar Studio/invoice.css")
+    inferred = demo / "April.draft.pdf"
+    require(inferred.read_bytes() == pdf, "one-file print or stylesheet changed output")
+    run("Northstar Studio/April.draft.HTML", status=1)
+    require(inferred.read_bytes() == pdf and source.read_bytes() == html, "overwrote a file")
+    run("-", stdin=html, status=2)
     pipe = run("-", "-", "--css", "Northstar Studio/invoice.css", stdin=html)
     require(pipe == pdf, "binary stdin and stdout")
     run("-", "copy.pdf", stdin=b"something else", status=1)
@@ -137,7 +158,14 @@ def verify(exe, cwd, samples, pandoc):
     source.write_text('<p>Café 1042</p><img width="96" src="mark.png">', encoding="utf8")
     logo = run("Café/order.html", "-")
     require(b"/Image" in logo and logo != plain, "relative image")
+    run("Café/order.html", "--preview", "inferred")
+    require((folder / "order.pdf").read_bytes() == logo, "one-file relative image")
+    (cwd / "-receipt").write_bytes(order)
+    run("--from", "html", "--", "-receipt")
+    require((cwd / "-receipt.pdf").read_bytes() == run("-", "-", stdin=order), "explicit format")
     run("Café/order.html", "logo.pdf", "--preview", "logo")
+    require((cwd / "inferred/page-1.png").read_bytes() == (cwd / "logo/page-1.png").read_bytes(),
+            "one-file preview")
     require((cwd / "logo.pdf").read_bytes() == logo, "relative output")
     run("-", "-", "--font", "does-not-exist.ttf", stdin=order, status=1)
 
@@ -175,14 +203,14 @@ def main():
     args = parser.parse_args()
     label = TARGETS[args.target]
     args.output.mkdir(parents=True)
-    path, program = archive(args.binary, args.output, label)
+    path, program, example = archive(args.binary, args.output, label)
     samples = args.output / "samples"
     with TemporaryDirectory(prefix="print test ") as tmp:
         cwd = Path(tmp)
         exe = cwd / PROGRAM
         exe.write_bytes(program)
         exe.chmod(0o755)
-        checks, reader = verify(exe, cwd, samples, args.pandoc)
+        checks, reader = verify(exe, cwd, samples, args.pandoc, example)
     report = {
         "name": NAME, "version": VERSION, "engine": ENGINE, "target": args.target,
         "runner": platform.machine(), "pandoc": reader, "archive": path.name, "sha256": digest(path.read_bytes()),

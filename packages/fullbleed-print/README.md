@@ -5,22 +5,45 @@ includes Fullbleed 2.5.56, Inter, DM Serif Display, Bebas Neue and an editable
 invoice. HTML and CSS work offline without a browser, Python or system fonts.
 For Markdown, Word and OpenDocument files, install Pandoc as a local reader.
 
-## Try the invoice
+## Get the command
 
-Download the 0.2.0 archive for your computer. The binaries are unsigned.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/SHA256SUMS)
+Download the 0.3.0 archive for your computer. The binaries are unsigned.
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/SHA256SUMS)
 and extract it.
 
 | System | Intel / AMD 64-bit | ARM64 |
 | --- | --- | --- |
-| Linux | [Linux x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-linux-x86_64.tar.gz) | [Linux arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-linux-arm64.tar.gz) |
-| macOS | [macOS x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-macos-x86_64.tar.gz) | [macOS Apple silicon](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-macos-arm64.tar.gz) |
-| Windows | [Windows x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-windows-x86_64.zip) | [Windows arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/fullbleed-print-0.2.0-windows-arm64.zip) |
+| Linux | [Linux x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-linux-x86_64.tar.gz) | [Linux arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-linux-arm64.tar.gz) |
+| macOS | [macOS x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-macos-x86_64.tar.gz) | [macOS Apple silicon](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-macos-arm64.tar.gz) |
+| Windows | [Windows x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-windows-x86_64.zip) | [Windows arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-windows-arm64.zip) |
 
 Open a terminal in the extracted folder. On Windows use `.\fullbleed-print.exe`
 in place of `./fullbleed-print`. To build from a source checkout, run
 `cargo install --locked --path packages/fullbleed-print` from the repository
-root and use `fullbleed-print` on your PATH.
+root and use `fullbleed-print` on your PATH. Run it without arguments for help.
+
+### Save a PDF next to the source
+
+Every binary archive includes `northstar.html`, an editable invoice with
+its print CSS inside. Try it from the extracted folder.
+
+```sh
+./fullbleed-print northstar.html
+```
+
+Open `northstar.pdf` beside `northstar.html`. This also works
+with paths containing spaces or multiple dots, such as `"Drafts/June.v2.html"`.
+On Windows you can drop a single trusted HTML file onto `fullbleed-print.exe`
+in File Explorer. Use a terminal to see the page count or any error message.
+
+A second run leaves the original PDF in place. To revise the report, give
+the new output a name. Save a preview to check the print layout.
+
+```sh
+./fullbleed-print northstar.html invoice-v2.pdf --preview invoice-pages
+```
+
+### Start with the included invoice
 
 ```sh
 ./fullbleed-print demo
@@ -36,8 +59,8 @@ Edit the customer in `fullbleed-demo/invoice.html` or change the colors in
 
 ## Turn a draft into a report
 
-[Download the editable report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/field-notes.zip)
-or [open its PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.2.0/activity.pdf).
+[Download the editable report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/field-notes.zip)
+or [open its PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/activity.pdf).
 Install [Pandoc](https://pandoc.org/installing.html), make sure `pandoc --version`
 works in your terminal and extract the sample into the executable's folder.
 
@@ -48,8 +71,10 @@ works in your terminal and extract the sample into the executable's folder.
 ```
 
 Use `--from markdown`, `--from docx`, `--from odt` or `--from html` to override
-the file extension or read that format from stdin. Unrecognized extensions
-and stdin default to HTML. The file and its converted HTML each have a 16 MiB
+the file extension or read that format from stdin. When you omit the output, use a recognized
+extension or specify `--from`. Stdin always needs a destination. With an explicit
+destination, stdin and unrecognized extensions default to HTML. The file
+and its converted HTML each have a 16 MiB
 limit including your CSS.
 
 - Markdown (`.md` or `.markdown`) uses Pandoc 3.3 or newer. Keep local images
@@ -61,7 +86,7 @@ limit including your CSS.
 - Pandoc reads the content and Fullbleed lays it out again. Headings, tables
   and images can move. Word page breaks, headers and exact page geometry
   may change. Check the previews before sharing.
-- Print styles start with [manuscript.css](https://github.com/fullbleed-engine/fullbleed-official/blob/fullbleed-print-v0.2.0/packages/fullbleed-print/assets/manuscript.css).
+- Print styles start with [manuscript.css](https://github.com/fullbleed-engine/fullbleed-official/blob/fullbleed-print-v0.3.0/packages/fullbleed-print/assets/manuscript.css).
   Add `--css FILE` to override those rules. Pandoc warnings stop the export.
 
 ## Use in scripts
