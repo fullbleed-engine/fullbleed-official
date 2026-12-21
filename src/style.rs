@@ -15226,7 +15226,9 @@ fn blend_over_color(color: Color, alpha: f32, backdrop: Color) -> Color {
 
 fn should_defer_color_expr(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
-    lower.contains("var(") || lower.contains("color-mix(")
+    lower.contains("var(")
+        || lower.contains("color-mix(")
+        || (lower.contains(LIGHT_DARK_PREFIX) && lower.contains("currentcolor"))
 }
 
 fn length_spec_debug(value: LengthSpec) -> String {
@@ -20212,6 +20214,14 @@ fn resolve_custom_color_expr_with_alpha_inner(
     }
     if expr.eq_ignore_ascii_case("currentcolor") {
         return Some((style.color, 1.0));
+    }
+    if expr
+        .get(..LIGHT_DARK_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(LIGHT_DARK_PREFIX))
+    {
+        let (light, dark) = light_dark_arguments(expr)?;
+        resolve_custom_color_expr_with_alpha_inner(style, dark, depth + 1)?;
+        return resolve_custom_color_expr_with_alpha_inner(style, light, depth + 1);
     }
     if expr.starts_with("--") {
         return resolve_custom_color_with_alpha(style, expr);
@@ -29080,7 +29090,29 @@ fn parse_named_css_color(name: &str) -> Option<Color> {
     ))
 }
 
+const LIGHT_DARK_PREFIX: &str = "light-dark(";
+
+// Print and image rendering use the same light scheme as our media queries.
+// Validate both colors and preserve commas inside rgb(), var() and color-mix().
+fn light_dark_arguments(expr: &str) -> Option<(&str, &str)> {
+    if find_function_call_end(expr, 0)? != expr.len() {
+        return None;
+    }
+    let (light, dark) = split_top_level_comma_once(&expr[LIGHT_DARK_PREFIX.len()..expr.len() - 1])?;
+    if dark.starts_with(',') || dark.ends_with(',') || split_top_level_comma_once(dark).is_some() {
+        return None;
+    }
+    Some((light, dark))
+}
+
 pub(crate) fn parse_color_string(raw: &str) -> Option<(Color, f32)> {
+    parse_color_string_inner(raw, 0)
+}
+
+fn parse_color_string_inner(raw: &str, depth: usize) -> Option<(Color, f32)> {
+    if depth > 12 {
+        return None;
+    }
     let s = raw.trim().trim_end_matches(',');
     if s.is_empty() {
         return None;
@@ -29124,6 +29156,13 @@ pub(crate) fn parse_color_string(raw: &str) -> Option<(Color, f32)> {
         if let Some(color) = parse_css_color_function(s) {
             return Some(color);
         }
+    }
+    if lower.starts_with(LIGHT_DARK_PREFIX) {
+        let (light, dark) = light_dark_arguments(s)?;
+        if !dark.eq_ignore_ascii_case("currentcolor") {
+            parse_color_string_inner(dark, depth + 1)?;
+        }
+        return parse_color_string_inner(light, depth + 1);
     }
     if lower.starts_with("color-mix(") {
         if let Some(color) = parse_static_color_mix(s) {
@@ -37753,6 +37792,46 @@ mod tests {
         assert_eq!(video_gamut_srgb.color, Color::rgb(0.0, 128.0 / 255.0, 0.0));
         assert_eq!(video_gamut_p3.color, Color::rgb(0.0, 0.0, 0.0));
         assert_eq!(video_gamut_bool.color, Color::rgb(0.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn light_dark_resolves_print_colors_and_preserves_invalid_fallbacks() {
+        let resolver = StyleResolver::new(
+            r#"
+            p { --ink: #c00; color: light-dark(var(--ink), #0c0);
+                background-color: light-dark(currentColor, black); }
+            .fallback { color: blue; color: light-dark(red, invalid); }
+        "#,
+        );
+        let root = resolver.default_style();
+        let style = resolver.compute_style(&element("p", None, &[]), &root, None, &[]);
+        assert_eq!(style.color, Color::rgb(0.8, 0.0, 0.0));
+        assert_eq!(style.background_color, Some(style.color));
+        let fallback =
+            resolver.compute_style(&element("div", None, &["fallback"]), &root, None, &[]);
+        assert_eq!(fallback.color, Color::rgb(0.0, 0.0, 1.0));
+
+        assert_eq!(
+            parse_color_string("LiGhT-DaRk(light-dark(rgba(255, 0, 0, .5), blue), rgb(0, 10, 0))"),
+            Some((Color::rgb(1.0, 0.0, 0.0), 0.5)),
+        );
+        for args in [
+            "",
+            "red",
+            "red,",
+            "red,,blue",
+            ",blue",
+            "red,blue,",
+            "red,blue,green",
+            "bogus,blue",
+            "red,bogus",
+        ] {
+            assert_eq!(
+                parse_color_string(&format!("light-dark({args})")),
+                None,
+                "{args}"
+            );
+        }
     }
 
     #[test]

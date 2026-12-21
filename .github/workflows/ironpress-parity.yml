@@ -16,6 +16,10 @@ on:
         required: true
         default: "2.5.14"
         type: string
+      github_wheel_sha256:
+        description: "For a GitHub release, select its tag and enter the Linux x86-64 wheel SHA-256."
+        required: false
+        type: string
   pull_request:
     paths:
       - .github/workflows/ironpress-parity.yml
@@ -52,6 +56,7 @@ jobs:
       FULLBLEED_PARITY_VERSION: ${{ inputs.package_version || '2.5.14' }}
       FULLBLEED_PARITY_SOURCE: ${{ github.event_name == 'pull_request' && 'source' || inputs.package_source || 'published' }}
       PYTHONUNBUFFERED: "1"
+      EXPECTED_SHA256: ${{ inputs.github_wheel_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,17 +72,30 @@ jobs:
         if: env.FULLBLEED_PARITY_SOURCE == 'published'
         shell: python
         run: |
-          import os, re, subprocess, sys
+          import hashlib, os, pathlib, re, subprocess, sys
           version = os.environ["FULLBLEED_PARITY_VERSION"]
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[a-z]+[0-9]+)?", version):
               raise SystemExit("Use an exact published version, such as 2.5.14")
+          expected = os.environ["EXPECTED_SHA256"]
+          source = ["--index-url", "https://pypi.org/simple"]
+          if expected:
+              if not re.fullmatch("[0-9a-f]{64}", expected):
+                  raise SystemExit("Expected a lowercase SHA-256 digest")
+              if os.environ["GITHUB_REF"] != f"refs/tags/v{version}":
+                  raise SystemExit("Choose the matching release tag to test GitHub assets")
+              assets = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/expanded_assets/v{version}"
+              source = ["--no-index", "--find-links", assets]
           subprocess.run([
               sys.executable, "-m", "pip", "--isolated", "download",
-              "--index-url", "https://pypi.org/simple", "--no-deps", "--only-binary=:all:",
+              *source, "--no-deps", "--only-binary=:all:",
               "--platform", "manylinux2014_x86_64", "--implementation", "cp",
               "--python-version", "310", "--abi", "abi3",
               "--dest", "target/ironpress-wheel", f"fullbleed=={version}",
           ], check=True)
+          if expected:
+              wheel, = pathlib.Path("target/ironpress-wheel").glob("*.whl")
+              if hashlib.sha256(wheel.read_bytes()).hexdigest() != expected:
+                  raise SystemExit("Release wheel digest mismatch")
       - name: Install Rust for the source candidate
         if: env.FULLBLEED_PARITY_SOURCE == 'source'
         uses: dtolnay/rust-toolchain@1.97.0
@@ -93,6 +111,7 @@ jobs:
           wheel = wheels[0]
           record = {
               "package_source": os.environ["FULLBLEED_PARITY_SOURCE"],
+              "github_release": bool(os.environ.get("EXPECTED_SHA256")) and os.environ["FULLBLEED_PARITY_SOURCE"] == "published",
               "checkout_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
               "wheel": wheel.name,
               "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
