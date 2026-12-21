@@ -1034,6 +1034,7 @@ impl BorderRadiiSpec {
             bottom_left_x: horizontal.bottom_left,
             bottom_left_y: vertical.bottom_left,
         }
+        .fit(width, height)
     }
 }
 
@@ -1838,6 +1839,43 @@ struct ResolvedClipPathRadii {
     bottom_right_y: Pt,
     bottom_left_x: Pt,
     bottom_left_y: Pt,
+}
+
+impl ResolvedClipPathRadii {
+    // CSS Backgrounds section 4.5 scales all corners together. Fit the border box
+    // before deriving padding edges or spreading a shadow. Derived paths
+    // (including clip-path shapes) may need a further fit to their own box.
+    fn fit(self, width: Pt, height: Pt) -> Self {
+        let top_left_x = self.top_left_x.max(Pt::ZERO);
+        let top_left_y = self.top_left_y.max(Pt::ZERO);
+        let top_right_x = self.top_right_x.max(Pt::ZERO);
+        let top_right_y = self.top_right_y.max(Pt::ZERO);
+        let bottom_right_x = self.bottom_right_x.max(Pt::ZERO);
+        let bottom_right_y = self.bottom_right_y.max(Pt::ZERO);
+        let bottom_left_x = self.bottom_left_x.max(Pt::ZERO);
+        let bottom_left_y = self.bottom_left_y.max(Pt::ZERO);
+        let mut scale = 1.0_f32;
+        for (sum, side) in [
+            (top_left_x + top_right_x, width),
+            (bottom_left_x + bottom_right_x, width),
+            (top_left_y + bottom_left_y, height),
+            (top_right_y + bottom_right_y, height),
+        ] {
+            if sum > side && sum > Pt::ZERO {
+                scale = scale.min(side.to_f32() / sum.to_f32());
+            }
+        }
+        Self {
+            top_left_x: top_left_x * scale,
+            top_left_y: top_left_y * scale,
+            top_right_x: top_right_x * scale,
+            top_right_y: top_right_y * scale,
+            bottom_right_x: bottom_right_x * scale,
+            bottom_right_y: bottom_right_y * scale,
+            bottom_left_x: bottom_left_x * scale,
+            bottom_left_y: bottom_left_y * scale,
+        }
+    }
 }
 
 impl ResolvedEdgeColors {
@@ -33455,33 +33493,16 @@ impl ContainerFlowable {
         radius: ResolvedClipPathRadii,
         blink_quadratics: bool,
     ) {
-        let mut top_left_x = radius.top_left_x.max(Pt::ZERO);
-        let mut top_left_y = radius.top_left_y.max(Pt::ZERO);
-        let mut top_right_x = radius.top_right_x.max(Pt::ZERO);
-        let mut top_right_y = radius.top_right_y.max(Pt::ZERO);
-        let mut bottom_right_x = radius.bottom_right_x.max(Pt::ZERO);
-        let mut bottom_right_y = radius.bottom_right_y.max(Pt::ZERO);
-        let mut bottom_left_x = radius.bottom_left_x.max(Pt::ZERO);
-        let mut bottom_left_y = radius.bottom_left_y.max(Pt::ZERO);
-        let mut scale = 1.0_f32;
-        for (sum, side) in [
-            (top_left_x + top_right_x, width),
-            (bottom_left_x + bottom_right_x, width),
-            (top_left_y + bottom_left_y, height),
-            (top_right_y + bottom_right_y, height),
-        ] {
-            if sum > side && sum > Pt::ZERO {
-                scale = scale.min(side.to_f32() / sum.to_f32());
-            }
-        }
-        top_left_x = top_left_x * scale;
-        top_left_y = top_left_y * scale;
-        top_right_x = top_right_x * scale;
-        top_right_y = top_right_y * scale;
-        bottom_right_x = bottom_right_x * scale;
-        bottom_right_y = bottom_right_y * scale;
-        bottom_left_x = bottom_left_x * scale;
-        bottom_left_y = bottom_left_y * scale;
+        let ResolvedClipPathRadii {
+            top_left_x,
+            top_left_y,
+            top_right_x,
+            top_right_y,
+            bottom_right_x,
+            bottom_right_y,
+            bottom_left_x,
+            bottom_left_y,
+        } = radius.fit(width, height);
 
         if top_left_x <= Pt::ZERO
             && top_left_y <= Pt::ZERO
@@ -36682,6 +36703,50 @@ impl ContainerFlowable {
         canvas.restore_state();
     }
 
+    fn paint_outside_border(
+        &self,
+        canvas: &mut Canvas,
+        ink: Rect,
+        border: Rect,
+        radii: ResolvedClipPathRadii,
+        paint: impl FnOnce(&mut Canvas),
+    ) {
+        // An opaque border-box fill already hides the interior. Avoid a
+        // second antialiased clip on its edge in that common case.
+        let color_layer = self.state.background_paints.len().saturating_sub(1);
+        let covered = self.state.background.is_some()
+            && self.state.background_opacity >= 1.0
+            && Self::background_layer_value(&self.state.background_clips, color_layer)
+                == BackgroundClipBox::Border;
+        canvas.paint_outer_shadow(ink, |canvas| {
+            if covered {
+                paint(canvas);
+                return;
+            }
+            // Knock out the original border box *after* blurring. Enclose
+            // both contours so an offset shadow cannot expose part of the
+            // hole, and keep the outer clip clear of the painted edge.
+            let guard = Pt::from_f32(1.0);
+            let left = border.x.min(ink.x) - guard;
+            let top = border.y.min(ink.y) - guard;
+            let right = (border.x + border.width).max(ink.x + ink.width) + guard;
+            let bottom = (border.y + border.height).max(ink.y + ink.height) + guard;
+            canvas.save_state();
+            append_canvas_rect_path(canvas, left, top, right - left, bottom - top);
+            Self::rounded_rect_corners_path(
+                canvas,
+                border.x,
+                border.y,
+                border.width,
+                border.height,
+                radii,
+            );
+            canvas.clip_path(true);
+            paint(canvas);
+            canvas.restore_state();
+        });
+    }
+
     fn draw_box_shadow(
         &self,
         canvas: &mut Canvas,
@@ -36721,6 +36786,15 @@ impl ContainerFlowable {
             return;
         }
 
+        if blur <= Pt::ZERO && spread == Pt::ZERO && offset_x == Pt::ZERO && offset_y == Pt::ZERO {
+            return;
+        }
+        let border = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
         let shadow_color = self.apply_paint_filter_color(shadow.color);
         if blur <= Pt::ZERO {
             let ink = Rect {
@@ -36729,7 +36803,7 @@ impl ContainerFlowable {
                 width: base_w,
                 height: base_h,
             };
-            canvas.paint_outer_shadow(ink, |canvas| {
+            self.paint_outside_border(canvas, ink, border, radii, |canvas| {
                 let opacity = shadow.opacity.clamp(0.0, 1.0);
                 canvas.set_opacity(opacity, opacity);
                 canvas.set_fill_color(shadow_color);
@@ -36791,7 +36865,7 @@ impl ContainerFlowable {
             width: form_width,
             height: form_height,
         };
-        canvas.paint_outer_shadow(ink, |canvas| {
+        self.paint_outside_border(canvas, ink, border, radii, |canvas| {
             canvas.draw_css_shadow_filtered_form(
                 ink.x, ink.y, ink.width, ink.height, form_id, filter,
             );
@@ -39595,23 +39669,39 @@ impl Flowable for ContainerFlowable {
             }
         }
 
-        if paint_self && !self.state.box_shadows.is_empty() {
-            let inset_shadow_x = border_box_x + border.left;
-            let inset_shadow_y = border_box_y + border.top;
-            let inset_shadow_width = (border_box_width - border.left - border.right).max(Pt::ZERO);
+        if paint_self && self.state.box_shadows.iter().any(|shadow| shadow.inset) {
+            // A slice sees part of one padding box. Clipping a newly cast
+            // shadow per fragment would add edges at every page break.
+            if slice_decoration.is_some() {
+                canvas.save_state();
+                Self::clip_sliced_decoration_band(
+                    canvas,
+                    border_box_x,
+                    border_box_y,
+                    border_box_width,
+                    border_box_height,
+                );
+            }
+            let inset_shadow_width =
+                (border_box_width - decoration_border.left - decoration_border.right).max(Pt::ZERO);
             let inset_shadow_height =
-                (border_box_height - border.top - border.bottom).max(Pt::ZERO);
-            let inset_shadow_radii = Self::inset_clip_radii_edges(border_clip_radii, border);
+                (decoration_border_box_height - decoration_border.top - decoration_border.bottom)
+                    .max(Pt::ZERO);
+            let inset_shadow_radii =
+                Self::inset_clip_radii_edges(decoration_border_radii, decoration_border);
             for shadow in self.state.box_shadows.iter().rev() {
                 self.draw_inset_box_shadow(
                     canvas,
-                    inset_shadow_x,
-                    inset_shadow_y,
+                    border_box_x + decoration_border.left,
+                    decoration_border_box_y + decoration_border.top,
                     inset_shadow_width,
                     inset_shadow_height,
                     inset_shadow_radii,
                     shadow,
                 );
+            }
+            if slice_decoration.is_some() {
+                canvas.restore_state();
             }
         }
 
