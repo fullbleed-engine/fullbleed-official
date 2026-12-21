@@ -10627,7 +10627,7 @@ mod tests {
             EdgeSizes::zero(),
             None,
             BorderSpec { widths, color },
-            None,
+            &[],
             Some(Arc::<str>::from("TD")),
             None,
             1,
