@@ -78,6 +78,22 @@ def test_watch_coalesces_burst_and_ignores_its_outputs(tmp_path, monkeypatch):
     assert args.document_timestamp is None
 
 
+def test_watch_reloads_the_explicit_css_file_and_never_the_href(tmp_path, monkeypatch):
+    (tmp_path / "input.html").write_text('<link rel="stylesheet" href="remote.css">', encoding="utf-8")
+    local = tmp_path / "print.css"
+    local.write_text("first", encoding="utf-8")
+    args = args_for(tmp_path, "--link-css", "remote.css", str(local))
+    monkeypatch.chdir(tmp_path)
+    Clock(monkeypatch, {
+        1: lambda: Path("remote.css").write_text("ignored", encoding="utf-8"),
+        3: lambda: local.write_text("next", encoding="utf-8"),
+    })
+    renders, errors = [], []
+    run_until_stopped(args, lambda current: renders.append(cli._collect_linked_css(current)), errors)
+    assert renders == [{"remote.css": "first"}, {"remote.css": "next"}]
+    assert not errors
+
+
 def test_watch_keeps_changes_made_during_render(tmp_path, monkeypatch):
     html = tmp_path / "input.html"
     html.write_text("first", encoding="utf-8")

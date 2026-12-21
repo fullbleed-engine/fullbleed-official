@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
+from html import unescape
 from pathlib import Path
 import re
 
@@ -779,17 +780,22 @@ def _read_json_or_path(value):
     return json.loads(value)
 
 
-def _detect_remote_refs(html, css):
+def _detect_remote_refs(html, css, linked_css=None):
     """Return unique http(s) references detected in HTML/CSS payloads."""
     urls = []
     link_re = re.compile(r"<(link|script)[^>]+(?:href|src)=[\"'](https?://[^\"']+)[\"']",
                          re.IGNORECASE)
-    urls.extend([m[1] for m in link_re.findall(html)])
+    linked_css = linked_css or {}
+    urls.extend(
+        url for tag, url in link_re.findall(html)
+        if tag.lower() != "link" or unescape(url) not in linked_css
+    )
     import_re = re.compile(r"@import\s+(?:url\()?['\"]?(https?://[^\"')]+)",
                            re.IGNORECASE)
-    urls.extend(import_re.findall(css))
     url_re = re.compile(r"url\(['\"]?(https?://[^\"')]+)", re.IGNORECASE)
-    urls.extend(url_re.findall(css))
+    for source in (css, *linked_css.values()):
+        urls.extend(import_re.findall(source))
+        urls.extend(url_re.findall(source))
     return sorted(set(urls))
 
 
@@ -867,6 +873,16 @@ def _collect_css(args):
     for css_str in args.css_str or []:
         css_parts.append(css_str)
     return "\n\n".join(css_parts)
+
+
+def _collect_linked_css(args):
+    """Read only files named on the command line. HTML hrefs are lookup keys."""
+    linked = {}
+    for href, path in getattr(args, "link_css", None) or []:
+        if not href:
+            raise ValueError("--link-css requires a nonempty href")
+        linked[href] = _read_text(path)
+    return linked
 
 
 def _collect_html(args):
@@ -1007,12 +1023,16 @@ def _build_manifest(args):
             "deterministic_hash": getattr(args, "deterministic_hash", None),
         },
     }
+    if getattr(args, "link_css", None):
+        manifest["css"]["links"] = [
+            {"href": href, "path": path} for href, path in args.link_css
+        ]
     if getattr(args, "entrypoint", None):
         manifest["entrypoint"] = args.entrypoint
     return manifest
 
 
-def _build_engine(args):
+def _build_engine(args, linked_css=None):
     """Construct `PdfEngine` from normalized CLI options."""
     # Apply profile defaults before building engine
     _apply_profile(args)
@@ -1089,6 +1109,8 @@ def _build_engine(args):
     if args.asset:
         bundle = _build_bundle(args)
         engine.register_bundle(bundle)
+    for href, css in (linked_css or {}).items():
+        engine.register_stylesheet(href, css)
     return engine
 
 
@@ -1340,7 +1362,7 @@ def _assets_lock_hash():
     }
 
 
-def _build_repro_record(args, manifest, html, css, output_hash, bytes_written):
+def _build_repro_record(args, manifest, html, css, output_hash, bytes_written, linked_css=None):
     """Create a reproducibility record for the current render invocation."""
     assets = []
     for path, kind, name in _resolve_assets(args):
@@ -1372,6 +1394,10 @@ def _build_repro_record(args, manifest, html, css, output_hash, bytes_written):
         "budget": manifest.get("budget", {}),
         "allow_fallbacks": bool(manifest.get("allow_fallbacks", False)),
     }
+    if linked_css:
+        input_fingerprint["linked_css_sha256"] = {
+            href: _sha256_bytes(text.encode("utf-8")) for href, text in linked_css.items()
+        }
     return {
         "schema": "fullbleed.repro_record.v1",
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -2193,14 +2219,16 @@ def _repro_record_error(value, definition=None, location="record"):
     return None
 
 
-def _run_repro_record_or_check(args, manifest, html, css, output_hash, bytes_written):
+def _run_repro_record_or_check(args, manifest, html, css, output_hash, bytes_written, linked_css=None):
     """Write/check reproducibility records and return associated failures."""
     repro_record_path = getattr(args, "repro_record", None)
     repro_check_path = getattr(args, "repro_check", None)
     if not repro_record_path and not repro_check_path:
         return None, []
 
-    current_record = _build_repro_record(args, manifest, html, css, output_hash, bytes_written)
+    current_record = _build_repro_record(
+        args, manifest, html, css, output_hash, bytes_written, linked_css
+    )
     failures = []
 
     if repro_record_path and repro_check_path:
@@ -2327,11 +2355,12 @@ def _cmd_render_once(args):
     """Run one render, shared by ordinary and watched invocations."""
     html = _collect_html(args)
     css = _collect_css(args)
+    linked_css = _collect_linked_css(args)
     _validate_pdf_options(args)
     _validate_budget_configuration(args)
     if args.json and args.out == "-":
         raise ValueError("--json cannot be used with --out - (stdout PDF)")
-    remote_refs = _detect_remote_refs(html, css)
+    remote_refs = _detect_remote_refs(html, css, linked_css)
     if remote_refs and not args.allow_remote_assets and not getattr(args, "json_only", False):
         sys.stderr.write(
             "[warn] remote asset refs detected; use --asset and --allow-remote-assets if needed\n"
@@ -2340,7 +2369,7 @@ def _cmd_render_once(args):
     user_emit_jit = getattr(args, "emit_jit", None)
     previous, internal_jit_path = _prepare_fail_on_args(args)
     try:
-        engine = _build_engine(args)
+        engine = _build_engine(args, linked_css)
         if getattr(args, "templates", None):
             rendered = _render_with_template_compose(engine, html, css, args.out, args)
         else:
@@ -2382,6 +2411,7 @@ def _cmd_render_once(args):
         css,
         output_hash,
         bytes_written,
+        linked_css,
     )
     failures.extend(repro_failures)
     _enrich_repro_failures(failures)
@@ -2467,11 +2497,12 @@ def cmd_verify(args):
     """CLI handler for `fullbleed verify`."""
     html = _collect_html(args)
     css = _collect_css(args)
+    linked_css = _collect_linked_css(args)
     _validate_pdf_options(args)
     _validate_budget_configuration(args)
     if args.emit_pdf and args.json and args.emit_pdf == "-":
         raise ValueError("--json cannot be used with --emit-pdf - (stdout PDF)")
-    remote_refs = _detect_remote_refs(html, css)
+    remote_refs = _detect_remote_refs(html, css, linked_css)
     if remote_refs and not args.allow_remote_assets and not getattr(args, "json_only", False):
         sys.stderr.write(
             "[warn] remote asset refs detected; use --asset and --allow-remote-assets if needed\n"
@@ -2483,7 +2514,7 @@ def cmd_verify(args):
         args.jit_mode = "plan"
     out_path = args.emit_pdf or "-"
     try:
-        engine = _build_engine(args)
+        engine = _build_engine(args, linked_css)
         rendered = _render_with_artifacts(engine, html, css, out_path, args)
     finally:
         _restore_args(args, previous)
@@ -2518,6 +2549,7 @@ def cmd_verify(args):
         css,
         output_hash,
         bytes_written,
+        linked_css,
     )
     failures.extend(repro_failures)
     _enrich_repro_failures(failures)
@@ -2568,7 +2600,8 @@ def cmd_plan(args):
     """CLI handler for `fullbleed plan`."""
     html = _collect_html(args)
     css = _collect_css(args)
-    remote_refs = _detect_remote_refs(html, css)
+    linked_css = _collect_linked_css(args)
+    remote_refs = _detect_remote_refs(html, css, linked_css)
     warnings = []
     if remote_refs and not args.allow_remote_assets:
         warnings.append(
@@ -2599,7 +2632,7 @@ def cmd_plan(args):
         templates = _load_template_catalog_entries(args.templates)
         dx = float(getattr(args, "template_dx", 0.0) or 0.0)
         dy = float(getattr(args, "template_dy", 0.0) or 0.0)
-        engine = _build_engine(args)
+        engine = _build_engine(args, linked_css)
         planned = _plan_template_compose(engine, html, css, templates, dx, dy)
         plan_rows = []
         for template_id, template_page, overlay_page, row_dx, row_dy in planned.get("plan", []):
@@ -3200,6 +3233,7 @@ def _capabilities_payload(cli_surface=None):
             ),
             "explicit_table_headers": bool(build_features.get("explicit_table_headers", False)),
             "embedded_stylesheets": bool(build_features.get("embedded_stylesheets", False)),
+            "linked_stylesheets": bool(build_features.get("linked_stylesheets", False)),
             "logical_table_pagination": bool(build_features.get("logical_table_pagination", False)),
             "bundled_standard_font_previews": bool(
                 build_features.get("bundled_standard_font_previews", False)
@@ -3646,7 +3680,9 @@ def cmd_run(args):
     # Collect HTML and CSS
     html = _collect_html(args)
     css = _collect_css(args)
-    
+    for href, text in _collect_linked_css(args).items():
+        engine.register_stylesheet(href, text)
+
     # Render
     out_path = args.out
     if out_path == "-":
@@ -3682,6 +3718,16 @@ def _add_bool_flag(p, name, default):
     p.set_defaults(**{dest: default})
 
 
+def _add_link_css_flag(parser):
+    parser.add_argument(
+        "--link-css",
+        action="append",
+        nargs=2,
+        metavar=("HREF", "FILE"),
+        help="Supply a UTF-8 CSS file for an exact HTML stylesheet href (repeatable, no fetching).",
+    )
+
+
 def _add_common_flags(p):
     """Register common render pipeline flags shared by render/verify/plan."""
     p.add_argument(
@@ -3694,6 +3740,7 @@ def _add_common_flags(p):
     )
     p.add_argument("--css", action="append")
     p.add_argument("--css-str", action="append")
+    _add_link_css_flag(p)
     p.add_argument("--page-size")
     p.add_argument("--page-width")
     p.add_argument("--page-height")
@@ -4160,6 +4207,7 @@ def _build_parser():
     p_run.add_argument("--html-str", help="HTML string (alternative to --html)")
     p_run.add_argument("--css", action="append", help="Path to CSS file (repeatable)")
     p_run.add_argument("--css-str", action="append", help="CSS string (repeatable)")
+    _add_link_css_flag(p_run)
     p_run.add_argument("--out", required=True, help="Output PDF path or - for stdout")
     p_run.add_argument("--json", action="store_true")
     p_run.set_defaults(func=cmd_run)

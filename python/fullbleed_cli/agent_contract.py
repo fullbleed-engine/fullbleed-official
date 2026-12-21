@@ -67,7 +67,9 @@ SUPPORTED_INPUTS = [
         "notes": (
             "Static document markup; JavaScript is not executed. Consult "
             "capabilities.engine.embedded_stylesheets before relying on style elements. "
-            "External stylesheet links and CSS imports are not fetched."
+            "With capabilities.engine.linked_stylesheets, register CSS for each exact "
+            "stylesheet href using PdfEngine.register_stylesheet(href, css) or "
+            "--link-css HREF FILE. Links and CSS imports are never fetched."
         ),
     },
     {
@@ -1291,6 +1293,7 @@ def render_llms_txt(contract: Mapping[str, Any]) -> str:
             f"- Compiled layout previews: {str(bool(engine.get('compiled_document_image_pages'))).lower()}.",
             f"- Compiled pagination diagnostics: {str(bool(engine.get('compiled_document_pagination_trace'))).lower()}.",
             f"- Static embedded HTML stylesheets: {str(bool(engine.get('embedded_stylesheets'))).lower()}.",
+            f"- Explicit CSS for HTML stylesheet links: {str(bool(engine.get('linked_stylesheets'))).lower()}.",
             f"- Compiled reflow bindings: {str(bool(engine.get('compiled_reflow_bindings'))).lower()}.",
             "- Compiled reflow compression modes: "
             + ", ".join(engine.get("compiled_flow_compression_modes", []))

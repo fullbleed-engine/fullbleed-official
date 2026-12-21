@@ -12,8 +12,10 @@ import fullbleed
 a probe document.
 
 `build_features().get("embedded_stylesheets", False)` reports whether the installed
-engine applies static `<style>` elements in HTML. See
-[embedded stylesheets](embedded-stylesheets.md) for a complete-document example,
+engine applies static `<style>` elements in HTML. When `linked_stylesheets` is
+also true, `engine.register_stylesheet(href, css)` supplies CSS for matching
+[stylesheet links](embedded-stylesheets.md#keep-stylesheet-links-in-an-existing-template).
+See [embedded stylesheets](embedded-stylesheets.md) for a complete-document example,
 stylesheet precedence, print media, and compiled rendering boundaries.
 
 For external URLs and internal document navigation, see [PDF links](pdf-links.md).

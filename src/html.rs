@@ -1038,15 +1038,25 @@ fn override_inline_vertical_align(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct EmbeddedStylesheet {
-    pub(crate) text: String,
+pub(crate) struct DocumentStylesheet {
+    pub(crate) text: Arc<str>,
     pub(crate) media: String,
 }
 
-/// Collect connected static HTML/SVG style elements in document order. The DOM
-/// parser excludes inert HTML template contents and preserves HTML raw text.
-pub(crate) fn embedded_stylesheets(document: &NodeRef) -> Vec<EmbeddedStylesheet> {
-    let mut result = Vec::new();
+#[derive(Default)]
+pub(crate) struct DocumentStylesheets {
+    pub(crate) sources: Vec<DocumentStylesheet>,
+    unresolved: Vec<String>,
+    font_preloads: Vec<String>,
+}
+
+/// Walk the parsed document once so diagnostics, preferred sets, and the
+/// cascade see the same links. Inert HTML template contents are excluded.
+pub(crate) fn document_stylesheets(
+    document: &NodeRef,
+    linked: &HashMap<String, Arc<str>>,
+) -> DocumentStylesheets {
+    let mut result = DocumentStylesheets::default();
     let mut preferred_title: Option<String> = None;
     if let Ok(elements) = document.select("style, link, meta") {
         for element in elements {
@@ -1069,41 +1079,66 @@ pub(crate) fn embedded_stylesheets(document: &NodeRef) -> Vec<EmbeddedStylesheet
                 }
                 continue;
             }
-            if tag == "link" {
+            let title = attrs.get("title").filter(|title| !title.is_empty());
+            let href = if tag == "link" {
+                let Some(href) = attrs.get("href").filter(|href| !href.is_empty()) else {
+                    continue;
+                };
                 let rel = attrs.get("rel").unwrap_or("");
-                let stylesheet = rel
-                    .split_ascii_whitespace()
-                    .any(|value| value.eq_ignore_ascii_case("stylesheet"));
-                let alternate = rel
-                    .split_ascii_whitespace()
-                    .any(|value| value.eq_ignore_ascii_case("alternate"));
-                if element.name.ns.is_html()
-                    && preferred_title.is_none()
-                    && stylesheet
-                    && !alternate
-                    && attrs.get("href").is_some_and(|href| !href.is_empty())
-                {
-                    preferred_title = attrs
-                        .get("title")
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_string);
+                let has_rel = |name: &str| {
+                    rel.split_ascii_whitespace()
+                        .any(|value| value.eq_ignore_ascii_case(name))
+                };
+                if !has_rel("stylesheet") {
+                    if (has_rel("preload") || has_rel("prefetch"))
+                        && (attrs
+                            .get("as")
+                            .is_some_and(|v| v.eq_ignore_ascii_case("font"))
+                            || attrs
+                                .get("type")
+                                .is_some_and(|v| v.to_ascii_lowercase().starts_with("font/")))
+                    {
+                        result.font_preloads.push(href.to_string());
+                    }
+                    continue;
                 }
-                continue;
-            }
+                if !element.name.ns.is_html() || attrs.get("disabled").is_some() {
+                    continue;
+                }
+                // An alternate never selects the preferred set itself.
+                if has_rel("alternate") && (title.is_none() || title != preferred_title.as_deref())
+                {
+                    continue;
+                }
+                Some(href)
+            } else {
+                None
+            };
             let kind = attrs.get("type").unwrap_or("");
             // HTML requires an exact ASCII-insensitive text/css match. A MIME
             // parameter or surrounding whitespace does not qualify.
             if !kind.is_empty() && !kind.eq_ignore_ascii_case("text/css") {
                 continue;
             }
-            if let Some(title) = attrs.get("title").filter(|title| !title.is_empty()) {
+            if let Some(title) = title {
                 let preferred = preferred_title.get_or_insert_with(|| title.to_string());
                 if title != preferred {
                     continue;
                 }
             }
-            result.push(EmbeddedStylesheet {
-                text: element.as_node().text_contents(),
+            let text = if let Some(href) = href {
+                // The parsed attribute is an opaque key, never a path or URL
+                // to resolve. Repeated links share the same stylesheet bytes.
+                let Some(css) = linked.get(href) else {
+                    result.unresolved.push(href.to_string());
+                    continue;
+                };
+                Arc::clone(css)
+            } else {
+                element.as_node().text_contents().into()
+            };
+            result.sources.push(DocumentStylesheet {
+                text,
                 media: attrs.get("media").unwrap_or("").to_string(),
             });
         }
@@ -1113,50 +1148,34 @@ pub(crate) fn embedded_stylesheets(document: &NodeRef) -> Vec<EmbeddedStylesheet
 
 #[cfg(test)]
 fn scan_html_asset_warnings(html: &str) -> Vec<HtmlAssetWarning> {
-    scan_html_asset_warnings_from_document(&parse_html(html))
+    let document = parse_html(html);
+    let styles = document_stylesheets(&document, &HashMap::new());
+    scan_html_asset_warnings_from_document(&document, &styles)
 }
 
-pub(crate) fn scan_html_asset_warnings_from_document(document: &NodeRef) -> Vec<HtmlAssetWarning> {
+pub(crate) fn scan_html_asset_warnings_from_document(
+    document: &NodeRef,
+    styles: &DocumentStylesheets,
+) -> Vec<HtmlAssetWarning> {
     let mut warnings: Vec<HtmlAssetWarning> = Vec::new();
 
-    let mut stylesheet_links: Vec<String> = Vec::new();
-    let mut font_links: Vec<String> = Vec::new();
-    if let Ok(links) = document.select("link[rel][href]") {
-        for link in links {
-            let attrs = link.attributes.borrow();
-            let rel = attrs.get("rel").unwrap_or("").to_ascii_lowercase();
-            let href = attrs.get("href").unwrap_or("").to_string();
-            if rel.contains("stylesheet") {
-                stylesheet_links.push(href);
-                continue;
-            }
-            if rel.contains("preload") || rel.contains("prefetch") {
-                let as_attr = attrs.get("as").unwrap_or("").to_ascii_lowercase();
-                let ty_attr = attrs.get("type").unwrap_or("").to_ascii_lowercase();
-                if as_attr == "font" || ty_attr.starts_with("font/") {
-                    font_links.push(href);
-                }
-            }
-        }
-    }
-
-    if !stylesheet_links.is_empty() {
+    if !styles.unresolved.is_empty() {
         warnings.push(HtmlAssetWarning {
             kind: "stylesheet".to_string(),
-            message: "HTML <link rel=\"stylesheet\"> detected. FullBleed ignores external CSS in HTML; use AssetBundle and engine.register_bundle(bundle).".to_string(),
-            details: stylesheet_links,
+            message: "No CSS registered for HTML <link rel=\"stylesheet\">. Use register_stylesheet(href, css) or --link-css HREF FILE.".to_string(),
+            details: styles.unresolved.clone(),
         });
     }
 
-    if !font_links.is_empty() {
+    if !styles.font_preloads.is_empty() {
         warnings.push(HtmlAssetWarning {
             kind: "font-preload".to_string(),
             message: "HTML font preload detected. FullBleed does not resolve font preloads in HTML; register fonts via AssetBundle.".to_string(),
-            details: font_links,
+            details: styles.font_preloads.clone(),
         });
     }
 
-    for (index, source) in embedded_stylesheets(document).iter().enumerate() {
+    for (index, source) in styles.sources.iter().enumerate() {
         match crate::css_native::parse_stylesheet(&source.text) {
             Ok(sheet) => {
                 let imports: Vec<_> = sheet
@@ -1172,14 +1191,15 @@ pub(crate) fn scan_html_asset_warnings_from_document(document: &NodeRef) -> Vec<
                 if !imports.is_empty() {
                     warnings.push(HtmlAssetWarning {
                         kind: "style-import".to_string(),
-                        message: "Embedded CSS @import is not loaded; supply stylesheet bytes through AssetBundle.".to_string(),
+                        message: "CSS @import is not loaded. Supply the imported CSS separately."
+                            .to_string(),
                         details: imports,
                     });
                 }
             }
             Err(error) => warnings.push(HtmlAssetWarning {
                 kind: "style-parse".to_string(),
-                message: format!("Embedded stylesheet {} was ignored: {error}", index + 1),
+                message: format!("Document stylesheet {} was ignored: {error}", index + 1),
                 details: vec![
                     format!("stylesheet_index={index}"),
                     format!("byte_offset={}", error.offset()),
@@ -7952,13 +7972,13 @@ mod tests {
                 <style>p::before {content: '&amp;'}</style></svg>
             <style type="">p {color:green}</style>"#,
         );
-        let sheets = embedded_stylesheets(&document);
+        let sheets = document_stylesheets(&document, &HashMap::new()).sources;
         assert_eq!(sheets.len(), 5);
-        assert_eq!(sheets[0].text, "p::after {content: '&amp;'}");
+        assert_eq!(sheets[0].text.as_ref(), "p::after {content: '&amp;'}");
         assert_eq!(sheets[1].media, "print");
-        assert_eq!(sheets[2].text, "p {color:blue}");
-        assert_eq!(sheets[3].text, "p::before {content: '&'}");
-        assert_eq!(sheets[4].text, "p {color:green}");
+        assert_eq!(sheets[2].text.as_ref(), "p {color:blue}");
+        assert_eq!(sheets[3].text.as_ref(), "p::before {content: '&'}");
+        assert_eq!(sheets[4].text.as_ref(), "p {color:green}");
     }
 
     #[test]
@@ -7968,11 +7988,11 @@ mod tests {
             <style title="second">second</style><style>persistent</style>
             <style title="first">first-again</style>"#,
         );
-        let sheets = embedded_stylesheets(&document);
+        let sheets = document_stylesheets(&document, &HashMap::new()).sources;
         assert_eq!(
             sheets
                 .iter()
-                .map(|sheet| sheet.text.as_str())
+                .map(|sheet| sheet.text.as_ref())
                 .collect::<Vec<_>>(),
             ["first", "persistent", "first-again"]
         );
@@ -7993,10 +8013,54 @@ mod tests {
             let document = parse_html(&format!(
                 "{prefix}<style title='first'>first</style><style title='second'>second</style>"
             ));
-            let sheets = embedded_stylesheets(&document);
+            let sheets = document_stylesheets(&document, &HashMap::new()).sources;
             assert_eq!(sheets.len(), 1);
-            assert_eq!(sheets[0].text, expected);
+            assert_eq!(sheets[0].text.as_ref(), expected);
         }
+    }
+
+    #[test]
+    fn linked_stylesheets_use_exact_keys_and_share_document_order_with_style_elements() {
+        let document = parse_html(
+            r#"<link rel="preload" href="a.css" as="style">
+               <link rel="notstylesheet" href="a.css">
+               <link rel="stylesheet" type="text/plain" href="a.css">
+               <link rel="stylesheet" disabled href="a.css">
+               <template><link rel="stylesheet" href="a.css"></template>
+               <link rel="alternate stylesheet" title="other" href="a.css">
+               <link rel="alternate stylesheet" href="a.css">
+               <link rel="STYLESHEET other" type="TEXT/CSS" media="print" title="day" href="a.css">
+               <style title="night">ignored</style><style>middle</style>
+               <link rel="alternate stylesheet" title="day" href="b.css?x=1&amp;y=2">
+               <link rel="stylesheet" href="a.css">
+               <link rel="stylesheet" href="A.css">
+               <link rel="stylesheet" href="./a.css">
+               <link rel="preload" as="font" href="header.ttf">"#,
+        );
+        let linked = HashMap::from([
+            ("a.css".into(), Arc::from("first")),
+            ("b.css?x=1&y=2".into(), Arc::from("second")),
+        ]);
+        let styles = document_stylesheets(&document, &linked);
+        assert_eq!(
+            styles
+                .sources
+                .iter()
+                .map(|sheet| sheet.text.as_ref())
+                .collect::<Vec<_>>(),
+            ["first", "middle", "second", "first"]
+        );
+        assert_eq!(styles.sources[0].media, "print");
+        assert!(Arc::ptr_eq(
+            &styles.sources[0].text,
+            &styles.sources[3].text
+        ));
+        let warnings = scan_html_asset_warnings_from_document(&document, &styles);
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0].kind, "stylesheet");
+        assert_eq!(warnings[0].details, ["A.css", "./a.css"]);
+        assert_eq!(warnings[1].kind, "font-preload");
+        assert_eq!(warnings[1].details, ["header.ttf"]);
     }
 
     #[test]

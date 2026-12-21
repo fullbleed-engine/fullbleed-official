@@ -53,6 +53,7 @@ class WatchInputs:
         if getattr(args, "emit_manifest", None) == "-":
             raise ValueError("--emit-manifest cannot be '-' (stdout). Provide a file path.")
         raw_inputs = list(getattr(args, "css", None) or [])
+        raw_inputs.extend(path for _, path in getattr(args, "link_css", None) or [])
         if getattr(args, "html_str", None) is None:
             if getattr(args, "html", None) is None:
                 raise ValueError("--html or --html-str is required")

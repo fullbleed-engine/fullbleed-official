@@ -37,6 +37,11 @@ Moving from **wkhtmltopdf or Python pdfkit**? [Try a two-page report](https://gi
 with your existing page options, then export the equivalent `@page` rules
 as editable CSS.
 
+Already have HTML with `<link rel="stylesheet">`? The source build can
+[use your local CSS at each link](https://github.com/fullbleed-engine/fullbleed-official/blob/master/docs/embedded-stylesheets.md#keep-stylesheet-links-in-an-existing-template)
+in Rust, Python and the Python CLI. Check for `linked_stylesheets` on your
+installed engine before using it.
+
 ## Choose your language
 
 | Language | Install | Start here |

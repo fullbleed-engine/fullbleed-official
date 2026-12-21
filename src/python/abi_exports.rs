@@ -544,6 +544,12 @@ fn dispatch_engine(
 ) -> PyResult<PyObject> {
     let mut engine = unsafe { capsule_lock::<PdfEngine>(handle, ENGINE_CAPSULE)? };
     match operation {
+        "PdfEngine.register_stylesheet" => {
+            expect_arity(payload, 2)?;
+            engine
+                .register_stylesheet(argument(payload, 0)?, argument(payload, 1)?)?
+                .into_py_value()
+        }
         "PdfEngine.register_bundle" => {
             expect_arity(payload, 1)?;
             let bundle_handle = argument_object(payload, 0)?;

@@ -236,6 +236,7 @@ Do not prefer Fullbleed for:
     "explicit_table_headers": true,
     "glyph_report": true,
     "image_pages": true,
+    "linked_stylesheets": true,
     "logical_table_pagination": true,
     "page_data": true,
     "pdf_inspect": true,

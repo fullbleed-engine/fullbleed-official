@@ -41,12 +41,92 @@ Path("receipt.pdf").write_bytes(engine.render_pdf(html, ""))
 Fonts and other assets remain explicit engine inputs. The same HTML can be passed
 to `compile_pdf`, native previews, reporting methods, and batch rendering.
 
+## Keep stylesheet links in an existing template
+
+This feature is in the source tree. Check for `linked_stylesheets` on the
+installed engine before using it. Older builds can still take a global CSS
+argument.
+
+Suppose your application produces this `receipt.html`. The stylesheet URL
+comes from the template and the application already has the CSS on disk.
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Receipt</title>
+  <link rel="stylesheet" href="/static/receipt.css?v=3" media="print">
+  <style>.total { color: #125b56 }</style>
+</head>
+<body><h1>Receipt</h1><p class="total">Total paid $120.00</p></body>
+</html>
+```
+
+Save these rules as `print.css`.
+
+```css
+@page { size: 100mm 140mm; margin: 10mm }
+body { font-family: Helvetica; color: #183642 }
+.total { padding: 10pt; background: #e3f3ee; color: black }
+```
+
+In Python, read the CSS once from an application-controlled location. Pass
+the original HTML to the engine. The later `<style>` wins for the total's
+text color, while the page size, padding and background come from `print.css`.
+
+```python
+from pathlib import Path
+import fullbleed
+
+if not fullbleed.build_features().get("linked_stylesheets", False):
+    raise RuntimeError("This build lacks linked stylesheet support")
+
+engine = fullbleed.PdfEngine()
+engine.register_stylesheet(
+    "/static/receipt.css?v=3", Path("print.css").read_text(encoding="utf-8")
+)
+html = Path("receipt.html").read_text(encoding="utf-8")
+Path("receipt.pdf").write_bytes(engine.render_pdf(html, ""))
+```
+
+The Python CLI accepts a pair of arguments for each link. Quote the href
+so the shell preserves the query string.
+
+```sh
+fullbleed render --html receipt.html --link-css "/static/receipt.css?v=3" print.css --out receipt.pdf
+```
+
+Repeat `--link-css HREF FILE` as needed. The option also works with
+`verify`, `plan` and `run`. With `render --watch`, editing the named file
+triggers a rebuild. Check `engine.linked_stylesheets` in
+`fullbleed capabilities --json` for availability.
+
+Rust can embed the approved stylesheet in the application at build time.
+
+```rust
+let engine = fullbleed::FullBleed::builder()
+    .register_stylesheet("/static/receipt.css?v=3", include_str!("print.css"))
+    .build()?;
+let pdf = engine.render_to_buffer(include_str!("receipt.html"), "")?;
+```
+
+- A key matches the parsed `href` exactly, including case, path and query.
+  For `href="a.css?x=1&amp;y=2"` register `a.css?x=1&y=2`.
+- The engine never opens a path or fetches a URL from a link. No base URL
+  is applied. CSS `url(...)` references keep the existing asset rules.
+- A registration applies only to matching links on that engine. The last
+  registration for a key wins. Recompile existing templates to pick up changes.
+- Disabled links are skipped. An alternate stylesheet needs a title matching
+  the selected set. A missing active link produces a `stylesheet` warning
+  and the rest of the document still renders.
+
 ## Source order and cascade
 
 All author sources share the existing CSS cascade, in this source order:
 
 1. CSS assets in the engine's `AssetBundle`, in bundle order.
-2. Active embedded stylesheets, in document order, including sheets in the body.
+2. Active `<style>` elements and registered stylesheet links, interleaved in
+   document order, including sheets in the body.
 3. The explicit CSS argument supplied to the render or compile call.
 
 Later declarations win only when the cascade otherwise ties. Selector
@@ -58,8 +138,8 @@ selector can still outrank that class selector.
 Each source is a separate parser input. A malformed sheet cannot swallow the next
 sheet through an unfinished comment or block. The native parser can reject an
 entire malformed sheet; it does not promise a browser's complete error recovery.
-CLI repeatable CSS inputs currently form one explicit CSS argument and therefore
-one parsing boundary.
+Repeatable `--css` and `--css-str` inputs form one explicit CSS argument and
+therefore one parsing boundary. Each `--link-css` sheet is parsed separately.
 
 ## Which embedded sheets apply
 
@@ -86,7 +166,7 @@ present. This feature is not a general browser-layout or CSS-conformance claim.
 Compilation captures the template's stylesheet sources. Fixed bindings replace
 text within the prepared layout; reflow bindings lay out variable content using
 the same compiled styles. Structural HTML bindings can insert elements matching
-those rules, or carry inline styles. A `<style>` inserted by a structural binding
+those rules, or carry inline styles. A `<style>` or `<link>` inserted by a structural binding
 does not rebuild the document stylesheet. Put shared rules in the template, and
 compile a separate template when stylesheet sources change. CSS text and style
 attributes are not scalar binding slots.
@@ -125,9 +205,10 @@ same paper size.
 
 ## Diagnostics and verification
 
-External `<link rel="stylesheet">` references and CSS `@import` are not loaded.
-Supply their bytes through `AssetBundle` or the explicit CSS argument. JavaScript
-is not executed, and a class string does not import a framework stylesheet.
+Stylesheet URLs and CSS `@import` are never fetched. Supply linked CSS using
+`register_stylesheet`, or use `AssetBundle` or the explicit CSS argument for
+global rules. JavaScript is not executed, and a class string does not import a
+framework stylesheet.
 
 Engine debug asset warnings distinguish unsupported imports (`style-import`)
 from a rejected embedded sheet (`style-parse`, with its source index and byte
