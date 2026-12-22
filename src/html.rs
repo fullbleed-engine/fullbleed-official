@@ -1362,6 +1362,25 @@ impl LayoutItem {
     }
 }
 
+// The flex container resolves the percentage part of a basis against its
+// available space. Bind em here while we still have the item's own font.
+fn bind_flex_item_em(spec: LengthSpec, font_size: Pt) -> LengthSpec {
+    let bind = |mut calc: CalcLength| {
+        calc.abs += font_size * calc.em;
+        calc.em = 0.0;
+        calc
+    };
+    match spec {
+        LengthSpec::Em(value) => LengthSpec::Absolute(font_size * value),
+        LengthSpec::Calc(calc) => LengthSpec::Calc(bind(calc)),
+        LengthSpec::Clamped(mut clamp) => {
+            clamp.value = bind(clamp.value);
+            LengthSpec::Clamped(clamp)
+        }
+        other => other,
+    }
+}
+
 fn flex_item_main_size(parent: &ComputedStyle, item: &ComputedStyle) -> Option<LengthSpec> {
     if let Some(basis) = flex_item_basis(item) {
         return Some(basis);
@@ -1380,7 +1399,7 @@ fn flex_item_main_size(parent: &ComputedStyle, item: &ComputedStyle) -> Option<L
     };
     match main_size {
         LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial => None,
-        size => Some(size),
+        size => Some(bind_flex_item_em(size, item.font_size)),
     }
 }
 
@@ -1389,7 +1408,7 @@ fn flex_item_basis(style: &ComputedStyle) -> Option<LengthSpec> {
         style.flex_basis,
         LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
     ) {
-        Some(style.flex_basis)
+        Some(bind_flex_item_em(style.flex_basis, style.font_size))
     } else {
         None
     }
@@ -3016,6 +3035,9 @@ fn node_to_flowables_in_scope(
                     // Grid items are blockified even when their specified
                     // outer display type is inline.
                     && !matches!(parent_style.display, DisplayMode::Grid | DisplayMode::InlineGrid)
+                    // Empty, sized flex items have no text run to preserve. Keep
+                    // the box so its resolved main size is painted exactly once.
+                    && !(flex_item_basis_override.is_some() && node.children().next().is_none())
                     // Positioned inline boxes need the normal wrapper path so the
                     // absolute/relative flowable survives into the parent's layout.
                     // Returning the children directly here silently discarded
