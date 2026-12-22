@@ -7,11 +7,27 @@ Edit invoice data, render it with HTML/CSS and the bundled Inter font, inspect t
 PDF, preview a page, and download the result. Colab needs a signed-in Google
 account and a standard CPU runtime. This example does not need a paid plan or a
 repository clone. You can also run it in a local Jupyter notebook with Python
-3.10–3.14.
+3.10–3.15.
 
-The notebook pins Fullbleed to the release tested for this example. Change the
-data in step 2 and rerun steps 2–5 to regenerate the document. Runtime files in
-Colab are temporary, so download the result before leaving.
+The first cell uses the Fullbleed installed in the active kernel. If the package
+is missing, the cell installs 2.5.59 from the [Fullbleed wheel index](https://docs.fullbleed.dev/simple/fullbleed/).
+Edit step 2 and rerun steps 2–5 to regenerate your invoice. Download it before
+leaving Colab because the runtime files are temporary.
+
+## Use a Conda kernel in Jupyter
+
+In a terminal with Conda, create the [Fullbleed environment](https://docs.fullbleed.dev/conda/)
+and register its Python interpreter with your existing Jupyter installation.
+
+```sh
+conda env create -f https://docs.fullbleed.dev/conda/environment.yml
+conda install -n fullbleed-demo --override-channels -c conda-forge ipykernel
+conda run -n fullbleed-demo python -m ipykernel install --user --name fullbleed-demo --display-name "Python (Fullbleed)"
+```
+
+If you already created `fullbleed-demo`, skip the first command. Open
+[the notebook](first_invoice.ipynb), choose **Python (Fullbleed)** and run all
+cells. The first cell prints the version it found without running pip.
 
 ## Maintain the example
 
@@ -29,6 +45,8 @@ invoice's page count, extracted text, embedded font, PNG preview, and byte
 reproducibility. Review the PNG after changing layout. Keep committed notebook
 outputs empty.
 
-CI uses `--skip-install` to exercise the wheel it just built; the install cell is
-the only skipped cell. Without that option the notebook's pinned install cell
-runs too. Neither mode tests Google's hosted session or its download dialog.
+The default check runs the setup cell and verifies that an existing version
+stays installed. In a clean kernel it also exercises the wheel download.
+CI uses `--require-installed` to run all cells against the wheel it built.
+Use `--skip-install` to skip the setup cell entirely. These checks run in local
+Jupyter kernels. Google’s hosted session and its download dialog are separate.

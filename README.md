@@ -95,6 +95,16 @@ and includes SHA-256 hashes. PyPI has older builds while the
 [storage request](https://github.com/pypi/support/issues/13657) is open.
 The `-i` option applies only to this install.
 
+With [Conda](https://docs.fullbleed.dev/conda/), create a separate Python
+environment and render the same invoice.
+
+```sh
+conda env create -f https://docs.fullbleed.dev/conda/environment.yml
+conda run -n fullbleed-demo fullbleed demo
+```
+
+You can also [use the environment in Jupyter](examples/notebooks/README.md#use-a-conda-kernel-in-jupyter).
+
 The demo always creates a new folder. For a second copy, use
 `python -m fullbleed demo second`.
 
