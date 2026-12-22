@@ -12490,6 +12490,7 @@ pub struct ImageFlowable {
     pub height: Pt,
     pub resource_id: String,
     use_available_size: bool,
+    min_content_width: Option<Pt>,
     object_fit: ObjectFitMode,
     object_position: BackgroundPositionSpec,
     intrinsic_size: Option<Size>,
@@ -12518,6 +12519,7 @@ impl ImageFlowable {
             height,
             resource_id: resource_id.into(),
             use_available_size: false,
+            min_content_width: None,
             object_fit: ObjectFitMode::Fill,
             object_position: BackgroundPositionSpec::center(),
             intrinsic_size: None,
@@ -12556,6 +12558,11 @@ impl ImageFlowable {
     /// and aspect-ratio are resolved by the surrounding CSS box during layout.
     pub(crate) fn with_available_size(mut self, enabled: bool) -> Self {
         self.use_available_size = enabled;
+        self
+    }
+
+    pub(crate) fn with_min_content_width(mut self, width: Option<Pt>) -> Self {
+        self.min_content_width = width;
         self
     }
 
@@ -12618,6 +12625,13 @@ impl ImageFlowable {
                 height: self.height,
             };
         }
+        // A percentage-based image can shrink to a definite zero.
+        if self.min_content_width.is_some() && avail_width == Pt::ZERO {
+            return Size {
+                width: Pt::ZERO,
+                height: Pt::ZERO,
+            };
+        }
         let width = if avail_width > Pt::ZERO && avail_width < huge_pt() {
             avail_width
         } else {
@@ -12659,6 +12673,10 @@ impl Flowable for ImageFlowable {
 
     fn intrinsic_width(&self) -> Option<Pt> {
         Some(self.width)
+    }
+
+    fn flex_min_content_width(&self, _avail_width: Pt) -> Option<Pt> {
+        Some(self.min_content_width.unwrap_or(self.width))
     }
 
     fn freeze_replaced_fragmentation_size(
@@ -13175,6 +13193,7 @@ pub struct SvgFlowable {
     raster_fallback: bool,
     image_rendering: ImageRenderingMode,
     use_available_size: bool,
+    min_content_width: Option<Pt>,
     object_fit: ObjectFitMode,
     object_position: BackgroundPositionSpec,
     intrinsic_size: Option<Size>,
@@ -13223,6 +13242,7 @@ impl SvgFlowable {
             raster_fallback: false,
             image_rendering: ImageRenderingMode::Auto,
             use_available_size: false,
+            min_content_width: None,
             object_fit: ObjectFitMode::Fill,
             object_position: BackgroundPositionSpec::center(),
             intrinsic_size: None,
@@ -13285,6 +13305,11 @@ impl SvgFlowable {
 
     pub(crate) fn with_available_size(mut self, enabled: bool) -> Self {
         self.use_available_size = enabled;
+        self
+    }
+
+    pub(crate) fn with_min_content_width(mut self, width: Option<Pt>) -> Self {
+        self.min_content_width = width;
         self
     }
 
@@ -13481,6 +13506,10 @@ impl Flowable for SvgFlowable {
 
     fn intrinsic_width(&self) -> Option<Pt> {
         Some(self.width)
+    }
+
+    fn flex_min_content_width(&self, _avail_width: Pt) -> Option<Pt> {
+        Some(self.min_content_width.unwrap_or(self.width))
     }
 
     fn freeze_replaced_fragmentation_size(
