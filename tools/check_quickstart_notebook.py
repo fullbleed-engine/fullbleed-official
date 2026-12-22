@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+from importlib import metadata
 import json
 from pathlib import Path
 import sys
@@ -26,7 +27,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "target" / "notebook-check")
     parser.add_argument("--skip-install", action="store_true", help="Use the already installed wheel")
+    parser.add_argument("--require-installed", action="store_true", help="Fail before execution if Fullbleed is missing")
     args = parser.parse_args()
+    try:
+        before = metadata.version("fullbleed")
+    except metadata.PackageNotFoundError:
+        if args.require_installed or args.skip_install:
+            parser.error("This check requires Fullbleed in the current interpreter")
+        before = None
+
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     notebook = nbformat.read(SOURCE, as_version=4)
@@ -83,6 +92,9 @@ def main() -> int:
     if len(previews) != 1 or previews[0].read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
         raise AssertionError("Expected one PNG preview of the default invoice")
     report = json.loads((out / "output" / "verification.json").read_text(encoding="utf-8"))
+    after = metadata.version("fullbleed")
+    if report["fullbleed_version"] != after or (before is not None and before != after):
+        raise AssertionError(f"Unexpected Fullbleed version change: {before} -> {report['fullbleed_version']} -> {after}")
     if report["sha256"] != hashlib.sha256(pdf.read_bytes()).hexdigest():
         raise AssertionError("Verification digest does not match the delivered PDF")
     if report["text_checks"] != "passed" or report["repeat_render_identical"] is not True:
@@ -93,6 +105,8 @@ def main() -> int:
         "ok": True,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "notebook": str(SOURCE.relative_to(ROOT)),
+        "version_before": before,
+        "version_after": after,
         "notebook_sha256": hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
         "install_cell": "skipped; using installed wheel" if args.skip_install else "executed",
         "executed_code_cells": sum(cell.cell_type == "code" and cell.execution_count is not None for cell in notebook.cells),
