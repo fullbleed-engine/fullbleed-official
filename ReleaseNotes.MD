@@ -1,3 +1,40 @@
+# Fullbleed Release Notes - 2.5.59
+
+## Keep badges aligned and reserve room for labels
+
+- [#242](https://github.com/fullbleed-engine/fullbleed-official/issues/242)
+  A status badge stays on the right side of a `space-between` header
+  when a nested block has `width: 100%`. Fullbleed measures the contents
+  of the flex item before applying the percentage.
+- [#243](https://github.com/fullbleed-engine/fullbleed-official/issues/243)
+  Blocks with `height: fit-content`, `min-content` or `max-content` reserve
+  space for their contents. Labels stack on separate lines, and a heading
+  after an image starts below it.
+- [#245](https://github.com/fullbleed-engine/fullbleed-official/pull/245)
+  A percentage-width image can now size its intrinsic-width parent.
+  For example, an 80 px logo with `width: 100%` inside a `fit-content`
+  wrapper stays 80 px wide. Give the wrapper a fixed width of 160 px
+  and the logo fills all 160 px.
+
+## Try it
+
+In a Python 3.10+ virtual environment, install the wheel and generate
+an editable invoice. Open `fullbleed-demo/output/invoice.pdf`.
+
+```sh
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.59
+python -m fullbleed demo
+```
+
+With uv, run `uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.59 demo`.
+The index links to [GitHub release files](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.59)
+while the [PyPI storage request](https://github.com/pypi/support/issues/13657) is open.
+
+In a Rust project, run `cargo add fullbleed@2.5.59` or update an existing
+compatible dependency with `cargo update -p fullbleed --precise 2.5.59`.
+
+See the [release checks](docs/release/2.5.59-runbook.md).
+
 # Fullbleed Release Notes - 2.5.58
 
 ## Align header actions and list icons
