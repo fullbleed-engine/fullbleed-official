@@ -11939,6 +11939,7 @@ pub struct ImageFlowable {
     pub height: Pt,
     pub resource_id: String,
     use_available_size: bool,
+    min_content_width: Option<Pt>,
     object_fit: ObjectFitMode,
     object_position: BackgroundPositionSpec,
     intrinsic_size: Option<Size>,
@@ -11967,6 +11968,7 @@ impl ImageFlowable {
             height,
             resource_id: resource_id.into(),
             use_available_size: false,
+            min_content_width: None,
             object_fit: ObjectFitMode::Fill,
             object_position: BackgroundPositionSpec::center(),
             intrinsic_size: None,
@@ -12005,6 +12007,11 @@ impl ImageFlowable {
     /// and aspect-ratio are resolved by the surrounding CSS box during layout.
     pub(crate) fn with_available_size(mut self, enabled: bool) -> Self {
         self.use_available_size = enabled;
+        self
+    }
+
+    pub(crate) fn with_min_content_width(mut self, width: Option<Pt>) -> Self {
+        self.min_content_width = width;
         self
     }
 
@@ -12067,6 +12074,13 @@ impl ImageFlowable {
                 height: self.height,
             };
         }
+        // A percentage-based image can shrink to a definite zero.
+        if self.min_content_width.is_some() && avail_width == Pt::ZERO {
+            return Size {
+                width: Pt::ZERO,
+                height: Pt::ZERO,
+            };
+        }
         let width = if avail_width > Pt::ZERO && avail_width < huge_pt() {
             avail_width
         } else {
@@ -12108,6 +12122,10 @@ impl Flowable for ImageFlowable {
 
     fn intrinsic_width(&self) -> Option<Pt> {
         Some(self.width)
+    }
+
+    fn flex_min_content_width(&self, _avail_width: Pt) -> Option<Pt> {
+        Some(self.min_content_width.unwrap_or(self.width))
     }
 
     fn freeze_replaced_fragmentation_size(
@@ -12623,6 +12641,7 @@ pub struct SvgFlowable {
     raster_fallback: bool,
     image_rendering: ImageRenderingMode,
     use_available_size: bool,
+    min_content_width: Option<Pt>,
     object_fit: ObjectFitMode,
     object_position: BackgroundPositionSpec,
     intrinsic_size: Option<Size>,
@@ -12670,6 +12689,7 @@ impl SvgFlowable {
             raster_fallback: false,
             image_rendering: ImageRenderingMode::Auto,
             use_available_size: false,
+            min_content_width: None,
             object_fit: ObjectFitMode::Fill,
             object_position: BackgroundPositionSpec::center(),
             intrinsic_size: None,
@@ -12730,6 +12750,11 @@ impl SvgFlowable {
         self
     }
 
+    pub(crate) fn with_min_content_width(mut self, width: Option<Pt>) -> Self {
+        self.min_content_width = width;
+        self
+    }
+
     pub fn with_object_fit(mut self, object_fit: ObjectFitMode) -> Self {
         self.object_fit = object_fit;
         self
@@ -12787,6 +12812,13 @@ impl SvgFlowable {
             return Size {
                 width: self.width,
                 height: self.height,
+            };
+        }
+        // A percentage-based image can shrink to a definite zero.
+        if self.min_content_width.is_some() && avail_width == Pt::ZERO {
+            return Size {
+                width: Pt::ZERO,
+                height: Pt::ZERO,
             };
         }
         let width = if avail_width > Pt::ZERO && avail_width < huge_pt() {
@@ -12921,6 +12953,10 @@ impl Flowable for SvgFlowable {
 
     fn intrinsic_width(&self) -> Option<Pt> {
         Some(self.width)
+    }
+
+    fn flex_min_content_width(&self, _avail_width: Pt) -> Option<Pt> {
+        Some(self.min_content_width.unwrap_or(self.width))
     }
 
     fn freeze_replaced_fragmentation_size(
@@ -27815,18 +27851,30 @@ impl ContainerFlowable {
         self
     }
 
+    // In a block container all three intrinsic block sizes follow the
+    // laid-out content. Normalize at the container boundary so measurement,
+    // margin collapse and fragmentation all see the same automatic height.
+    fn block_height(spec: LengthSpec) -> LengthSpec {
+        match spec {
+            LengthSpec::MinContent | LengthSpec::MaxContent | LengthSpec::FitContent => {
+                LengthSpec::Auto
+            }
+            _ => spec,
+        }
+    }
+
     pub fn with_height(mut self, height: LengthSpec) -> Self {
-        self.state.height = height;
+        self.state.height = Self::block_height(height);
         self
     }
 
     pub fn with_min_height(mut self, min_height: LengthSpec) -> Self {
-        self.state.min_height = min_height;
+        self.state.min_height = Self::block_height(min_height);
         self
     }
 
     pub fn with_max_height(mut self, max_height: LengthSpec) -> Self {
-        self.state.max_height = max_height;
+        self.state.max_height = Self::block_height(max_height);
         self
     }
 
@@ -35714,11 +35762,14 @@ impl Flowable for ContainerFlowable {
                     .resolve_width(Pt::ZERO, self.state.font_size, self.state.root_font_size)
                     .max(Pt::ZERO),
             ),
+            // A percentage that depends on this intrinsic measurement is
+            // cyclic. Measure the contents as for auto, then let resolve_box
+            // use the original width against the final containing block.
             LengthSpec::Percent(_)
             | LengthSpec::Calc(_)
             | LengthSpec::Clamped(_)
-            | LengthSpec::FontRelative(_) => return None,
-            LengthSpec::Auto
+            | LengthSpec::FontRelative(_)
+            | LengthSpec::Auto
             | LengthSpec::Content
             | LengthSpec::MinContent
             | LengthSpec::MaxContent
