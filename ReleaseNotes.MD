@@ -1,3 +1,38 @@
+# Fullbleed Release Notes - 2.5.58
+
+## Align header actions and list icons
+
+- [#234](https://github.com/fullbleed-engine/fullbleed-official/issues/234)
+  A nested flex group in a `space-between` header now takes the width of
+  its contents. A title can stay on the left with an action on the right,
+  including when that action is inside a link.
+- [#235](https://github.com/fullbleed-engine/fullbleed-official/issues/235)
+  Set `display: flex` or `display: grid` directly on `li` to position an icon
+  and a label. The item respects `gap`, padding and the inline display
+  variants. A flex or grid item keeps its list body in tagged output and
+  has no automatic list marker.
+- [#232](https://github.com/fullbleed-engine/fullbleed-official/issues/232)
+  Measure a nested row before resolving percentage flex bases against its
+  width. The reduced pagination example already rendered at 900 px on
+  2.5.57. New tests check that width in the preview and saved PDF.
+
+## Update a project
+
+For Rust, run `cargo add fullbleed@2.5.58` or update a compatible dependency
+with `cargo update -p fullbleed --precise 2.5.58`.
+
+For Python 3.10 or newer, install the release wheel from the Fullbleed
+index in a virtual environment. The index links to the
+[GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.58).
+[PyPI storage](https://github.com/pypi/support/issues/13657) is limited.
+
+```sh
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.58
+python -m fullbleed demo
+```
+
+See the [release checks](docs/release/2.5.58-runbook.md).
+
 # Fullbleed Release Notes - 2.5.57
 
 ## Print navigation menus and button rows
