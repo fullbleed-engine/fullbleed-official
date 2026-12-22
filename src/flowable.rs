@@ -22949,7 +22949,12 @@ impl FlexFlowable {
 
     fn intrinsic_container_width(&self, avail_width: Pt, maximum: bool) -> Option<Pt> {
         let mut contributions = Vec::with_capacity(self.items.len());
-        for item_index in 0..self.items.len() {
+        for (item_index, item) in self.items.iter().enumerate() {
+            // Use the same participants as line layout. Out-of-flow children
+            // retain their original indices for painting but consume no gap.
+            if item.child.out_of_flow() {
+                continue;
+            }
             contributions.push(self.intrinsic_item_outer_width(
                 item_index,
                 avail_width,
@@ -22960,6 +22965,7 @@ impl FlexFlowable {
             return Some(Pt::ZERO);
         }
 
+        let gap_count = contributions.len().saturating_sub(1) as i32;
         match self.direction {
             FlexDirection::Row if self.wrap && !maximum => Some(
                 contributions
@@ -22970,8 +22976,7 @@ impl FlexFlowable {
                 contributions
                     .into_iter()
                     .fold(Pt::ZERO, |total, width| total + width)
-                    + self.resolved_column_gap(avail_width)
-                        * (self.items.len().saturating_sub(1) as i32),
+                    + self.resolved_column_gap(avail_width) * gap_count,
             ),
             FlexDirection::Column => Some(
                 contributions
@@ -37025,6 +37030,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.opacity = 1.0;
 
             let mut temp = Canvas::new(page_size);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -37064,6 +37070,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.isolation = false;
 
             let mut temp = Canvas::new(page_size);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -37181,6 +37188,7 @@ impl Flowable for ContainerFlowable {
                 })
                 .unwrap_or((page_size, x, y));
             let mut temp = Canvas::new_filter_source(filter_form_size);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, source_x, source_y, avail_width, avail_height);
             let doc = temp.finish();
             let commands = doc
@@ -37255,6 +37263,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.clip_path_backdrop_root_group_suppressed = true;
 
             let mut temp = Canvas::new(page_size);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -37331,6 +37340,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.backdrop_filter = None;
 
             let mut temp = Canvas::new(page_size);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -37364,6 +37374,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.will_change_backdrop_root_group_suppressed = true;
 
             let mut temp = Canvas::new(page_size);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -37420,6 +37431,7 @@ impl Flowable for ContainerFlowable {
                     height: border_box_height,
                 };
                 let mut source_canvas = Canvas::new(local_size);
+                source_canvas.inherit_effect_context(canvas);
                 grouped.draw(
                     &mut source_canvas,
                     x - border_box_x,
@@ -37571,6 +37583,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.mask_backdrop_root_group_suppressed = true;
 
             let mut temp = Canvas::new(page_size);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -46237,6 +46250,13 @@ mod grid_and_transform_regression_tests {
         let available_width = Pt::from_f32(170.0);
         let available_height = Pt::from_f32(120.0);
 
+        // The absolute item contributes neither its basis nor a gap
+        // when an ancestor measures this row before assigning it a width.
+        let expected = Some(Pt::from_f32(130.0));
+        assert_eq!(flex.intrinsic_width(), expected);
+        assert_eq!(flex.flex_min_content_width(available_width), expected);
+        assert_eq!(flex.flex_max_content_width(available_width), expected);
+
         let layout = flex.compute_layout(available_width, available_height);
         let FlexLayout::RowNoWrap { widths, .. } = layout.layout else {
             panic!("expected a single flex row");
@@ -46375,7 +46395,7 @@ mod grid_and_transform_regression_tests {
             JustifyContent::Center,
             AlignItems::FlexStart,
             AlignContent::FlexStart,
-            LengthSpec::Absolute(Pt::ZERO),
+            LengthSpec::Absolute(Pt::from_f32(12.0)),
             false,
             Pt::from_f32(12.0),
             Pt::from_f32(12.0),
