@@ -182,6 +182,71 @@ def test_intrinsic_block_heights_stack_and_preserve_explicit_zero():
     )
 
 
+def test_only_in_flow_children_size_an_inline_flex_field():
+    engine = fullbleed.PdfEngine()
+    css = """
+        @page { size:600px 200px; margin:0 }
+        body { margin:0; font:16px sans-serif }
+        .bar { width:200px; height:60px; background:#3f51b5 }
+        .row { display:flex; align-items:center }
+        .grow { flex:1 1 100% }
+        .label { flex-shrink:0 }
+        .field { position:relative; display:inline-flex; flex-shrink:0 }
+        .overlay { position:absolute; bottom:0; left:0; width:100%; opacity:0 }
+    """
+
+    def render(child, *, visible=False):
+        html = (
+            '<div class="bar"></div><div class="row"><div class="grow"></div>'
+            '<p class="label">Rows per page</p><div class="field">'
+            f'<span>10</span>{child}</div></div>'
+        )
+        data = bytes(engine.render_pdf(html, css))
+        with pdfium.PdfDocument(data) as doc:
+            assert len(doc) == 1
+            page = doc[0]
+            text = page.get_textpage()
+            positions = []
+            for label in ["Rows", "10"]:
+                hit = text.search(label).get_next()
+                assert hit is not None
+                positions.append(text.get_charbox(hit[0])[0])
+            pdf = page.render(scale=4 / 3).to_pil().convert("RGB")
+        preview, = engine.render_image_pages(html, css, 96)
+        with Image.open(BytesIO(preview)) as image:
+            for frame in (image, pdf):
+                assert frame.size == (600, 200)
+                assert frame.getpixel((199, 4))[:3] == (63, 81, 181)
+                assert frame.getpixel((200, 4))[:3] != (63, 81, 181)
+                if visible:
+                    assert frame.getpixel((590, 75))[:3] == (238, 85, 51)
+        return positions
+
+    # A native input can overlay a select without changing the page scale
+    # or displacing the label at the right end of the row.
+    control = render("")
+    assert 310 < control[0] < control[1] < 450
+    for child in (
+        '<input class="overlay">',
+        '<div class="overlay" style="height:10px"></div>',
+        '<div class="overlay" style="position:fixed;height:10px"></div>',
+    ):
+        assert render(child) == pytest.approx(control, abs=0.1)
+
+    visible = '<div class="overlay" style="height:10px;background:#e53;opacity:1"></div>'
+    assert render(visible, visible=True) == pytest.approx(control, abs=0.1)
+
+    # A transparent in-flow child still takes up space. PDF positions use points.
+    relative = '<div class="overlay" style="position:relative;width:70px;height:10px"></div>'
+    assert render(relative) == pytest.approx([x - 70 * 72 / 96 for x in control], abs=0.1)
+
+    # An absolute child between two spans creates no additional gap.
+    css += ".field { gap:14px }"
+    unit = "<span>px</span>"
+    between = '<div class="overlay" style="width:30px;height:10px"></div>'
+    assert render(between + unit) == pytest.approx(render(unit), abs=0.1)
+
+
 def test_nested_flex_inputs_do_not_shrink_the_pdf_or_preview():
     engine = fullbleed.PdfEngine()
     html = """<!doctype html><html><body style="margin:0">
