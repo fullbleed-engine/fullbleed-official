@@ -17515,10 +17515,13 @@ fn table_flowable(
             row.as_element()
                 .and_then(|el| el.attributes.borrow().get("style").map(|s| s.to_string()))
         };
+        // The shared slots know only the section, tag and literal class="num".
+        // Other attributes, sibling context and :empty can distinguish otherwise
+        // identical cells. A row selector can also change its descendants.
         let can_cache_row = !resolver.has_positional_selectors()
-            && row_info.id.is_none()
-            && row_info.classes.is_empty()
-            && row_inline_style.is_none()
+            && !include_prev_siblings
+            && row_info.attrs.is_empty()
+            && !row_info.is_empty
             && can_cache_section;
         let row_style_tmp = if can_cache_row {
             None
@@ -17682,14 +17685,12 @@ fn table_flowable(
                 .borrow()
                 .get("style")
                 .map(|s| s.to_string());
-            let can_cache_cell = can_cache_row
-                && cell_info.id.is_none()
-                && inline_style.is_none()
-                && (cell_info.classes.is_empty()
-                    || (cell_info.classes.len() == 1 && cell_info.classes[0] == "num"));
+            let is_num = cell_info.attrs.len() == 1
+                && cell_info.attrs.get("class").is_some_and(|c| c == "num");
+            let can_cache_cell =
+                can_cache_row && !cell_info.is_empty && (cell_info.attrs.is_empty() || is_num);
 
             let cell_style_ref = if can_cache_cell {
-                let is_num = cell_info.classes.len() == 1;
                 let slot: Option<&mut Option<ComputedStyle>> = match (is_header, tag, is_num) {
                     (true, "th", false) => Some(&mut cached_header_th_empty),
                     (true, "th", true) => Some(&mut cached_header_th_num),

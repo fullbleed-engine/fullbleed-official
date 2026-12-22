@@ -14210,6 +14210,64 @@ mod tests {
         );
     }
 
+    fn table_label_x(table: &str, rules: &str, label: &str) -> f32 {
+        let css = format!(
+            "@page {{ size: 400pt 300pt; margin: 0 }} body {{ margin: 0 }}
+             table {{ width: 300pt; table-layout: fixed; border-collapse: collapse }}
+             td, th {{ text-align: left; font-size: 12pt; padding: 0 }} {rules}"
+        );
+        let engine = FullBleed::builder().build().expect("engine");
+        let doc = engine
+            .render_to_document(table, &css)
+            .expect("render table");
+        doc.pages[0]
+            .commands
+            .iter()
+            .find_map(|command| match command {
+                Command::DrawString { text, x, .. } if text == label => Some(x.to_f32()),
+                _ => None,
+            })
+            .expect("table label")
+    }
+
+    #[test]
+    fn table_selector_cell_attributes_keep_amounts_right_aligned() {
+        for (section, tag, class) in [
+            ("thead", "th", ""),
+            ("tbody", "td", ""),
+            ("tbody", "td", " class='num'"),
+        ] {
+            let html = format!(
+                "<table><{section}><tr><{tag}{class} data-kind='title'>Book</{tag}>
+                 <{tag}{class} data-kind='amount'>Due</{tag}></tr></{section}></table>"
+            );
+            let x = table_label_x(&html, "[data-kind=amount] { text-align: right }", "Due");
+            assert!(x > 260.0, "{section} {tag}{class} amount at {x}");
+        }
+    }
+
+    #[test]
+    fn table_selector_row_attributes_do_not_restyle_other_rows() {
+        let html = "<table><tr data-side='right'><td>Paid</td></tr>
+                    <tr><td>Book</td></tr><tr data-side='right'><td>Due</td></tr></table>";
+        let css = "tr[data-side=right] td { text-align:right }";
+        assert!(table_label_x(html, css, "Paid") > 260.0);
+        assert!(table_label_x(html, css, "Book") < 5.0);
+        assert!(table_label_x(html, css, "Due") > 260.0);
+    }
+
+    #[test]
+    fn table_selector_adjacent_cells_are_not_interchangeable() {
+        let html = "<table><tr><td>Book</td><td>Due</td></tr></table>";
+        assert!(table_label_x(html, "td + td { text-align:right }", "Due") > 260.0);
+    }
+
+    #[test]
+    fn table_selector_empty_and_populated_cells_differ() {
+        let html = "<table><tr><td></td><td>Due</td></tr></table>";
+        assert!(table_label_x(html, "td:not(:empty) { text-align:right }", "Due") > 260.0);
+    }
+
     #[test]
     fn html_table_second_row_starts_after_multiline_first_row() {
         let html = r#"
