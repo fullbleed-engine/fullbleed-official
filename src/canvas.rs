@@ -1333,10 +1333,16 @@ impl Canvas {
         self.current.commands.push(Command::Meta { key, value });
     }
 
-    /// Effect forms retain their enclosing source scope when replayed. Carry
-    /// the need for geometry and deferred target identities into the temporary
-    /// canvas. These identities do not open another source scope on their own.
-    pub(crate) fn inherit_navigation_context(&mut self, parent: &Canvas) {
+    /// Page fitting inspects the commands inside effect forms. A clipped
+    /// descendant must stay clipped for that calculation on each axis,
+    /// even when its painting moves to a temporary canvas.
+    pub(crate) fn inherit_effect_context(&mut self, parent: &Canvas) {
+        self.html_scrollable_right_clip_depth = parent.html_scrollable_right_clip_depth;
+        self.html_scrollable_top_clip_depth = parent.html_scrollable_top_clip_depth;
+        self.html_scrollable_bottom_clip_depth = parent.html_scrollable_bottom_clip_depth;
+
+        // Forms replay within their enclosing navigation scope. Preserve its
+        // targets and geometry without opening another scope.
         self.navigation_active = parent.navigation_active;
         self.destination_active = parent.destination_active;
         self.navigation_suppressed = parent.navigation_suppressed;
@@ -2302,6 +2308,32 @@ mod tests {
             }]),
             draw("local"),
         ]));
+    }
+
+    #[test]
+    fn nested_effects_inherit_each_scrollable_overflow_clip() {
+        let size = Size {
+            width: Pt::from_f32(100.0),
+            height: Pt::from_f32(100.0),
+        };
+        let mut parent = Canvas::new(size);
+        parent.push_html_scrollable_bottom_clip();
+        parent.push_html_scrollable_top_clip();
+        let mut outer = Canvas::new(size);
+        outer.inherit_effect_context(&parent);
+        outer.push_html_scrollable_right_clip();
+        let mut inner = Canvas::new(size);
+        inner.inherit_effect_context(&outer);
+        inner.record_html_scrollable_top(-size.height);
+        inner.record_html_scrollable_bottom(size.height);
+        inner.record_html_scrollable_right(size.width);
+        assert_eq!(inner.current_command_count(), 0);
+
+        outer.pop_html_scrollable_right_clip();
+        outer.record_html_scrollable_top(-size.height);
+        outer.record_html_scrollable_bottom(size.height);
+        outer.record_html_scrollable_right(size.width);
+        assert_eq!(outer.current_command_count(), 1);
     }
 
     #[test]

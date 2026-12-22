@@ -38794,7 +38794,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.opacity = 1.0;
 
             let mut temp = Canvas::new(page_size);
-            temp.inherit_navigation_context(canvas);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -38834,7 +38834,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.isolation = false;
 
             let mut temp = Canvas::new(page_size);
-            temp.inherit_navigation_context(canvas);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -38952,7 +38952,7 @@ impl Flowable for ContainerFlowable {
                 })
                 .unwrap_or((page_size, x, y));
             let mut temp = Canvas::new_filter_source(filter_form_size);
-            temp.inherit_navigation_context(canvas);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, source_x, source_y, avail_width, avail_height);
             let doc = temp.finish();
             let commands = doc
@@ -39027,7 +39027,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.clip_path_backdrop_root_group_suppressed = true;
 
             let mut temp = Canvas::new(page_size);
-            temp.inherit_navigation_context(canvas);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -39104,7 +39104,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.backdrop_filter = None;
 
             let mut temp = Canvas::new(page_size);
-            temp.inherit_navigation_context(canvas);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -39138,7 +39138,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.will_change_backdrop_root_group_suppressed = true;
 
             let mut temp = Canvas::new(page_size);
-            temp.inherit_navigation_context(canvas);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 
@@ -39195,7 +39195,7 @@ impl Flowable for ContainerFlowable {
                     height: border_box_height,
                 };
                 let mut source_canvas = Canvas::new(local_size);
-                source_canvas.inherit_navigation_context(canvas);
+                source_canvas.inherit_effect_context(canvas);
                 grouped.draw(
                     &mut source_canvas,
                     x - border_box_x,
@@ -39347,7 +39347,7 @@ impl Flowable for ContainerFlowable {
             grouped.state.mask_backdrop_root_group_suppressed = true;
 
             let mut temp = Canvas::new(page_size);
-            temp.inherit_navigation_context(canvas);
+            temp.inherit_effect_context(canvas);
             grouped.draw(&mut temp, x, y, avail_width, avail_height);
             let commands = temp.finish_page_layer();
 

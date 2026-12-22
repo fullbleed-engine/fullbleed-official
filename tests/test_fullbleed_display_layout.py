@@ -218,6 +218,32 @@ def test_only_in_flow_children_size_an_inline_flex_field():
     assert render(between + unit) == pytest.approx(render(unit), abs=0.1)
 
 
+@pytest.mark.parametrize("effect", ["opacity:0", "opacity:0.5", "isolation:isolate"])
+def test_clipped_effects_do_not_shrink_the_pdf_or_preview(effect):
+    engine = fullbleed.PdfEngine()
+    html = '<div class="bar"></div><div class="frame"><div class="ink"></div></div>'
+    css = f"""
+        @page {{ size:600px 200px; margin:0 }}
+        body {{ margin:0 }}
+        .bar {{ width:200px; height:60px; background:#3f51b5 }}
+        .frame {{ margin-left:540px; width:60px; height:50px }}
+        .ink {{ width:120px; height:20px; background:#e53; {effect} }}
+    """
+    # A form used to paint the effect must respect the enclosing horizontal
+    # clip. Clipping only the vertical axis leaves genuine horizontal overflow.
+    for overflow, edge in (("hidden", 200), ("clip visible", 200), ("visible clip", 182)):
+        rules = css + f".frame {{ overflow:{overflow} }}"
+        with pdfium.PdfDocument(bytes(engine.render_pdf(html, rules))) as doc:
+            assert len(doc) == 1
+            pdf = doc[0].render(scale=96 / 72).to_pil().convert("RGB")
+        preview, = engine.render_image_pages(html, rules, 96)
+        with Image.open(BytesIO(preview)) as image:
+            for frame in (pdf, image):
+                assert frame.size == (600, 200)
+                assert frame.getpixel((edge - 2, 4))[:3] == (63, 81, 181)
+                assert frame.getpixel((edge + 1, 4))[:3] != (63, 81, 181)
+
+
 def test_nested_flex_inputs_do_not_shrink_the_pdf_or_preview():
     engine = fullbleed.PdfEngine()
     html = """<!doctype html><html><body style="margin:0">
