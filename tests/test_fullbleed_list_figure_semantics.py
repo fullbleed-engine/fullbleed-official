@@ -99,6 +99,21 @@ def test_list_layout_preserves_labels_and_structure(display):
     assert "8." in text and "4." in text
 
 
+@pytest.mark.parametrize("display", ["flex", "grid"])
+def test_layout_on_list_item_keeps_its_body_without_a_marker(display):
+    reader = render(
+        f'<ol><li style="display:{display};gap:12pt;grid-template-columns:40pt auto">'
+        '<div>Icon</div><div>Label</div></li></ol>', "tagged",
+    )
+    listing, = [node for node in structures(reader) if node["/S"] == "/L"]
+    assert listing["/A"]["/ListNumbering"] == "/None"
+    item, = children(listing)
+    assert item["/S"] == "/LI"
+    assert [node["/S"] for node in children(item)] == ["/LBody"]
+    text = reader.pages[0].extract_text()
+    assert "Icon" in text and "Label" in text and "1." not in text
+
+
 @pytest.mark.parametrize("profile", PROFILES)
 def test_nested_lists_and_item_overrides_keep_their_own_numbering(profile):
     reader = render('''<ol><li>{{name}}<ul style="list-style-type:square"><li>Child</li></ul></li>

@@ -3,6 +3,7 @@
 from io import BytesIO
 
 import fullbleed
+from PIL import Image
 from pypdf import PdfReader
 import pypdfium2 as pdfium
 import pytest
@@ -70,6 +71,95 @@ def test_text_anchor_uses_the_same_line_as_a_span(display):
     _, actual = render_positions('<p>Before <a href="/">Open</a> After</p>', css, labels)
     for label in labels:
         assert actual[label] == pytest.approx(control[label], abs=0.1)
+
+
+@pytest.mark.parametrize("display", ["flex", "inline-flex"])
+@pytest.mark.parametrize("wrapper", [
+    "{}",
+    "<div><div>{}</div></div>",
+    '<a href="https://example.org/order"><div>{}</div></a>',
+])
+def test_nested_button_group_fits_its_content_at_the_row_end(display, wrapper):
+    button = wrapper.format(f'<span style="display:{display}">Open</span>')
+    _, pos = render_positions(
+        f'<div class="row"><span>Title</span><div class="group">{button}</div></div>',
+        ".row { display:flex; justify-content:space-between } .group { flex:none }",
+        ["Title", "Open"],
+    )
+    left, y = pos["Title"]
+    right, button_y = pos["Open"]
+    assert left == pytest.approx(10, abs=2)
+    assert 345 < right < 368
+    assert button_y == pytest.approx(y, abs=1)
+
+
+@pytest.mark.parametrize("tag", ["div", "span"])
+@pytest.mark.parametrize("display", ["flex", "inline-flex", "grid", "inline-grid"])
+def test_list_item_uses_its_own_layout_for_icons_and_labels(display, tag):
+    # PDFium returns ink bounds. Compare the same initial glyph in all
+    # three positions so its side bearing cancels out.
+    _, pos = render_positions(
+        f'<div>Indent</div><ul><li><{tag}>Icon</{tag}><{tag}>Item</{tag}></li></ul>',
+        f"li {{ display:{display}; gap:12pt; grid-template-columns:40pt 90pt; padding:0 4pt }}"
+        "li > :first-child { width:40pt }",
+        ["Indent", "Icon", "Item"],
+    )
+    icon_x, icon_y = pos["Icon"]
+    assert icon_x == pytest.approx(pos["Indent"][0] + 4, abs=0.5)
+    assert pos["Item"] == pytest.approx((icon_x + 52, icon_y), abs=0.5)
+
+
+@pytest.mark.parametrize("size", ["width:40pt", "flex:0 0 40pt"])
+def test_inline_flex_item_keeps_its_main_size_before_the_gap(size):
+    _, pos = render_positions(
+        '<div class="row"><span>Icon</span><span>Item</span></div>',
+        f".row {{ display:flex; gap:12pt }} .row > :first-child {{ {size} }}",
+        ["Icon", "Item"],
+    )
+    x, y = pos["Icon"]
+    assert pos["Item"] == pytest.approx((x + 52, y), abs=0.5)
+
+
+@pytest.mark.parametrize("display", ["flex", "inline-flex"])
+def test_paragraph_icon_and_label_keep_the_same_line(display):
+    # Paragraphs with SVGs can use the inline path even inside a flex header.
+    _, pos = render_positions(
+        '<header><p><svg width="16" height="16" viewBox="0 0 16 16">'
+        '<rect width="16" height="16"/></svg><span>Label</span></p></header>',
+        f"header {{ display:flex }} p {{ display:{display}; margin:0 }}",
+        ["Label"],
+    )
+    # A 16 px icon occupies 12 pt. Compare the same glyph in a plain line.
+    _, plain = render_positions("<p>Label</p>", "p { margin:0 }", ["Label"])
+    x, y = plain["Label"]
+    assert pos["Label"] == pytest.approx((x + 12, y), abs=0.5)
+
+
+def test_nested_flex_inputs_do_not_shrink_the_pdf_or_preview():
+    engine = fullbleed.PdfEngine()
+    html = """<!doctype html><html><body style="margin:0">
+        <div style="width:900px;background:#cde">
+          <div style="display:flex">
+            <p>Rows per page</p>
+            <div style="display:inline-flex"><div style="width:100%">10</div><input style="width:100%"></div>
+          </div>
+        </div>
+    </body></html>"""
+    css = "@page { size: 1280px 800px; margin: 0 }"
+
+    def check_edge(image):
+        assert image.size == (1280, 800)
+        # At 96 dpi one CSS pixel is one image pixel. Check the last
+        # column of the row and the first column of the page beyond it.
+        assert image.getpixel((899, 5))[:3] == (204, 221, 238)
+        assert image.getpixel((900, 5))[:3] != (204, 221, 238)
+
+    preview, = engine.render_image_pages(html, css, 96)
+    with Image.open(BytesIO(preview)) as image:
+        check_edge(image)
+    with pdfium.PdfDocument(bytes(engine.render_pdf(html, css))) as doc:
+        assert len(doc) == 1
+        check_edge(doc[0].render(scale=96 / 72).to_pil())
 
 
 def test_static_light_dark_print_matches_explicit_light_colors():
