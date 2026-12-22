@@ -27815,18 +27815,30 @@ impl ContainerFlowable {
         self
     }
 
+    // In a block container all three intrinsic block sizes follow the
+    // laid-out content. Normalize at the container boundary so measurement,
+    // margin collapse and fragmentation all see the same automatic height.
+    fn block_height(spec: LengthSpec) -> LengthSpec {
+        match spec {
+            LengthSpec::MinContent | LengthSpec::MaxContent | LengthSpec::FitContent => {
+                LengthSpec::Auto
+            }
+            _ => spec,
+        }
+    }
+
     pub fn with_height(mut self, height: LengthSpec) -> Self {
-        self.state.height = height;
+        self.state.height = Self::block_height(height);
         self
     }
 
     pub fn with_min_height(mut self, min_height: LengthSpec) -> Self {
-        self.state.min_height = min_height;
+        self.state.min_height = Self::block_height(min_height);
         self
     }
 
     pub fn with_max_height(mut self, max_height: LengthSpec) -> Self {
-        self.state.max_height = max_height;
+        self.state.max_height = Self::block_height(max_height);
         self
     }
 
@@ -35714,11 +35726,14 @@ impl Flowable for ContainerFlowable {
                     .resolve_width(Pt::ZERO, self.state.font_size, self.state.root_font_size)
                     .max(Pt::ZERO),
             ),
+            // A percentage that depends on this intrinsic measurement is
+            // cyclic. Measure the contents as for auto, then let resolve_box
+            // use the original width against the final containing block.
             LengthSpec::Percent(_)
             | LengthSpec::Calc(_)
             | LengthSpec::Clamped(_)
-            | LengthSpec::FontRelative(_) => return None,
-            LengthSpec::Auto
+            | LengthSpec::FontRelative(_)
+            | LengthSpec::Auto
             | LengthSpec::Content
             | LengthSpec::MinContent
             | LengthSpec::MaxContent
