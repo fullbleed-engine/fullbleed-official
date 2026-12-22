@@ -4108,6 +4108,16 @@ fn node_to_flowables_in_scope(
                             parse_dimension(attrs.get("height")),
                             intrinsic_size,
                         );
+                        // For the min-content contribution, resolve a cyclic
+                        // percentage against zero, keeping e.g. the 10px in
+                        // calc(50% + 10px). See CSS Sizing 3, section 5.2.1.
+                        let min_contribution =
+                            replaced_sizing.width.has_percentage_component().then(|| {
+                                replaced_sizing
+                                    .width
+                                    .resolve_width(Pt::ZERO, style.font_size, style.root_font_size)
+                                    .max(Pt::ZERO)
+                            });
                         let width = replaced_sizing.nominal_width;
                         let height = replaced_sizing.nominal_height;
                         let alt = attrs
@@ -4129,6 +4139,7 @@ fn node_to_flowables_in_scope(
                                 .with_object_fit(style.object_fit)
                                 .with_object_position(style.object_position)
                                 .with_intrinsic_size(intrinsic_size)
+                                .with_min_content_width(min_contribution)
                                 .with_font_metrics(style.font_size, style.root_font_size)
                                 .with_visible(style.visibility.paints())
                                 .with_tag_role("Figure")
@@ -4149,6 +4160,7 @@ fn node_to_flowables_in_scope(
                                 .with_object_position(style.object_position)
                                 .with_image_rendering(style.image_rendering)
                                 .with_intrinsic_size(intrinsic_size)
+                                .with_min_content_width(min_contribution)
                                 .with_font_metrics(style.font_size, style.root_font_size)
                                 .with_visible(style.visibility.paints())
                                 .with_tag_role("Figure")
@@ -8546,6 +8558,9 @@ mod tests {
         assert_eq!(sizing.width, LengthSpec::Percent(0.5));
         assert_eq!(sizing.height, LengthSpec::Auto);
         assert_eq!(sizing.aspect_ratio, Some(2.0));
+        // The parent measures the natural width before resolving the 50%.
+        assert_eq!(sizing.nominal_width, Pt::from_f32(6.0));
+        assert_eq!(sizing.nominal_height, Pt::from_f32(3.0));
     }
 
     #[test]
@@ -18763,13 +18778,25 @@ fn resolve_replaced_image_sizing(
         );
     }
 
-    let mut nominal_width = resolve_non_auto_css_dimension(
-        width,
-        Pt::from_f32(225.0),
-        style.font_size,
-        style.root_font_size,
-        false,
-    );
+    // A percentage is cyclic while the parent is measuring this image.
+    // Use the automatic width for its max-content contribution. Preserve
+    // the CSS width on the wrapper for layout against the final parent.
+    let mut nominal_width = if width.has_percentage_component() && intrinsic_size.is_some() {
+        if css_size_is_auto(height) || height.has_percentage_component() {
+            intrinsic_size.map(|size| size.0)
+        } else {
+            // A definite height transfers its size through the ratio below.
+            None
+        }
+    } else {
+        resolve_non_auto_css_dimension(
+            width,
+            Pt::from_f32(225.0),
+            style.font_size,
+            style.root_font_size,
+            false,
+        )
+    };
     let mut nominal_height = resolve_non_auto_css_dimension(
         height,
         Pt::from_f32(112.5),

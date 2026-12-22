@@ -106,6 +106,53 @@ def test_list_item_uses_its_own_layout_for_icons_and_labels(display, tag):
     assert pos["Item"] == pytest.approx((icon_x + 52, icon_y), abs=0.5)
 
 
+def test_intrinsic_block_width_only_ignores_percentages_during_measurement():
+    html = """
+        <header><span>Title</span><div><section style="width:100%">New</section></div></header>
+        <header><span>Title</span><div><section>New</section></div></header>
+        <header><span>Title</span><div style="width:120pt"><section style="width:50%">New</section></div></header>
+    """
+    css = """
+        @page { size:400pt 100pt; margin:0 }
+        body { margin:0; font:14pt/20pt Helvetica }
+        header { display:flex; justify-content:space-between }
+        div { flex:none }
+        section { background:#3366cc; color:white }
+    """
+    data = bytes(fullbleed.PdfEngine().render_pdf(html, css))
+    with pdfium.PdfDocument(data) as doc:
+        assert len(doc) == 1
+        page = doc[0]
+        text = page.get_textpage()
+        search = text.search("New")
+        xs = [text.get_charbox(search.get_next()[0])[0] for _ in range(3)]
+        assert 360 < xs[0] < 380
+        assert xs[0] == pytest.approx(xs[1], abs=0.1)
+        assert xs[2] == pytest.approx(280, abs=2)
+        image = page.render(scale=1).to_pil().convert("RGB")
+        blue = (51, 102, 204)
+        # The automatic group reaches the page edge. In the definite group
+        # the same percentage calculation uses the final containing block.
+        assert image.getpixel((399, 2)) == blue
+        assert image.getpixel((339, 42)) == blue
+        assert image.getpixel((340, 42)) != blue
+
+
+def test_intrinsic_block_heights_stack_and_preserve_explicit_zero():
+    labels = ["Line1", "Line2", "Line3", "Line4", "Line5"]
+    heights = ["fit-content", "max-content", "min-content", "auto"]
+    html = "".join(
+        f'<div style="height:{height}">{label}</div>'
+        for label, height in zip(labels[:-1], heights)
+    )
+    html += '<div style="height:0"><div style="height:15pt"></div></div><div>Line5</div>'
+    _, pos = render_positions(html, "body { line-height:24pt }", labels)
+    top = pos["Line1"][1]
+    assert [top - pos[label][1] for label in labels] == pytest.approx(
+        [0, 24, 48, 72, 96], abs=0.1
+    )
+
+
 def test_nested_flex_inputs_do_not_shrink_the_pdf_or_preview():
     engine = fullbleed.PdfEngine()
     html = """<!doctype html><html><body style="margin:0">
