@@ -46,7 +46,7 @@ installed engine before using it.
 
 | Language | Install | Start here |
 | --- | --- | --- |
-| Python | `python -m pip install fullbleed` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
+| Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.58` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
 | Node.js and TypeScript | `npm install fullbleed` | [Invoice project](https://docs.fullbleed.dev/getting-started/node/) · [npm](https://www.npmjs.com/package/fullbleed) |
 | Browser JavaScript | `npm install fullbleed` | [Live editor](https://docs.fullbleed.dev/assets/browser-demo/) · [React](https://docs.fullbleed.dev/guides/react-pdf/) · [Vue](https://docs.fullbleed.dev/guides/vue-pdf/) |
 | Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
@@ -67,18 +67,34 @@ with your data and styles. Keep the ZIP private if it contains customer details.
 With [uv](https://docs.astral.sh/uv/), generate an editable invoice in one command.
 
 ```sh
-uvx fullbleed@2.5.55 demo
+uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.58 demo
 ```
 
 Open `fullbleed-demo/output/invoice.pdf` and its PNG preview in `output/preview/`.
 Change the customer in `data.json` or the total color in `templates/invoice.css`.
-Then run `uv run --with fullbleed==2.5.55 fullbleed-demo/report.py`.
+Run it again with the same wheel.
+
+```sh
+uv run --no-project --default-index https://docs.fullbleed.dev/simple --with fullbleed==2.5.58 fullbleed-demo/report.py
+```
 
 Using [VS Code, Codex or Claude Code](https://docs.fullbleed.dev/guides/ai-agents/#editor-setup)?
 Try the same invoice in chat. Restyle a copy, retrieve the PDF and PNG, and
 check the result for page overflow and missing glyphs.
 
-Using pip? Run `python -m pip install fullbleed` and `python -m fullbleed demo`.
+Using pip? In a new virtual environment, run
+
+```sh
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.58
+python -m fullbleed demo
+```
+
+The [Fullbleed wheel index](https://docs.fullbleed.dev/simple/fullbleed/) links
+to the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.58)
+and includes SHA-256 hashes. PyPI has older builds while the
+[storage request](https://github.com/pypi/support/issues/13657) is open.
+The `-i` option applies only to this install.
+
 The demo always creates a new folder. For a second copy, use
 `python -m fullbleed demo second`.
 
@@ -102,12 +118,16 @@ Path("invoice.pdf").write_bytes(pdf)
 With Node.js 22 or newer, run this in a fresh folder.
 
 ```sh
-npx fullbleed@0.14.0 demo
+npx fullbleed@0.17.0 demo
 ```
 
 Open `fullbleed-demo/invoice.pdf`. The folder also contains a preview,
 HTML, CSS and a runnable script. For a Markdown file, use
-`npx fullbleed@0.14.0 markdown notes.md` to create `notes.pdf`.
+`npx fullbleed@0.17.0 markdown notes.md` to create `notes.pdf`.
+
+Have a CSV from a spreadsheet? `npx fullbleed@0.17.0 csv orders.csv` creates
+`orders.pdf`. [Try an editable print room pick list](https://docs.fullbleed.dev/guides/csv-to-pdf/)
+or choose the columns and style the table with CSS.
 
 Working in React? [Edit a workshop ticket](https://fullbleed-engine.github.io/fullbleed-node/react/) or
 [print your own component](https://docs.fullbleed.dev/guides/react-pdf/#print-an-existing-react-component). Use `PdfDownloadButton` in the browser
@@ -155,7 +175,7 @@ For JavaScript, start with [functions or JSX](https://docs.fullbleed.dev/guides/
 
 ### Python release channels
 
-Use `python -m pip install fullbleed` for stable HTML/CSS and `fullbleed.ui`.
+Use the [stable Python install](#your-first-pdf) for HTML/CSS and `fullbleed.ui`.
 To try the experimental `fullbleed.components` API in a separate environment,
 run `python -m pip install --pre "fullbleed==2.6.0a14"`. The alpha adds named parts,
 page bands, styled and unstyled HTML export, and [PDF links](https://docs.fullbleed.dev/guides/pdf-links/).
