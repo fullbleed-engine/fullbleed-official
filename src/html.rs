@@ -1419,12 +1419,53 @@ impl LayoutItem {
     }
 }
 
+// The flex container resolves the percentage part of a basis against its
+// available space. Bind em here while we still have the item's own font.
+fn bind_flex_item_em(spec: LengthSpec, font_size: Pt) -> LengthSpec {
+    let bind = |mut calc: CalcLength| {
+        calc.abs += font_size * calc.em;
+        calc.em = 0.0;
+        calc
+    };
+    match spec {
+        LengthSpec::Em(value) => LengthSpec::Absolute(font_size * value),
+        LengthSpec::Calc(calc) => LengthSpec::Calc(bind(calc)),
+        LengthSpec::Clamped(mut clamp) => {
+            clamp.value = bind(clamp.value);
+            LengthSpec::Clamped(clamp)
+        }
+        other => other,
+    }
+}
+
+fn flex_item_main_size(parent: &ComputedStyle, item: &ComputedStyle) -> Option<LengthSpec> {
+    if let Some(basis) = flex_item_basis(item) {
+        return Some(basis);
+    }
+    let column = matches!(
+        parent.flex_direction,
+        FlexDirectionMode::Column | FlexDirectionMode::ColumnReverse
+    );
+    let vertical = !matches!(parent.writing_mode, WritingModeMode::HorizontalTb);
+    let main_size = if matches!(parent.display, DisplayMode::Flex | DisplayMode::InlineFlex)
+        && column != vertical
+    {
+        item.height
+    } else {
+        item.width
+    };
+    match main_size {
+        LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial => None,
+        size => Some(bind_flex_item_em(size, item.font_size)),
+    }
+}
+
 fn flex_item_basis(style: &ComputedStyle) -> Option<LengthSpec> {
     if !matches!(
         style.flex_basis,
         LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
     ) {
-        Some(style.flex_basis)
+        Some(bind_flex_item_em(style.flex_basis, style.font_size))
     } else {
         None
     }
@@ -3189,43 +3230,11 @@ fn node_to_flowables_in_scope(
                     | DisplayMode::Grid
                     | DisplayMode::InlineGrid
             );
-            let mut flex_item_basis_override = None;
-            if parent_is_flex {
-                let parent_main_axis_is_vertical = if matches!(
-                    layout_parent_style.display,
-                    DisplayMode::Flex | DisplayMode::InlineFlex
-                ) {
-                    let logical_column = matches!(
-                        layout_parent_style.flex_direction,
-                        FlexDirectionMode::Column | FlexDirectionMode::ColumnReverse
-                    );
-                    let vertical_writing = !matches!(
-                        layout_parent_style.writing_mode,
-                        WritingModeMode::HorizontalTb
-                    );
-                    logical_column != vertical_writing
-                } else {
-                    false
-                };
-                if !matches!(
-                    style.flex_basis,
-                    LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
-                ) {
-                    flex_item_basis_override = Some(style.flex_basis);
-                } else if parent_main_axis_is_vertical {
-                    if !matches!(
-                        style.height,
-                        LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
-                    ) {
-                        flex_item_basis_override = Some(style.height);
-                    }
-                } else if !matches!(
-                    style.width,
-                    LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
-                ) {
-                    flex_item_basis_override = Some(style.width);
-                }
-            }
+            let flex_item_basis_override = if parent_is_flex {
+                flex_item_main_size(layout_parent_style, &style)
+            } else {
+                None
+            };
             if info.classes.iter().any(|c| c == "keep-together") {
                 style.pagination.break_inside = BreakInside::Avoid;
             }
@@ -5158,18 +5167,13 @@ fn node_to_flowables_in_scope(
                 flowables = wrap_named_string_occurrence(flowables, named_strings);
             }
 
-            let width_spec_override = if parent_is_flex {
-                flex_item_basis_override
-            } else {
-                None
-            };
             let mut items: Vec<LayoutItem> = flowables
                 .into_iter()
                 .map(|it| it.with_flex_grow(style.flex_grow))
                 .map(|it| it.with_flex_shrink(style.flex_shrink))
                 .map(|it| it.with_order(style.order))
                 .map(|item| {
-                    if let Some(spec) = width_spec_override {
+                    if let Some(spec) = flex_item_basis_override {
                         match item {
                             LayoutItem::Block {
                                 flowable,
