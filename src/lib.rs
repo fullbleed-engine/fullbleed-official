@@ -15707,6 +15707,72 @@ mod tests {
     }
 
     #[test]
+    fn intrinsic_block_percentage_descendant_keeps_flex_group_at_end() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let css = "@page{size:400px 120px;margin:0}body{margin:0;font:14px Arial}
+                   header{display:flex;justify-content:space-between}
+                   .group{flex:none} .title{font-size:20px}";
+        for (prefix, props, suffix) in [
+            ("", "width:100%", ""),
+            ("", "width:calc(100% - 1px)", ""),
+            ("", "width:100%;display:flex", ""),
+            ("", "width:100%;padding:4px;box-sizing:border-box", ""),
+            (
+                "<a style='display:inline-block;width:auto'>",
+                "width:100%;display:flex",
+                "</a>",
+            ),
+        ] {
+            let html = format!(
+                "<header><span class='title'>Title</span><div class='group'>\
+                 {prefix}<div style='{props}'>New</div>{suffix}</div></header>"
+            );
+            let doc = engine.render_to_document(&html, css).expect("render");
+            assert_eq!(doc.pages.len(), 1);
+            let commands = &doc.pages[0].commands;
+            let x = commands
+                .iter()
+                .find_map(|cmd| match cmd {
+                    Command::DrawString { text, x, .. } if text == "New" => Some(x.to_f32()),
+                    _ => None,
+                })
+                .expect("button");
+            assert!(x > 260.0 && x < 300.0, "{prefix}{props} at {x}");
+            assert!(!commands.iter().any(|cmd| matches!(cmd, Command::Scale(..))));
+        }
+    }
+
+    #[test]
+    fn intrinsic_block_heights_do_not_cover_the_next_sibling() {
+        let engine = FullBleed::builder().build().expect("engine");
+        let css = "@page{size:300pt 180pt;margin:0}body{margin:0;font:12pt/16pt Helvetica}";
+        for prop in ["height", "max-height"] {
+            for keyword in ["fit-content", "min-content", "max-content"] {
+                let html = format!(
+                    "<div style='{prop}:{keyword}'><div style='height:30pt'>Box</div></div>\
+                     <div>Next</div>"
+                );
+                let doc = engine.render_to_document(&html, css).expect("render");
+                assert_eq!(doc.pages.len(), 1);
+                let y = |label: &str| {
+                    doc.pages[0]
+                        .commands
+                        .iter()
+                        .find_map(|cmd| match cmd {
+                            Command::DrawString { text, y, .. } if text == label => {
+                                Some(y.to_f32())
+                            }
+                            _ => None,
+                        })
+                        .expect("label")
+                };
+                let gap = (y("Next") - y("Box")).abs();
+                assert!((gap - 30.0).abs() < 0.1, "{prop}:{keyword} gap {gap}");
+            }
+        }
+    }
+
+    #[test]
     fn nested_flex_content_leaves_room_for_space_between() {
         let engine = FullBleed::builder().build().expect("engine");
         let css = "@page{size:400px 330px;margin:0}body{margin:0;font:14px Arial}
