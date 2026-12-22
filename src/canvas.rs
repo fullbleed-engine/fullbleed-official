@@ -1137,6 +1137,15 @@ impl Canvas {
         });
     }
 
+    /// Page fitting inspects the commands inside effect forms. A clipped
+    /// descendant must stay clipped for that calculation on each axis,
+    /// even when its painting moves to a temporary canvas.
+    pub(crate) fn inherit_effect_context(&mut self, parent: &Canvas) {
+        self.html_scrollable_right_clip_depth = parent.html_scrollable_right_clip_depth;
+        self.html_scrollable_top_clip_depth = parent.html_scrollable_top_clip_depth;
+        self.html_scrollable_bottom_clip_depth = parent.html_scrollable_bottom_clip_depth;
+    }
+
     pub fn record_html_scrollable_right(&mut self, right: Pt) {
         if self.html_scrollable_right_clip_depth > 0 {
             return;
@@ -2071,6 +2080,32 @@ mod tests {
             }]),
             draw("local"),
         ]));
+    }
+
+    #[test]
+    fn nested_effects_inherit_each_scrollable_overflow_clip() {
+        let size = Size {
+            width: Pt::from_f32(100.0),
+            height: Pt::from_f32(100.0),
+        };
+        let mut parent = Canvas::new(size);
+        parent.push_html_scrollable_bottom_clip();
+        parent.push_html_scrollable_top_clip();
+        let mut outer = Canvas::new(size);
+        outer.inherit_effect_context(&parent);
+        outer.push_html_scrollable_right_clip();
+        let mut inner = Canvas::new(size);
+        inner.inherit_effect_context(&outer);
+        inner.record_html_scrollable_top(-size.height);
+        inner.record_html_scrollable_bottom(size.height);
+        inner.record_html_scrollable_right(size.width);
+        assert_eq!(inner.current_command_count(), 0);
+
+        outer.pop_html_scrollable_right_clip();
+        outer.record_html_scrollable_top(-size.height);
+        outer.record_html_scrollable_bottom(size.height);
+        outer.record_html_scrollable_right(size.width);
+        assert_eq!(outer.current_command_count(), 1);
     }
 
     #[test]
