@@ -139,6 +139,27 @@ reported separately. A compile cache hit must be observable in performance count
 - Treat 200x as a stretch target for fixed-geometry compiled templates and large batches, not as a
   claim for previously unseen arbitrary HTML/CSS.
 
+### Measuring long tables
+
+Run this from the repository root with an installed wheel. Each sample renders
+one invoice with a repeated header, multi-line cells and collapsed borders.
+
+```sh
+python tools/benchmark_table_pagination.py --rows 30 150 300 --repeats 5
+```
+
+The script warms one engine with a single row, then times only `render_pdf`
+and conversion to bytes. It reports all samples, medians, page counts and
+SHA-256 hashes as JSON. It stops if repeated renders differ. To compare builds,
+use the same script and machine, then check the input, font and PDF hashes
+and page counts before comparing timings.
+
+Within a render, page fragments can reuse column widths and natural heights
+of interior body rows at the same geometry. The engine measures the rows
+touching page boundaries, headers and footers again because the winning
+border can change. Row spans and changes in layout width use fresh measurements.
+The cache belongs to the table and is independent of the compiled template cache.
+
 ## Delivery sequence
 
 1. **Linker and warm frontend:** exact font subsetting/compression caches, stylesheet/page-template
