@@ -5,7 +5,7 @@ backend-path = ["build_backend"]
 
 [project]
 name = "fullbleed"
-version = "2.5.59"
+version = "2.5.60"
 description = "Generate PDFs from HTML, CSS or Python components with a local Rust engine, bundled fonts and PNG previews."
 readme = "docs/registry/python.md"
 requires-python = ">=3.10"

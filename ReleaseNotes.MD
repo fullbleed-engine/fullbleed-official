@@ -1,3 +1,47 @@
+# Fullbleed Release Notes - 2.5.60
+
+## Faster multi-page invoices
+
+A 300-line invoice went from **9.43 seconds to 0.94 seconds** on one
+Linux x86-64 test machine. The PDF stayed byte-identical across all 19 pages.
+These are five-run medians from the [2.5 branch comparison](https://github.com/fullbleed-engine/fullbleed-official/pull/257)
+using the [Fagus invoice generator](https://github.com/nforst/fagus/blob/1e1286d9104592f25a47b08b92e4b5431b15a9f7/tools/gen.py).
+
+For tables with `border-collapse: collapse`, Fullbleed now reuses column widths
+and interior row heights while it looks for page breaks. It still measures
+rows at page boundaries, repeated headers and footers, and cells that span rows.
+The gains depend on the number of pages and the table layout.
+
+## More predictable flex layout
+
+- [#247](https://github.com/fullbleed-engine/fullbleed-official/issues/247)
+  An absolute or fixed overlay inside a flex field no longer pushes the
+  label aside or adds a gap. Clipped effects respect their parent’s
+  horizontal bounds when the engine sizes the page.
+- [#251](https://github.com/fullbleed-engine/fullbleed-official/issues/251)
+  A `1em` icon with a `40px` font in a `16px` flex row now reserves
+  40 pixels. The icon and its label stay side by side in the PDF and preview.
+
+## Try it
+
+In a Python 3.10+ virtual environment, run the following commands and open
+`fullbleed-demo/output/invoice.pdf`. The demo includes an editable template.
+
+```sh
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.60
+python -m fullbleed demo
+```
+
+With uv, run `uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.60 demo`.
+The index serves [GitHub release files](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.60)
+while the [PyPI storage request](https://github.com/pypi/support/issues/13657) is open.
+
+For Rust, run `cargo add fullbleed@2.5.60` or update a compatible dependency
+with `cargo update -p fullbleed --precise 2.5.60`.
+
+See the [release checks](docs/release/2.5.60-runbook.md) and the
+[offline table benchmark](tools/benchmark_table_pagination.py).
+
 # Fullbleed Release Notes - 2.5.59
 
 ## Keep badges aligned and reserve room for labels
