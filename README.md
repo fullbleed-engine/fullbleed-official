@@ -25,12 +25,12 @@ Actual Fullbleed output. Open either preview for its PDF, or [explore the design
 
 With [uv](https://docs.astral.sh/uv/) installed, try the Python CLI in a new
 directory. Fullbleed’s [wheel index](https://docs.fullbleed.dev/simple/fullbleed/)
-lists the files from the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.59)
+lists the files from the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.60)
 with their SHA-256 hashes. PyPI may serve an older version while the
 [storage request](https://github.com/pypi/support/issues/13657) is open.
 
 ```sh
-uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.59 demo
+uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.60 demo
 ```
 
 Open `fullbleed-demo/output/invoice.pdf`. The folder also contains a PNG
@@ -38,7 +38,7 @@ preview, editable JSON, HTML and CSS templates, and a Python script. After
 an edit, run the project with the same version.
 
 ```sh
-uv run --default-index https://docs.fullbleed.dev/simple --with fullbleed==2.5.59 fullbleed-demo/report.py
+uv run --default-index https://docs.fullbleed.dev/simple --with fullbleed==2.5.60 fullbleed-demo/report.py
 ```
 
 For pip, see [Your first PDF](#your-first-pdf).
@@ -47,7 +47,7 @@ For pip, see [Your first PDF](#your-first-pdf).
 
 | Language | Install | Start building |
 | --- | --- | --- |
-| Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.59` | [Python quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) |
+| Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.60` | [Python quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) |
 | Rust | `cargo add fullbleed` | [Native Rust quickstart](https://docs.fullbleed.dev/getting-started/rust/) |
 | Node.js / TypeScript | `npm install fullbleed` | [Node quickstart](https://docs.fullbleed.dev/getting-started/node/) · [Next.js PDF download](https://docs.fullbleed.dev/guides/nextjs-pdf/) |
 | Browser JavaScript | `npm install fullbleed` | [PDF components and JSX](https://docs.fullbleed.dev/guides/javascript-components/) · [React starter](https://docs.fullbleed.dev/guides/react-pdf/) · [HTML/CSS starter](https://docs.fullbleed.dev/guides/browser-pdf/) |
@@ -77,7 +77,7 @@ With Python 3.10–3.14 on Windows, macOS or Linux, install the package and
 generate an invoice.
 
 ```sh
-python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.59
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.60
 python -m fullbleed demo
 ```
 
@@ -390,10 +390,10 @@ observed hot-median speedup over the ordinary path was 43.8x.
 
 New to Python or setting up on a fresh machine? Start with `docs/install-non-technical.md`.
 
-For version 2.5.59, install the GitHub wheel matching your platform.
+For version 2.5.60, install the GitHub wheel matching your platform.
 
 ```sh
-python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.59 fullbleed==2.5.59
+python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.60 fullbleed==2.5.60
 ```
 
 A plain pip install selects the latest compatible version on PyPI.
@@ -407,7 +407,7 @@ python -m pip install fullbleed
 From a local wheel:
 
 ```bash
-python -m pip install C:\path\to\fullbleed-2.5.59-cp310-abi3-win_amd64.whl
+python -m pip install C:\path\to\fullbleed-2.5.60-cp310-abi3-win_amd64.whl
 ```
 
 From a source checkout with Rust installed, no Python build package is needed:
