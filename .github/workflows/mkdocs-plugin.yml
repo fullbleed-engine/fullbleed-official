@@ -1,0 +1,123 @@
+name: MkDocs PDF handbook
+
+on:
+  pull_request:
+    paths: ['packages/mkdocs-fullbleed/**', '.github/workflows/mkdocs-plugin.yml']
+  push:
+    branches: [master, main]
+    paths: ['packages/mkdocs-fullbleed/**', '.github/workflows/mkdocs-plugin.yml']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the tested MkDocs plugin to PyPI from its release tag"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Build and check the separate plugin distribution
+        working-directory: packages/mkdocs-fullbleed
+        run: |
+          python -m pip install --only-binary=:all: hatchling==1.33.0 twine
+          python -m hatchling build
+          python -m twine check --strict dist/*
+          python - <<'PY'
+          from pathlib import Path
+          import tomllib
+
+          project = tomllib.loads(Path("pyproject.toml").read_text("utf-8"))["project"]
+          assert project["name"] == "mkdocs-fullbleed"
+          version = project["version"]
+          assert {p.name for p in Path("dist").iterdir()} == {
+              f"mkdocs_fullbleed-{version}-py3-none-any.whl", f"mkdocs_fullbleed-{version}.tar.gz"
+          }
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mkdocs-plugin-dist
+          path: packages/mkdocs-fullbleed/dist/
+          if-no-files-found: error
+
+  test:
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.10'
+            engine: fullbleed==2.5.55
+          - os: ubuntu-latest
+            python: '3.13'
+            engine: https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.60/fullbleed-2.5.60-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl#sha256=450b3d7bd688ec0b3993ce61cb75bccd092a29e011fc40d6dbb1aac1558bf2eb
+          - os: windows-latest
+            python: '3.11'
+            engine: https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.60/fullbleed-2.5.60-cp310-abi3-win_amd64.whl#sha256=1d16811f560b140ab745fbbdc06c97aec550e4d321bd71cb41886a2651dbc694
+          - os: macos-latest
+            python: '3.12'
+            engine: https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.60/fullbleed-2.5.60-cp310-abi3-macosx_11_0_arm64.whl#sha256=6c0b59457269088b5432732ca23a7d8f086b0f8239fc00b95582faa95ec5df94
+    name: PDF on ${{ matrix.os }} (Python ${{ matrix.python }})
+    defaults:
+      run:
+        working-directory: packages/mkdocs-fullbleed
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: mkdocs-plugin-dist
+          path: packages/mkdocs-fullbleed/dist/
+      - name: Install and exercise the wheel
+        run: |
+          python -m pip install --only-binary=:all: "${{ matrix.engine }}" dist/mkdocs_fullbleed-0.1.0-py3-none-any.whl pytest pypdfium2==5.14.0
+          python -m pip check
+          python -I -X utf8 -m pytest tests -q
+      - name: Print the sample through MkDocs
+        run: |
+          python -I -X utf8 -m mkdocs build --strict -f example/mkdocs.yml
+          python -I -X utf8 tests/check_sample.py example/site/handbook.pdf
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handbook-${{ runner.os }}-${{ matrix.python }}
+          path: |
+            packages/mkdocs-fullbleed/example/site/handbook.pdf
+            packages/mkdocs-fullbleed/example/site/proof/*
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.repository == 'fullbleed-engine/fullbleed-official' &&
+      github.ref == 'refs/tags/mkdocs-fullbleed-v0.1.0'
+    needs: [package, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: pypi-mkdocs
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: mkdocs-plugin-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0

@@ -1,0 +1,19 @@
+site_name: Print room handbook
+site_url: https://example.org/print/
+nav:
+  - Set up the proof: index.md
+  - Print one ticket: guide/ticket.md
+  - Check the run: guide/checks.md
+plugins:
+  - search
+  - fullbleed:
+      subtitle: Three short exercises for a first print run.
+      download_label: Download the PDF handbook
+      extra_css: press.css
+      toc_depth: 2
+markdown_extensions:
+  - tables
+  - admonition
+  - fenced_code
+  - toc:
+      permalink: true

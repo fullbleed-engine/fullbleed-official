@@ -209,6 +209,7 @@ page bands, styled and unstyled HTML export, and [PDF links](https://docs.fullbl
 | Generate invoices from data | [JSON](https://docs.fullbleed.dev/guides/invoices/) · [Bulk CSV invoices](https://docs.fullbleed.dev/bulk-invoice-generator/) |
 | Return a PDF from an application | [FastAPI, Flask or Django](https://docs.fullbleed.dev/guides/web-frameworks/) · [Next.js](https://docs.fullbleed.dev/guides/nextjs-pdf/) · [ASP.NET](https://docs.fullbleed.dev/guides/aspnet-pdf/) |
 | Print a report | [Jupyter notebook](https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-notebook) · [pandas](https://docs.fullbleed.dev/guides/pandas-to-pdf/) · [Page numbers and headers](https://docs.fullbleed.dev/guides/numbered-reports/) |
+| Publish a documentation site as one PDF | [MkDocs plugin](packages/mkdocs-fullbleed/README.md) · [Offline Python handbook](https://github.com/fullbleed-engine/fullbleed-official/releases/download/mkdocs-fullbleed-v0.1.0/python-guide.pdf) |
 | Batch and verify output | [Compiled templates](https://docs.fullbleed.dev/guides/compiled-batches/) · [Regression tests](https://docs.fullbleed.dev/guides/pdf-regression-ci/) |
 | Prepare print and tagged documents | [Print profiles](https://docs.fullbleed.dev/guides/print-output/) · [Accessible showcase](https://docs.fullbleed.dev/guides/accessible-showcase/) |
 
