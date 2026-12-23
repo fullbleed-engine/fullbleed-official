@@ -1,3 +1,45 @@
+# Fullbleed Release Notes - 2.5.61
+
+## Keep PNG logos and scans compressed
+
+The Rust renderer can now reuse the compressed image data in grayscale and
+palette PNGs. This saves a compression pass when you put a logo or scan on
+a page. A palette can include fully transparent and partially transparent
+colors. Fullbleed writes a separate mask for pixels that need it.
+
+Run `cargo add fullbleed@2.5.61`, place `logo.png` beside `Cargo.toml` and use
+this example in `src/main.rs`.
+
+```rust
+use fullbleed::FullBleed;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let engine = FullBleed::builder().reuse_png_streams(true).build()?;
+    let pdf = engine.render_to_buffer(
+        r#"<img src="logo.png" alt="Company logo">"#,
+        "@page { size: A5; margin: 18mm } img { width: 45mm; height: auto }",
+    )?;
+    std::fs::write("logo.pdf", pdf)?;
+    Ok(())
+}
+```
+
+The option stays off by default. It covers uncropped, non-interlaced
+1-, 2-, 4- and 8-bit grayscale and palette images in addition to 8-bit RGB.
+PNG validation remains enabled. Interlaced images, 16-bit samples, separate
+alpha channels and RGB or grayscale color keys keep the usual decoding path.
+PDF size and render time depend on the input.
+
+## Preview packed images correctly
+
+Saved-PDF previews now start each image and mask row at a byte boundary
+and use the original sample values for palette lookups. This fixes shifted
+rows and missing colors in low-bit images.
+
+Thanks to [artem-itdim for the real-world image requirements](https://github.com/fullbleed-engine/fullbleed-official/issues/167#issuecomment-7853812130).
+See the [2.5 patch](https://github.com/fullbleed-engine/fullbleed-official/pull/262)
+and [release checks](docs/release/2.5.61-runbook.md).
+
 # Fullbleed Release Notes - 2.5.60
 
 ## Faster multi-page invoices
