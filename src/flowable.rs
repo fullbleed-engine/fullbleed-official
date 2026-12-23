@@ -1828,7 +1828,7 @@ pub(crate) struct ResolvedEdgeOpacities {
     pub(crate) left: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ResolvedEdgeStyles {
     pub(crate) top: OutlineLineStyle,
     pub(crate) right: OutlineLineStyle,
@@ -1836,7 +1836,7 @@ pub(crate) struct ResolvedEdgeStyles {
     pub(crate) left: OutlineLineStyle,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ResolvedEdgeHidden {
     pub(crate) top: bool,
     pub(crate) right: bool,
@@ -15249,7 +15249,7 @@ impl TableFlowable {
                 column_group_borders: Vec::new(),
                 collapsed_columns: Vec::new(),
                 fragment_column_widths: None,
-                layout_cache: std::sync::OnceLock::new(),
+                layout_cache: TableMeasurements::default(),
             }),
             body_range: 0..len,
             footer_range: len..len,
@@ -15295,7 +15295,7 @@ impl TableFlowable {
     pub fn with_header(mut self, header_rows: Vec<Vec<TableCell>>) -> Self {
         if let Some(data) = Arc::get_mut(&mut self.data) {
             data.header_rows = header_rows;
-            data.layout_cache = std::sync::OnceLock::new();
+            data.layout_cache = TableMeasurements::default();
         } else {
             let mut owned = (*self.data).clone();
             owned.header_rows = header_rows;
@@ -15414,11 +15414,11 @@ impl TableFlowable {
     pub fn with_column_width_hints(mut self, hints: Vec<Option<TableColumnWidthHint>>) -> Self {
         if let Some(data) = Arc::get_mut(&mut self.data) {
             data.column_width_hints = hints;
-            data.layout_cache = std::sync::OnceLock::new();
+            data.layout_cache = TableMeasurements::default();
         } else {
             let mut owned = (*self.data).clone();
             owned.column_width_hints = hints;
-            owned.layout_cache = std::sync::OnceLock::new();
+            owned.layout_cache = TableMeasurements::default();
             self.data = Arc::new(owned);
         }
         self
@@ -15427,11 +15427,11 @@ impl TableFlowable {
     pub fn with_column_borders(mut self, borders: Vec<Option<TableColumnBorder>>) -> Self {
         if let Some(data) = Arc::get_mut(&mut self.data) {
             data.column_borders = borders;
-            data.layout_cache = std::sync::OnceLock::new();
+            data.layout_cache = TableMeasurements::default();
         } else {
             let mut owned = (*self.data).clone();
             owned.column_borders = borders;
-            owned.layout_cache = std::sync::OnceLock::new();
+            owned.layout_cache = TableMeasurements::default();
             self.data = Arc::new(owned);
         }
         self
@@ -15443,11 +15443,11 @@ impl TableFlowable {
     ) -> Self {
         if let Some(data) = Arc::get_mut(&mut self.data) {
             data.column_group_borders = borders;
-            data.layout_cache = std::sync::OnceLock::new();
+            data.layout_cache = TableMeasurements::default();
         } else {
             let mut owned = (*self.data).clone();
             owned.column_group_borders = borders;
-            owned.layout_cache = std::sync::OnceLock::new();
+            owned.layout_cache = TableMeasurements::default();
             self.data = Arc::new(owned);
         }
         self
@@ -15456,11 +15456,11 @@ impl TableFlowable {
     pub fn with_collapsed_columns(mut self, columns: Vec<bool>) -> Self {
         if let Some(data) = Arc::get_mut(&mut self.data) {
             data.collapsed_columns = columns;
-            data.layout_cache = std::sync::OnceLock::new();
+            data.layout_cache = TableMeasurements::default();
         } else {
             let mut owned = (*self.data).clone();
             owned.collapsed_columns = columns;
-            owned.layout_cache = std::sync::OnceLock::new();
+            owned.layout_cache = TableMeasurements::default();
             self.data = Arc::new(owned);
         }
         self
@@ -15528,7 +15528,7 @@ impl TableFlowable {
 
         if let Some(data) = Arc::get_mut(&mut self.data) {
             data.body_row_meta = meta;
-            data.layout_cache = std::sync::OnceLock::new();
+            data.layout_cache = TableMeasurements::default();
         } else {
             let mut owned = (*self.data).clone();
             owned.body_row_meta = meta;
@@ -15571,18 +15571,20 @@ impl TableFlowable {
     }
 
     fn max_columns(&self) -> usize {
-        let mut max_cols = 0usize;
-        for row in &self.data.header_rows {
-            max_cols = max_cols.max(Self::row_total_columns(row));
-        }
-        for row in &self.data.body_rows {
-            max_cols = max_cols.max(Self::row_total_columns(row));
-        }
-        max_cols = max_cols.max(self.data.column_width_hints.len());
-        max_cols = max_cols.max(self.data.column_borders.len());
-        max_cols = max_cols.max(self.data.column_group_borders.len());
-        max_cols = max_cols.max(self.data.collapsed_columns.len());
-        max_cols.max(1)
+        *self.data.layout_cache.max_columns.get_or_init(|| {
+            self.data
+                .header_rows
+                .iter()
+                .chain(&self.data.body_rows)
+                .map(|row| Self::row_total_columns(row))
+                .max()
+                .unwrap_or(0)
+                .max(self.data.column_width_hints.len())
+                .max(self.data.column_borders.len())
+                .max(self.data.column_group_borders.len())
+                .max(self.data.collapsed_columns.len())
+                .max(1)
+        })
     }
 
     fn column_is_collapsed(&self, index: usize) -> bool {
@@ -16053,7 +16055,7 @@ impl TableFlowable {
         }
         let first_data = Arc::make_mut(&mut first.data);
         first_data.body_rows[start] = heads;
-        first_data.layout_cache = std::sync::OnceLock::new();
+        first_data.layout_cache = TableMeasurements::default();
         second_data.body_rows[start] = tails;
         second.data = Arc::new(second_data);
         // Use the final geometry as the acceptance test, including collapsed
@@ -16356,15 +16358,89 @@ impl TableFlowable {
         (content_height + vertical).max(cell.row_min_height)
     }
 
-    fn compute_draw_row_heights(&self, col_widths: &[Pt], row_gap: Pt) -> Vec<Pt> {
+    fn measure_fragment(
+        &self,
+        width: Pt,
+        columns: usize,
+        row_gap: Pt,
+    ) -> (std::borrow::Cow<'_, [Pt]>, Vec<Pt>) {
+        let widths = || {
+            self.data
+                .compute_column_widths(width, columns, self.table_layout, self.border_collapse)
+        };
+        if matches!(self.border_collapse, BorderCollapseMode::Collapse)
+            && !self.data.has_row_spans()
+        {
+            let key = CollapsedLayoutKey {
+                width,
+                columns,
+                layout: self.table_layout,
+                direction: self.direction,
+                border_width: self.table_border_width,
+                border_styles: self.table_border_styles,
+                border_hidden: self.table_border_hidden,
+                font_size: self.font_size,
+                root_font_size: self.root_font_size,
+            };
+            let cache = self.data.layout_cache.collapsed.get_or_init(|| {
+                Box::new(CollapsedTableLayout {
+                    key,
+                    col_widths: widths(),
+                    body_heights: (0..self.data.body_rows.len())
+                        .map(|_| std::sync::OnceLock::new())
+                        .collect(),
+                })
+            });
+            if cache.key == key {
+                let heights = self.compute_draw_row_heights(
+                    &cache.col_widths,
+                    row_gap,
+                    Some(&cache.body_heights),
+                );
+                return (std::borrow::Cow::Borrowed(&cache.col_widths), heights);
+            }
+        }
+
+        let widths = widths();
+        let heights = self.compute_draw_row_heights(&widths, row_gap, None);
+        (std::borrow::Cow::Owned(widths), heights)
+    }
+
+    fn compute_draw_row_heights(
+        &self,
+        col_widths: &[Pt],
+        row_gap: Pt,
+        body_heights: Option<&[std::sync::OnceLock<Pt>]>,
+    ) -> Vec<Pt> {
         let draw_rows = self.draw_row_count();
         let mut heights = Vec::with_capacity(draw_rows);
+        let body_start = if self.include_header {
+            self.data.header_rows.len()
+        } else {
+            0
+        };
+        let body_end = body_start + self.body_range.len();
         for row_index in 0..draw_rows {
-            let height = self
-                .row_by_draw_index(row_index)
-                .map(|row| self.row_height_for_draw_index(row_index, row, col_widths))
-                .unwrap_or(Pt::ZERO);
+            let measure = || {
+                self.row_by_draw_index(row_index)
+                    .map(|row| self.row_height_for_draw_index(row_index, row, col_widths))
+                    .unwrap_or(Pt::ZERO)
+            };
+            // Only interior body rows keep both neighbors across fragments.
+            // Recompute the joins to repeated headers, footers and outer borders.
+            let height = match body_heights {
+                Some(cache) if row_index > body_start && row_index + 1 < body_end => {
+                    let index = self.body_range.start + (row_index - body_start);
+                    *cache[index].get_or_init(measure)
+                }
+                _ => measure(),
+            };
             heights.push(height);
+        }
+
+        // Cache only natural heights. Minimum height is distributed per fragment.
+        if self.minimum_height <= Pt::ZERO && !self.data.has_row_spans() {
+            return heights;
         }
 
         let total_columns = col_widths.len().max(1);
@@ -16418,16 +16494,7 @@ impl TableFlowable {
                 .map(|row_index| heights[*row_index])
                 .fold(Pt::ZERO, |sum, height| sum + height);
             let gaps = row_gap * (visible_rows.len().saturating_sub(1) as i32);
-            let trailing = if matches!(self.border_collapse, BorderCollapseMode::Collapse) {
-                if self.uses_centered_collapsed_edges() {
-                    let outer = self.collapsed_outer_border_widths(col_widths);
-                    outer.top / 2.0 + outer.bottom / 2.0
-                } else {
-                    self.collapsed_trailing_bottom_width(col_widths)
-                }
-            } else {
-                Pt::ZERO
-            };
+            let trailing = self.collapsed_height_extra(col_widths);
             let current = rows_height + gaps + self.outer_row_spacing(row_gap) + trailing;
             if self.minimum_height > current {
                 let deficit_milli = (self.minimum_height - current).to_milli_i64();
@@ -17322,7 +17389,32 @@ impl TableFlowable {
             && matches!(self.table_layout, TableLayoutMode::Auto)
     }
 
+    fn collapsed_height_extra(&self, col_widths: &[Pt]) -> Pt {
+        if !matches!(self.border_collapse, BorderCollapseMode::Collapse) {
+            return Pt::ZERO;
+        }
+        if !self.uses_centered_collapsed_edges() {
+            return self.collapsed_trailing_bottom_width(col_widths);
+        }
+        // Only the first and last rows can contribute an outer horizontal edge.
+        let rows = self.draw_row_count();
+        let outer = if rows <= 2 {
+            self.collapsed_outer_border_widths(col_widths)
+        } else {
+            self.collapsed_edges_for_rows(col_widths, [0, rows - 1])
+        };
+        outer.top / 2.0 + outer.bottom / 2.0
+    }
+
     fn collapsed_outer_border_widths(&self, col_widths: &[Pt]) -> ResolvedEdges {
+        self.collapsed_edges_for_rows(col_widths, 0..self.draw_row_count())
+    }
+
+    fn collapsed_edges_for_rows(
+        &self,
+        col_widths: &[Pt],
+        rows: impl IntoIterator<Item = usize>,
+    ) -> ResolvedEdges {
         if !matches!(self.border_collapse, BorderCollapseMode::Collapse) {
             return ResolvedEdges {
                 top: Pt::ZERO,
@@ -17339,7 +17431,7 @@ impl TableFlowable {
             bottom: Pt::ZERO,
             left: Pt::ZERO,
         };
-        for row_index in 0..draw_rows {
+        for row_index in rows {
             let Some(row) = self.row_by_draw_index(row_index) else {
                 continue;
             };
@@ -17349,7 +17441,12 @@ impl TableFlowable {
             let mut cursor_col = 0usize;
             for cell in row {
                 let col_span = Self::cell_span_for_start(cell, cursor_col, total_columns);
-                if cell.rowspan_placeholder {
+                if cell.rowspan_placeholder
+                    || (row_index > 0
+                        && row_index + 1 < draw_rows
+                        && cursor_col > 0
+                        && cursor_col.saturating_add(col_span) < total_columns)
+                {
                     cursor_col = cursor_col.saturating_add(col_span);
                     continue;
                 }
@@ -18419,25 +18516,13 @@ impl Flowable for TableFlowable {
                     - cache.body_prefix[self.footer_range.start];
             }
         } else {
-            let col_widths = self.data.compute_column_widths(
-                layout_cols_width,
-                columns,
-                self.table_layout,
-                self.border_collapse,
-            );
-            let row_heights = self.compute_draw_row_heights(&col_widths, row_gap);
+            let (col_widths, row_heights) =
+                self.measure_fragment(layout_cols_width, columns, row_gap);
             height += row_heights
                 .iter()
                 .copied()
                 .fold(Pt::ZERO, |sum, row_height| sum + row_height);
-            if matches!(self.border_collapse, BorderCollapseMode::Collapse) {
-                if self.uses_centered_collapsed_edges() {
-                    let outer = self.collapsed_outer_border_widths(&col_widths);
-                    height += outer.top / 2.0 + outer.bottom / 2.0;
-                } else {
-                    height += self.collapsed_trailing_bottom_width(&col_widths);
-                }
-            }
+            height += self.collapsed_height_extra(&col_widths);
         }
         if visible_row_count > 1 {
             height += row_gap * ((visible_row_count - 1) as i32);
@@ -18576,13 +18661,8 @@ impl Flowable for TableFlowable {
                 Pt::ZERO,
             )
         } else {
-            let col_widths = self.data.compute_column_widths(
-                layout_cols_width,
-                columns,
-                self.table_layout,
-                self.border_collapse,
-            );
-            let row_heights = self.compute_draw_row_heights(&col_widths, row_gap);
+            let (col_widths, row_heights) =
+                self.measure_fragment(layout_cols_width, columns, row_gap);
             let header_len = if self.include_header {
                 self.data.header_rows.len()
             } else {
@@ -18602,16 +18682,7 @@ impl Flowable for TableFlowable {
                 .copied()
                 .chain(row_heights[body_end..body_end + footer_len].iter().copied())
                 .fold(Pt::ZERO, |sum, height| sum + height);
-            let collapsed_extra = if matches!(self.border_collapse, BorderCollapseMode::Collapse) {
-                if self.uses_centered_collapsed_edges() {
-                    let outer = self.collapsed_outer_border_widths(&col_widths);
-                    outer.top / 2.0 + outer.bottom / 2.0
-                } else {
-                    self.collapsed_trailing_bottom_width(&col_widths)
-                }
-            } else {
-                Pt::ZERO
-            };
+            let collapsed_extra = self.collapsed_height_extra(&col_widths);
             (
                 fixed_height,
                 row_heights[header_len..body_end].to_vec(),
@@ -18844,20 +18915,14 @@ impl Flowable for TableFlowable {
             self.data
                 .cache_for_width(layout_cols_width, columns, self.table_layout)
         };
-        let col_widths = if let Some(cache) = cache {
-            std::borrow::Cow::Borrowed(cache.col_widths.as_slice())
+        let (col_widths, computed_row_heights) = if let Some(cache) = cache {
+            (
+                std::borrow::Cow::Borrowed(cache.col_widths.as_slice()),
+                None,
+            )
         } else {
-            std::borrow::Cow::Owned(self.data.compute_column_widths(
-                layout_cols_width,
-                columns,
-                self.table_layout,
-                self.border_collapse,
-            ))
-        };
-        let computed_row_heights = if cache.is_none() {
-            Some(self.compute_draw_row_heights(col_widths.as_ref(), row_gap))
-        } else {
-            None
+            let (widths, heights) = self.measure_fragment(layout_cols_width, columns, row_gap);
+            (widths, Some(heights))
         };
         let centered_outer = if self.uses_centered_collapsed_edges() {
             self.collapsed_outer_border_widths(col_widths.as_ref())
@@ -19292,16 +19357,18 @@ struct TableFlowableData {
     column_group_borders: Vec<Option<TableColumnGroupBorder>>,
     collapsed_columns: Vec<bool>,
     fragment_column_widths: Option<(Pt, Pt, Vec<Pt>)>,
-    layout_cache: std::sync::OnceLock<TableLayoutCache>,
+    layout_cache: TableMeasurements,
 }
 
 impl TableFlowableData {
     fn has_row_spans(&self) -> bool {
-        self.header_rows
-            .iter()
-            .chain(self.body_rows.iter())
-            .flatten()
-            .any(|cell| cell.row_span() > 1 || cell.rowspan_placeholder)
+        *self.layout_cache.has_row_spans.get_or_init(|| {
+            self.header_rows
+                .iter()
+                .chain(self.body_rows.iter())
+                .flatten()
+                .any(|cell| cell.row_span() > 1 || cell.rowspan_placeholder)
+        })
     }
 
     fn column_is_collapsed(&self, index: usize) -> bool {
@@ -19413,21 +19480,14 @@ impl TableFlowableData {
         columns: usize,
         table_layout: TableLayoutMode,
     ) -> Option<&TableLayoutCache> {
-        let key = avail_width.to_milli_i64();
-        if let Some(existing) = self.layout_cache.get() {
-            if existing.avail_width_milli == key
-                && existing.col_widths.len() == columns
-                && existing.table_layout == table_layout
-            {
-                return Some(existing);
-            }
-            // Unexpected: width changed. Prefer correctness over caching.
-            return None;
-        }
-        Some(
-            self.layout_cache
-                .get_or_init(|| TableLayoutCache::new(self, avail_width, columns, table_layout)),
-        )
+        let cache = self
+            .layout_cache
+            .separate
+            .get_or_init(|| TableLayoutCache::new(self, avail_width, columns, table_layout));
+        (cache.avail_width_milli == avail_width.to_milli_i64()
+            && cache.col_widths.len() == columns
+            && cache.table_layout == table_layout)
+            .then_some(cache)
     }
 
     fn compute_column_widths(
@@ -20077,9 +20137,39 @@ impl Clone for TableFlowableData {
             column_group_borders: self.column_group_borders.clone(),
             collapsed_columns: self.collapsed_columns.clone(),
             fragment_column_widths: self.fragment_column_widths.clone(),
-            layout_cache: std::sync::OnceLock::new(),
+            layout_cache: TableMeasurements::default(),
         }
     }
+}
+
+// Cleared as a unit whenever table data changes. Fragments share the grid
+// metadata and at most one layout per border mode, even across page sizes.
+#[derive(Debug, Default)]
+struct TableMeasurements {
+    max_columns: std::sync::OnceLock<usize>,
+    has_row_spans: std::sync::OnceLock<bool>,
+    separate: std::sync::OnceLock<TableLayoutCache>,
+    collapsed: std::sync::OnceLock<Box<CollapsedTableLayout>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CollapsedLayoutKey {
+    width: Pt,
+    columns: usize,
+    layout: TableLayoutMode,
+    direction: DirectionMode,
+    border_width: EdgeSizes,
+    border_styles: ResolvedEdgeStyles,
+    border_hidden: ResolvedEdgeHidden,
+    font_size: Pt,
+    root_font_size: Pt,
+}
+
+#[derive(Debug)]
+struct CollapsedTableLayout {
+    key: CollapsedLayoutKey,
+    col_widths: Vec<Pt>,
+    body_heights: Vec<std::sync::OnceLock<Pt>>,
 }
 
 #[derive(Debug)]
@@ -43858,6 +43948,159 @@ impl Flowable for RelativePositionedFlowable {
         let mut snapped = self.clone();
         snapped.child = self.child.with_grid_item_block_paint_snap();
         Box::new(snapped)
+    }
+}
+
+#[cfg(test)]
+mod collapsed_table_measurement_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone)]
+    struct CountWraps(Arc<AtomicUsize>);
+
+    impl Flowable for CountWraps {
+        fn wrap(&self, width: Pt, _height: Pt) -> Size {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Size {
+                width,
+                height: Pt::from_f32(10.0),
+            }
+        }
+
+        fn intrinsic_width(&self) -> Option<Pt> {
+            Some(Pt::from_f32(30.0))
+        }
+
+        fn split(&self, _width: Pt, _height: Pt) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
+            None
+        }
+
+        fn draw(&self, _canvas: &mut Canvas, _x: Pt, _y: Pt, _width: Pt, _height: Pt) {}
+    }
+
+    fn row(counter: &Arc<AtomicUsize>, top: f32, bottom: f32) -> Vec<TableCell> {
+        let widths = EdgeSizes {
+            top: LengthSpec::Absolute(Pt::from_f32(top)),
+            bottom: LengthSpec::Absolute(Pt::from_f32(bottom)),
+            ..EdgeSizes::zero()
+        };
+        vec![
+            TableCell::new(
+                String::new(),
+                TextStyle::default(),
+                TextAlign::Left,
+                VerticalAlign::Top,
+                EdgeSizes::zero(),
+                None,
+                BorderSpec {
+                    widths,
+                    color: Color::BLACK,
+                },
+                &[],
+                None,
+                None,
+                1,
+                Pt::from_f32(12.0),
+                None,
+                false,
+                false,
+            )
+            .with_content(Box::new(CountWraps(counter.clone()))),
+        ]
+    }
+
+    #[test]
+    fn split_reuses_interior_rows_and_remeasures_changed_joins() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let mut rows = vec![row(&counter, 2.0, 2.0); 40];
+        rows.push(row(&counter, 10.0, 2.0));
+        let table = TableFlowable::new(rows)
+            .with_header(vec![row(&counter, 2.0, 8.0)])
+            .repeat_header(true)
+            .with_footer_row_count(1)
+            .repeat_footer(true)
+            .with_border_collapse(BorderCollapseMode::Collapse);
+        let width = Pt::from_f32(200.0);
+        let page = Pt::from_f32(200.0);
+        table.wrap(width, page);
+        let (head, tail) = table.split(width, page).unwrap();
+        counter.store(0, Ordering::Relaxed);
+        head.wrap(width, page);
+        tail.wrap(width, page);
+        // Each fragment needs only its header, footer and two body edges.
+        assert_eq!(counter.load(Ordering::Relaxed), 8);
+
+        let mut middle = table.clone();
+        middle.body_range = 10..20;
+        let (widths, heights) = middle.measure_fragment(width, 1, Pt::ZERO);
+        let expected = middle.compute_draw_row_heights(&widths, Pt::ZERO, None);
+        assert_eq!(heights, expected);
+        // Both joins are wider than an ordinary body-to-body border.
+        assert!(heights[1] > heights[2]);
+        assert!(heights[10] > heights[9]);
+        let stretched = middle.with_minimum_height(Pt::from_f32(320.0));
+        let (widths, heights) = stretched.measure_fragment(width, 1, Pt::ZERO);
+        assert_eq!(
+            heights,
+            stretched.compute_draw_row_heights(&widths, Pt::ZERO, None)
+        );
+        assert_ne!(heights, expected);
+    }
+
+    #[test]
+    fn changing_the_grid_invalidates_cached_measurements() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let body = row(&counter, 2.0, 2.0);
+        let table = TableFlowable::new(vec![body.clone(); 5])
+            .with_border_collapse(BorderCollapseMode::Collapse);
+        let width = Pt::from_f32(200.0);
+        table.wrap(width, huge_pt());
+        assert!(table.data.layout_cache.collapsed.get().is_some());
+        assert_eq!(table.max_columns(), 1);
+        assert!(!table.data.has_row_spans());
+
+        let mut header = body.clone();
+        header.push(body[0].clone().with_row_span(2));
+        let updated = table.with_header(vec![header]);
+        assert_eq!(updated.max_columns(), 2);
+        assert!(updated.data.has_row_spans());
+        assert!(updated.data.layout_cache.collapsed.get().is_none());
+    }
+
+    #[test]
+    fn incompatible_geometry_and_row_spans_do_not_reuse_heights() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let rows = vec![row(&counter, 1.0, 1.0); 6];
+        let table =
+            TableFlowable::new(rows.clone()).with_border_collapse(BorderCollapseMode::Collapse);
+        let width = Pt::from_f32(200.0);
+        table.wrap(width, huge_pt());
+        let check_fresh = |table: &TableFlowable, width| {
+            counter.store(0, Ordering::Relaxed);
+            let (widths, heights) = table.measure_fragment(width, 1, Pt::ZERO);
+            assert!(counter.load(Ordering::Relaxed) >= 6);
+            assert_eq!(
+                heights,
+                table.compute_draw_row_heights(&widths, Pt::ZERO, None)
+            );
+        };
+        check_fresh(&table, width / 2.0);
+        check_fresh(
+            &table.clone().with_table_layout(TableLayoutMode::Fixed),
+            width,
+        );
+        check_fresh(
+            &table.with_table_hidden_borders(false, false, false, true),
+            width,
+        );
+
+        let mut spanned = rows;
+        spanned[1][0] = spanned[1][0].clone().with_row_span(2);
+        spanned[2][0] = spanned[1][0].as_rowspan_placeholder();
+        let table = TableFlowable::new(spanned).with_border_collapse(BorderCollapseMode::Collapse);
+        table.wrap(width, huge_pt());
+        assert!(table.data.layout_cache.collapsed.get().is_none());
     }
 }
 
