@@ -54,6 +54,19 @@ For direct file output, use `engine.render_to_file(html, css, "receipt.pdf")?`.
 Pass the stylesheet as a string. The engine does not execute JavaScript
 or fetch external stylesheets.
 
+## Embed PNG logos and scans
+
+For documents with PNGs, replace the builder line in the example with
+`let engine = FullBleed::builder().reuse_png_streams(true).build()?;`.
+Use the same HTML and CSS. Fullbleed can copy a validated PNG's compressed
+image data directly into the PDF, saving a compression pass.
+
+This option covers uncropped, non-interlaced 8-bit RGB and 1-, 2-, 4- or
+8-bit grayscale and palette images. Palette transparency becomes a separate
+mask when needed. RGB and grayscale color keys, images with an alpha channel,
+16-bit samples and interlaced PNGs use the regular decoder. The option is off
+by default. Compare file sizes on your own images before enabling it.
+
 ## Next steps
 
 - [Register a font and render PNG previews](https://docs.fullbleed.dev/getting-started/rust/#register-fonts-and-create-previews).

@@ -3160,7 +3160,14 @@ fn image_stream_to_data_uri(doc: &LoDocument, stream: &LoStream) -> Option<Strin
     None
 }
 
-fn raw_image_data_to_png_uri(doc: &LoDocument, stream: &LoStream, plain: &[u8]) -> Option<String> {
+// Each PDF image scanline starts on a byte boundary. Decode image and
+// soft-mask samples with the same packing rules, discarding row padding.
+fn decode_image_samples<const N: usize>(
+    doc: &LoDocument,
+    stream: &LoStream,
+    plain: &[u8],
+    pixel: impl Fn(u8, u8, u8) -> [u8; N],
+) -> Option<(u32, u32, Vec<u8>)> {
     let width = stream
         .dict
         .get(b"Width")
@@ -3188,61 +3195,51 @@ fn raw_image_data_to_png_uri(doc: &LoDocument, stream: &LoStream, plain: &[u8]) 
         Ok(obj) => parse_raster_color_space(doc, obj)?,
         Err(_) => RasterColorSpace::Direct(RasterDirectColor::Gray),
     };
-    let pixels = (width as usize).saturating_mul(height as usize);
-    let expected = match &color_space {
-        RasterColorSpace::Direct(mode) => {
-            let bits = pixels
-                .saturating_mul(mode.channels())
-                .saturating_mul(bpc as usize);
-            bits.div_ceil(8)
-        }
-        RasterColorSpace::Indexed { .. } => {
-            let bits = pixels.saturating_mul(bpc as usize);
-            bits.div_ceil(8)
-        }
-        RasterColorSpace::Separation { .. } => {
-            let bits = pixels.saturating_mul(bpc as usize);
-            bits.div_ceil(8)
-        }
+    let channels = match &color_space {
+        RasterColorSpace::Direct(mode) => mode.channels(),
+        RasterColorSpace::Indexed { .. } | RasterColorSpace::Separation { .. } => 1,
     };
-    if plain.len() < expected {
+    let row_bytes = (width as usize)
+        .checked_mul(channels)?
+        .checked_mul(usize::from(bpc))?
+        .div_ceil(8);
+    if row_bytes == 0 || height == 0 {
         return None;
     }
-
-    let mut rgba = vec![0u8; (width as usize) * (height as usize) * 4];
-    let mut bit_cursor = 0usize;
-    let mut dst = 0usize;
-    while dst + 4 <= rgba.len() {
-        let (r, g, b) = match &color_space {
-            RasterColorSpace::Direct(mode) => {
-                let channels = mode.channels();
-                let mut samples = [0u8; 4];
-                for sample in samples.iter_mut().take(channels) {
-                    *sample = read_packed_sample(plain, &mut bit_cursor, bpc)?;
+    let rows = plain.get(..row_bytes.checked_mul(height as usize)?)?;
+    let mut output = Vec::with_capacity(crate::image_native::image_buffer_len(width, height, N)?);
+    for row in rows.chunks_exact(row_bytes) {
+        let mut cursor = 0;
+        for _ in 0..width {
+            let (r, g, b) = match &color_space {
+                RasterColorSpace::Direct(mode) => {
+                    let mut samples = [0u8; 4];
+                    for sample in &mut samples[..channels] {
+                        *sample = read_packed_sample(row, &mut cursor, bpc)?;
+                    }
+                    mode.rgb_from_bytes(&samples[..channels])?
                 }
-                let rgb = mode.rgb_from_bytes(&samples[..channels])?;
-                rgb
-            }
-            RasterColorSpace::Indexed { base, lookup } => {
-                let idx = read_packed_sample(plain, &mut bit_cursor, bpc)? as usize;
-                let channels = base.channels();
-                let offset = idx.saturating_mul(channels);
-                if offset + channels > lookup.len() {
-                    return None;
+                RasterColorSpace::Indexed { base, lookup } => {
+                    // Palette indices are integers, not intensities scaled to 255.
+                    let index = usize::from(read_bits(row, &mut cursor, bpc)?);
+                    let n = base.channels();
+                    let start = index * n;
+                    base.rgb_from_bytes(lookup.get(start..start + n)?)?
                 }
-                base.rgb_from_bytes(&lookup[offset..(offset + channels)])?
-            }
-            RasterColorSpace::Separation { lookup_rgb } => {
-                let idx = read_packed_sample(plain, &mut bit_cursor, bpc)? as usize;
-                *lookup_rgb.get(idx)?
-            }
-        };
-        rgba[dst] = r;
-        rgba[dst + 1] = g;
-        rgba[dst + 2] = b;
-        rgba[dst + 3] = 255;
-        dst += 4;
+                RasterColorSpace::Separation { lookup_rgb } => {
+                    let value = read_packed_sample(row, &mut cursor, bpc)?;
+                    *lookup_rgb.get(usize::from(value))?
+                }
+            };
+            output.extend_from_slice(&pixel(r, g, b));
+        }
     }
+    Some((width, height, output))
+}
+
+fn raw_image_data_to_png_uri(doc: &LoDocument, stream: &LoStream, plain: &[u8]) -> Option<String> {
+    let (width, height, mut rgba) =
+        decode_image_samples(doc, stream, plain, |r, g, b| [r, g, b, 255])?;
 
     if let Ok(smask_obj) = stream.dict.get(b"SMask") {
         if let Some(alpha) = decode_soft_mask_alpha(doc, smask_obj, width, height) {
@@ -3266,92 +3263,10 @@ fn decode_soft_mask_alpha(
     target_height: u32,
 ) -> Option<Vec<u8>> {
     let smask = resolve_object(doc, smask_obj).ok()?.as_stream().ok()?;
-    let width = smask
-        .dict
-        .get(b"Width")
-        .ok()
-        .and_then(|o| o.as_i64().ok())
-        .and_then(|v| u32::try_from(v).ok())?;
-    let height = smask
-        .dict
-        .get(b"Height")
-        .ok()
-        .and_then(|o| o.as_i64().ok())
-        .and_then(|v| u32::try_from(v).ok())?;
-    let bpc = smask
-        .dict
-        .get(b"BitsPerComponent")
-        .ok()
-        .and_then(obj_to_f32)
-        .map(|v| v.round() as u8)
-        .unwrap_or(8u8);
-    if bpc == 0 || bpc > 8 {
-        return None;
-    }
-    let color_space = match smask.dict.get(b"ColorSpace") {
-        Ok(obj) => parse_raster_color_space(doc, obj)?,
-        Err(_) => RasterColorSpace::Direct(RasterDirectColor::Gray),
-    };
     let plain = smask.get_plain_content().ok()?;
-    let pixels = (width as usize).saturating_mul(height as usize);
-    let expected = match &color_space {
-        RasterColorSpace::Direct(mode) => {
-            let bits = pixels
-                .saturating_mul(mode.channels())
-                .saturating_mul(bpc as usize);
-            bits.div_ceil(8)
-        }
-        RasterColorSpace::Indexed { .. } | RasterColorSpace::Separation { .. } => {
-            let bits = pixels.saturating_mul(bpc as usize);
-            bits.div_ceil(8)
-        }
-    };
-    if plain.len() < expected {
-        return None;
-    }
-
-    let mut alpha = vec![255u8; pixels];
-    let mut bit_cursor = 0usize;
-    for px in alpha.iter_mut().take(pixels) {
-        *px = match &color_space {
-            RasterColorSpace::Direct(mode) => {
-                let channels = mode.channels();
-                let mut samples = [0u8; 4];
-                for sample in samples.iter_mut().take(channels) {
-                    *sample = read_packed_sample(&plain, &mut bit_cursor, bpc)?;
-                }
-                match mode {
-                    RasterDirectColor::Gray => samples[0],
-                    RasterDirectColor::Rgb => {
-                        let s = samples[0] as u16 + samples[1] as u16 + samples[2] as u16;
-                        (s / 3) as u8
-                    }
-                    RasterDirectColor::Cmyk => {
-                        let (r, g, b) = mode.rgb_from_bytes(&samples[..channels])?;
-                        let s = r as u16 + g as u16 + b as u16;
-                        (s / 3) as u8
-                    }
-                }
-            }
-            RasterColorSpace::Indexed { base, lookup } => {
-                let idx = read_packed_sample(&plain, &mut bit_cursor, bpc)? as usize;
-                let channels = base.channels();
-                let offset = idx.saturating_mul(channels);
-                if offset + channels > lookup.len() {
-                    return None;
-                }
-                let (r, g, b) = base.rgb_from_bytes(&lookup[offset..(offset + channels)])?;
-                let s = r as u16 + g as u16 + b as u16;
-                (s / 3) as u8
-            }
-            RasterColorSpace::Separation { lookup_rgb } => {
-                let idx = read_packed_sample(&plain, &mut bit_cursor, bpc)? as usize;
-                let (r, g, b) = *lookup_rgb.get(idx)?;
-                let s = r as u16 + g as u16 + b as u16;
-                (s / 3) as u8
-            }
-        };
-    }
+    let (width, height, alpha) = decode_image_samples(doc, smask, &plain, |r, g, b| {
+        [((u16::from(r) + u16::from(g) + u16::from(b)) / 3) as u8]
+    })?;
 
     if width == target_width && height == target_height {
         return Some(alpha);
@@ -4238,6 +4153,49 @@ mod tests {
             span >= 30,
             "expected multiline vertical span from T* advance, got {span}"
         );
+    }
+
+    #[test]
+    fn packed_image_and_mask_use_raw_indices_and_skip_row_padding() {
+        let mut doc = LoDocument::with_version("1.7");
+        let lookup = doc.add_object(LoStream::new(
+            LoDictionary::new(),
+            vec![200, 0, 0, 0, 100, 0, 0, 0, 50],
+        ));
+        let mask = doc.add_object(LoStream::new(
+            dictionary! {
+                "Width" => 3, "Height" => 2,
+                "BitsPerComponent" => 4, "ColorSpace" => "DeviceGray",
+            },
+            vec![0x12, 0x3f, 0x45, 0x6f],
+        ));
+        let stream = LoStream::new(
+            dictionary! {
+                "Width" => 3, "Height" => 2, "BitsPerComponent" => 2,
+                "ColorSpace" => vec![
+                    LoObject::Name(b"Indexed".to_vec()),
+                    LoObject::Name(b"DeviceRGB".to_vec()),
+                    2.into(),
+                    lookup.into(),
+                ],
+                "SMask" => mask,
+            },
+            vec![0x1b, 0x93], // 0 1 2 [pad] / 2 1 0 [pad]
+        );
+        let uri = image_stream_to_data_uri(&doc, &stream).expect("indexed PNG");
+        let png = crate::base64::decode_standard(uri.split_once(',').unwrap().1).unwrap();
+        let rgba = crate::image_native::load_from_memory(&png)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(
+            rgba.as_bytes(),
+            &[
+                200, 0, 0, 17, 0, 100, 0, 34, 0, 0, 50, 51, 0, 0, 50, 68, 0, 100, 0, 85, 200, 0, 0,
+                102
+            ]
+        );
+        assert!(raw_image_data_to_png_uri(&doc, &stream, &[0x1b]).is_none());
+        assert!(raw_image_data_to_png_uri(&doc, &stream, &[0x1b, 0xf3]).is_none());
     }
 
     #[test]

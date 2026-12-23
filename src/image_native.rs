@@ -294,7 +294,7 @@ pub(crate) fn load_from_memory_with_format(
     }
 }
 
-fn image_buffer_len(width: u32, height: u32, channels: usize) -> Option<usize> {
+pub(crate) fn image_buffer_len(width: u32, height: u32, channels: usize) -> Option<usize> {
     let length = usize::try_from(width)
         .ok()?
         .checked_mul(usize::try_from(height).ok()?)?
@@ -425,19 +425,28 @@ struct PngAuxiliary {
     transparent_rgb: Option<[u16; 3]>,
 }
 
+pub(crate) enum PngStreamColor {
+    Gray,
+    Rgb,
+    Indexed(Vec<[u8; 3]>),
+}
+
 pub(crate) enum PngOutput {
     Pixels(DecodedImage),
-    RgbStream {
+    Stream {
         width: u32,
         height: u32,
+        bit_depth: u8,
+        color: PngStreamColor,
         compressed: Vec<u8>,
+        alpha: Option<Vec<u8>>,
     },
 }
 
 fn decode_png(data: &[u8]) -> Result<DecodedImage, ImageError> {
     match decode_png_with_options(data, false)? {
         PngOutput::Pixels(image) => Ok(image),
-        PngOutput::RgbStream { .. } => unreachable!("stream reuse disabled"),
+        PngOutput::Stream { .. } => unreachable!("stream reuse disabled"),
     }
 }
 
@@ -620,26 +629,26 @@ pub(crate) fn decode_png_with_options(
         ));
     }
 
-    // PNG's IDAT stream is already a Flate stream with a filter byte on
-    // each row. For plain RGB all sample values are valid. Keep checking
-    // the row framing before handing the stream to PDF predictor 15.
-    if reuse_stream
-        && header.color_type == 2
-        && header.bit_depth == 8
-        && header.interlace == 0
-        && auxiliary.transparent_rgb.is_none()
-    {
-        let stride = png_row_bytes(header, header.width)? + 1;
-        for (row, bytes) in filtered.chunks_exact(stride).enumerate() {
-            if bytes[0] > 4 {
-                return Err(ImageError::new(row * stride, "invalid PNG row filter"));
-            }
+    // PDF predictor 15 uses the same row layout, including packed samples.
+    // Keep color keys, interleaved alpha and 16-bit scaling on the pixel path.
+    if reuse_stream && header.interlace == 0 && header.bit_depth <= 8 {
+        let color = match header.color_type {
+            0 if auxiliary.transparent_gray.is_none() => Some(PngStreamColor::Gray),
+            2 if auxiliary.transparent_rgb.is_none() => Some(PngStreamColor::Rgb),
+            3 => auxiliary.palette.take().map(PngStreamColor::Indexed),
+            _ => None,
+        };
+        if let Some(color) = color {
+            let alpha = validate_png_stream(header, &filtered, &color, &auxiliary.palette_alpha)?;
+            return Ok(PngOutput::Stream {
+                width: header.width,
+                height: header.height,
+                bit_depth: header.bit_depth,
+                color,
+                compressed,
+                alpha,
+            });
         }
-        return Ok(PngOutput::RgbStream {
-            width: header.width,
-            height: header.height,
-            compressed,
-        });
     }
 
     let mut rgba = vec![0u8; image_buffer_len(header.width, header.height, 4).unwrap()];
@@ -648,7 +657,6 @@ pub(crate) fn decode_png_with_options(
             &filtered,
             header,
             header.width,
-            header.height,
             (0, 0, 1, 1),
             &auxiliary,
             &mut rgba,
@@ -669,7 +677,6 @@ pub(crate) fn decode_png_with_options(
                 &filtered[source_offset..pass_end],
                 header,
                 pass_width,
-                pass_height,
                 (start_x, start_y, step_x, step_y),
                 &auxiliary,
                 &mut rgba,
@@ -744,45 +751,102 @@ fn png_row_bytes(header: PngHeader, width: u32) -> Result<usize, ImageError> {
         .ok_or_else(|| ImageError::new(0, "PNG scanline length overflow"))
 }
 
-#[allow(clippy::too_many_arguments)]
+fn validate_png_stream(
+    header: PngHeader,
+    filtered: &[u8],
+    color: &PngStreamColor,
+    palette_alpha: &[u8],
+) -> Result<Option<Vec<u8>>, ImageError> {
+    if let PngStreamColor::Indexed(palette) = color {
+        // A short PLTE makes some bit patterns invalid. A tRNS table may
+        // require a separate soft mask. Both need the actual *unfiltered*
+        // indices, excluding any padding bits in the last byte of each row.
+        let has_alpha = palette_alpha.iter().any(|&a| a != 255);
+        if palette.len() < (1usize << header.bit_depth) || has_alpha {
+            let mut alpha = has_alpha.then(|| {
+                // The header already passed the larger RGBA allocation limit.
+                Vec::with_capacity(image_buffer_len(header.width, header.height, 1).unwrap())
+            });
+            let mut used_alpha = false;
+            for_each_png_row(filtered, header, header.width, |_, row, offset| {
+                for x in 0..header.width as usize {
+                    let index = usize::from(png_sample(row, x, header.bit_depth, offset)?);
+                    if index >= palette.len() {
+                        return Err(ImageError::new(offset, "PNG palette index is out of range"));
+                    }
+                    if let Some(mask) = &mut alpha {
+                        let value = palette_alpha.get(index).copied().unwrap_or(255);
+                        used_alpha |= value != 255;
+                        mask.push(value);
+                    }
+                }
+                Ok(())
+            })?;
+            return Ok(alpha.filter(|_| used_alpha));
+        }
+    }
+
+    // All possible samples are valid. Only the row filter needs checking.
+    let stride = png_row_bytes(header, header.width)? + 1;
+    for (row, bytes) in filtered.chunks_exact(stride).enumerate() {
+        if bytes[0] > 4 {
+            return Err(ImageError::new(row * stride, "invalid PNG row filter"));
+        }
+    }
+    Ok(None)
+}
+
 fn decode_png_pass(
     filtered: &[u8],
     header: PngHeader,
     pass_width: u32,
-    pass_height: u32,
     placement: (u32, u32, u32, u32),
     auxiliary: &PngAuxiliary,
     rgba: &mut [u8],
+) -> Result<(), ImageError> {
+    let (start_x, start_y, step_x, step_y) = placement;
+    for_each_png_row(
+        filtered,
+        header,
+        pass_width,
+        |pass_y, row, source_offset| {
+            for pass_x in 0..pass_width {
+                let pixel = png_pixel(row, pass_x, header, auxiliary, source_offset)?;
+                let x = start_x + pass_x * step_x;
+                let y = start_y + pass_y * step_y;
+                let destination = pixel_offset(header.width, x, y, 4).ok_or_else(|| {
+                    ImageError::new(source_offset, "Adam7 pixel is out of bounds")
+                })?;
+                rgba[destination..destination + 4].copy_from_slice(&pixel);
+            }
+            Ok(())
+        },
+    )
+}
+
+// Callers slice each pass to its validated filtered length before visiting.
+fn for_each_png_row(
+    filtered: &[u8],
+    header: PngHeader,
+    pass_width: u32,
+    mut visit: impl FnMut(u32, &[u8], usize) -> Result<(), ImageError>,
 ) -> Result<(), ImageError> {
     let row_bytes = png_row_bytes(header, pass_width)?;
     let bytes_per_pixel = ((header.channels() * usize::from(header.bit_depth)).div_ceil(8)).max(1);
     let mut previous = vec![0u8; row_bytes];
     let mut current = vec![0u8; row_bytes];
-    let mut source_offset = 0usize;
-    let (start_x, start_y, step_x, step_y) = placement;
-
-    for pass_y in 0..pass_height {
-        let filter = filtered[source_offset];
-        source_offset += 1;
-        let row_end = source_offset + row_bytes;
+    for (y, bytes) in filtered.chunks_exact(row_bytes + 1).enumerate() {
+        let offset = y * (row_bytes + 1);
         unfilter_png_row(
-            filter,
-            &filtered[source_offset..row_end],
+            bytes[0],
+            &bytes[1..],
             &previous,
             bytes_per_pixel,
             &mut current,
-            source_offset - 1,
+            offset,
         )?;
-        for pass_x in 0..pass_width {
-            let pixel = png_pixel(&current, pass_x, header, auxiliary, source_offset)?;
-            let x = start_x + pass_x * step_x;
-            let y = start_y + pass_y * step_y;
-            let destination = pixel_offset(header.width, x, y, 4)
-                .ok_or_else(|| ImageError::new(source_offset, "Adam7 pixel is out of bounds"))?;
-            rgba[destination..destination + 4].copy_from_slice(&pixel);
-        }
+        visit(y as u32, &current, offset + 1)?;
         std::mem::swap(&mut current, &mut previous);
-        source_offset = row_end;
     }
     Ok(())
 }
@@ -1719,14 +1783,14 @@ mod tests {
     }
 
     #[test]
-    fn png_stream_reuse_validates_idat_and_keeps_transparency_on_the_pixel_path() {
+    fn png_stream_reuse_validates_idat_and_falls_back_for_color_keys_and_alpha_channels() {
         let filtered = [0, 10, 20, 30];
         let rgb = make_png(1, 1, 8, 2, 0, None, None, &filtered);
         assert!(matches!(
             decode_png_with_options(&rgb, false),
             Ok(PngOutput::Pixels(_))
         ));
-        let PngOutput::RgbStream { compressed, .. } = decode_png_with_options(&rgb, true).unwrap()
+        let PngOutput::Stream { compressed, .. } = decode_png_with_options(&rgb, true).unwrap()
         else {
             panic!("opaque RGB image should reuse IDAT");
         };
@@ -1740,7 +1804,10 @@ mod tests {
             make_png(1, 1, 8, 6, 0, None, None, &[0, 10, 20, 30, 90]),
             make_png(1, 1, 8, 2, 1, None, None, &filtered),
             make_png(1, 1, 16, 2, 0, None, None, &[0, 0, 10, 0, 20, 0, 30]),
-            make_png(1, 1, 8, 3, 0, Some(&[10, 20, 30]), None, &[0, 0]),
+            make_png(1, 1, 8, 4, 0, None, None, &[0, 31, 127]),
+            make_png(1, 1, 4, 0, 0, None, Some(&[0, 7]), &[0, 0x70]),
+            make_png(1, 1, 16, 0, 0, None, None, &[0, 1, 2]),
+            make_png(1, 1, 8, 3, 1, Some(&[10, 20, 30]), None, &[0, 0]),
         ] {
             assert!(matches!(
                 decode_png_with_options(&png, true),
@@ -1754,6 +1821,61 @@ mod tests {
         let mut bad_crc = rgb;
         bad_crc[41] ^= 1;
         assert!(decode_png_with_options(&bad_crc, true).is_err());
+    }
+
+    #[test]
+    fn png_stream_reuse_checks_indices_after_unfiltering_and_ignores_padding() {
+        let palette = [11, 12, 13, 21, 22, 23, 31, 32, 33];
+        // Three 2-bit pixels and one unused pair of bits per row.
+        // The low two bits are 3, which would be an invalid pixel.
+        let indexed = |filtered: &[u8], alpha: Option<&[u8]>| {
+            make_png(3, 2, 2, 3, 0, Some(&palette), alpha, filtered)
+        };
+        for alpha in [None, Some(&[0, 120][..])] {
+            let valid = indexed(&[0, 0x1b, 2, 0x78], alpha);
+            let Ok(PngOutput::Stream { alpha: mask, .. }) = decode_png_with_options(&valid, true)
+            else {
+                panic!("valid packed indices should reuse IDAT");
+            };
+            assert_eq!(mask, alpha.map(|_| vec![0, 120, 255, 255, 120, 0]));
+
+            // Up reconstructs index 3 from two in-range input bytes.
+            let invalid = indexed(&[0, 0x80, 2, 0x40], alpha);
+            let error = decode_png_with_options(&invalid, false).err().unwrap();
+            assert_eq!(
+                error,
+                ImageError::new(3, "PNG palette index is out of range")
+            );
+            assert_eq!(decode_png_with_options(&invalid, true).err(), Some(error));
+        }
+        let opaque = indexed(&[0, 0xaa, 0, 0xaa], Some(&[0, 120]));
+        assert!(matches!(
+            decode_png_with_options(&opaque, true),
+            Ok(PngOutput::Stream { alpha: None, .. })
+        ));
+    }
+
+    #[test]
+    fn png_stream_reuse_preserves_sample_width_and_validates_every_row() {
+        for depth in [1, 2, 4, 8] {
+            let palette = vec![11; 3 << depth];
+            for (kind, colors) in [(0, None), (3, Some(palette.as_slice()))] {
+                let png =
+                    |filter| make_png(1, 2, depth, kind, 0, colors, None, &[0, 255, filter, 0]);
+                assert!(matches!(
+                    decode_png_with_options(&png(4), false),
+                    Ok(PngOutput::Pixels(_))
+                ));
+                assert!(matches!(
+                    decode_png_with_options(&png(4), true),
+                    Ok(PngOutput::Stream { bit_depth, alpha: None, .. }) if bit_depth == depth
+                ));
+                assert_eq!(
+                    decode_png_with_options(&png(5), true).err(),
+                    Some(ImageError::new(2, "invalid PNG row filter"))
+                );
+            }
+        }
     }
 
     #[test]

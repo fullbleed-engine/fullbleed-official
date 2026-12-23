@@ -9381,8 +9381,11 @@ impl FullBleedBuilder {
         self
     }
 
-    /// Reuse validated PNG image streams for uncropped, opaque, non-interlaced
-    /// 8-bit RGB images. Other PNGs use the regular pixel pipeline.
+    /// Reuse validated PNG streams in PDFs for uncropped, non-interlaced
+    /// 8-bit RGB and 1/2/4/8-bit grayscale or indexed images. Indexed images
+    /// retain their palette and use a separate mask for transparent pixels.
+    /// Grayscale or RGB color keys, alpha channels, 16-bit samples and
+    /// interlaced images use the regular pixel pipeline.
     ///
     /// Off by default. This changes PDF bytes and can change the file size.
     /// The engine still checks chunk CRCs, inflates the stream with a size limit
