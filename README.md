@@ -46,7 +46,7 @@ installed engine before using it.
 
 | Language | Install | Start here |
 | --- | --- | --- |
-| Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.59` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
+| Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.60` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
 | Node.js and TypeScript | `npm install fullbleed` | [Invoice project](https://docs.fullbleed.dev/getting-started/node/) · [npm](https://www.npmjs.com/package/fullbleed) |
 | Browser JavaScript | `npm install fullbleed` | [Live editor](https://docs.fullbleed.dev/assets/browser-demo/) · [React](https://docs.fullbleed.dev/guides/react-pdf/) · [Vue](https://docs.fullbleed.dev/guides/vue-pdf/) |
 | Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
@@ -67,7 +67,7 @@ with your data and styles. Keep the ZIP private if it contains customer details.
 With [uv](https://docs.astral.sh/uv/), generate an editable invoice in one command.
 
 ```sh
-uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.59 demo
+uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.60 demo
 ```
 
 Open `fullbleed-demo/output/invoice.pdf` and its PNG preview in `output/preview/`.
@@ -75,7 +75,7 @@ Change the customer in `data.json` or the total color in `templates/invoice.css`
 Run it again with the same wheel.
 
 ```sh
-uv run --no-project --default-index https://docs.fullbleed.dev/simple --with fullbleed==2.5.59 fullbleed-demo/report.py
+uv run --no-project --default-index https://docs.fullbleed.dev/simple --with fullbleed==2.5.60 fullbleed-demo/report.py
 ```
 
 Using [VS Code, Codex or Claude Code](https://docs.fullbleed.dev/guides/ai-agents/#editor-setup)?
@@ -85,12 +85,12 @@ check the result for page overflow and missing glyphs.
 Using pip? In a new virtual environment, run
 
 ```sh
-python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.59
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.60
 python -m fullbleed demo
 ```
 
 The [Fullbleed wheel index](https://docs.fullbleed.dev/simple/fullbleed/) links
-to the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.59)
+to the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.60)
 and includes SHA-256 hashes. PyPI has older builds while the
 [storage request](https://github.com/pypi/support/issues/13657) is open.
 The `-i` option applies only to this install.
@@ -122,6 +122,11 @@ Path("invoice.pdf").write_bytes(pdf)
 ```
 
 [Add fonts and a preview](https://docs.fullbleed.dev/getting-started/quickstart/) or [run a notebook in Colab](https://colab.research.google.com/github/fullbleed-engine/fullbleed-official/blob/master/examples/notebooks/first_invoice.ipynb).
+
+For a multi-page example, [open the 300-line invoice](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.60/print_run.pdf)
+or [download the Python file](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.60/print_run.py) and run `python print_run.py`.
+[Change the job list](https://docs.fullbleed.dev/getting-started/quickstart/#long-invoice)
+to see how the table and page numbers adjust.
 
 Need a smaller format? Run `python examples/quickstart/ticket.py` from
 this checkout with the stable wheel to print a [4 × 6 inch pickup ticket](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.59/pickup.pdf).
