@@ -99,10 +99,12 @@ With [Conda](https://docs.fullbleed.dev/conda/), create a separate Python
 environment and render the same invoice.
 
 ```sh
-conda env create -f https://docs.fullbleed.dev/conda/environment.yml
+conda env create --solver libmamba -f https://docs.fullbleed.dev/conda/environment.yml
 conda run -n fullbleed-demo fullbleed demo
 ```
 
+Keep `--solver libmamba` so Conda follows the package link to GitHub Releases.
+This leaves your default solver unchanged.
 You can also [use the environment in Jupyter](examples/notebooks/README.md#use-a-conda-kernel-in-jupyter).
 
 The demo always creates a new folder. For a second copy, use
