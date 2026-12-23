@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mkdocs-fullbleed"
+version = "0.1.0"
+keywords = ["mkdocs", "mkdocs-plugin", "pdf", "documentation", "markdown", "fullbleed"]
+description = "Build one PDF handbook with page numbers, clickable contents and bookmarks from a MkDocs site."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "beautifulsoup4>=4.12,<5",
+    "fullbleed>=2.5.55,<3",
+    "mkdocs>=1.6,<2",
+    "pypdf>=6.19,<7",
+    "Pillow>=10",
+]
+
+[project.entry-points."mkdocs.plugins"]
+fullbleed = "mkdocs_fullbleed.plugin:HandbookPlugin"
+
+[project.urls]
+Source = "https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/mkdocs-fullbleed"
+Issues = "https://github.com/fullbleed-engine/fullbleed-official/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mkdocs_fullbleed"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/example/docs", "/example/mkdocs.yml", "/example/press.css", "/tests/*.py"]
+
+[tool.ruff]
+line-length = 100

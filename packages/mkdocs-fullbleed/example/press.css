@@ -1,0 +1,8 @@
+/* These rules affect the book only. The web theme keeps its own colors. */
+.edition { border-top-color: #ffaf78; color: #ffd8ae; }
+.edition, .cover { background: #202e54; }
+.subtitle { background: #faebd7; color: #76391d; }
+h1, h2 { color: #202e54; }
+.chapter { border-top-color: #202e54; color: #984020; }
+.reference { color: #984020; }
+th { background: #202e54; }
