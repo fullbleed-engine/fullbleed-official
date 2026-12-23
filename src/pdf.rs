@@ -5234,9 +5234,14 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             .map(|value| format!(" /Decode {value}"))
             .unwrap_or_default();
         let predictor = if image.png_predictor {
+            let colors = match image.color_space {
+                ImageColorSpace::Gray | ImageColorSpace::Indexed(_) => 1,
+                ImageColorSpace::Rgb => 3,
+                ImageColorSpace::Cmyk => 4,
+            };
             format!(
-                " /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns {} >>",
-                image.width
+                " /DecodeParms << /Predictor 15 /Colors {colors} /BitsPerComponent {} /Columns {} >>",
+                image.bits_per_component, image.width
             )
         } else {
             String::new()
@@ -6217,7 +6222,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let image = ImageData {
             width: raster.pixel_width,
             height: raster.pixel_height,
-            color_space: "/DeviceGray",
+            color_space: ImageColorSpace::Gray,
             bits_per_component: 8,
             filter: "/FlateDecode",
             png_predictor: false,
@@ -7726,10 +7731,35 @@ fn build_shading_objects(
     (objects, resources, name_map, next_id)
 }
 
+#[derive(Hash)]
+enum ImageColorSpace {
+    Gray,
+    Rgb,
+    Cmyk,
+    Indexed(Vec<[u8; 3]>),
+}
+
+impl std::fmt::Display for ImageColorSpace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Gray => f.write_str("/DeviceGray"),
+            Self::Rgb => f.write_str("/DeviceRGB"),
+            Self::Cmyk => f.write_str("/DeviceCMYK"),
+            Self::Indexed(palette) => {
+                write!(f, "[/Indexed /DeviceRGB {} <", palette.len() - 1)?;
+                for [r, g, b] in palette {
+                    write!(f, "{r:02X}{g:02X}{b:02X}")?;
+                }
+                f.write_str(">]")
+            }
+        }
+    }
+}
+
 struct ImageData {
     width: u32,
     height: u32,
-    color_space: &'static str,
+    color_space: ImageColorSpace,
     bits_per_component: u8,
     filter: &'static str,
     png_predictor: bool,
@@ -7815,7 +7845,7 @@ fn image_data_from_premultiplied_rgba(
     Some(ImageData {
         width,
         height,
-        color_space: "/DeviceRGB",
+        color_space: ImageColorSpace::Rgb,
         bits_per_component: 8,
         filter: "/FlateDecode",
         png_predictor: false,
@@ -7860,9 +7890,9 @@ fn jpeg_image(
         width,
         height,
         color_space: match color {
-            ImageColor::Gray | ImageColor::GrayAlpha => "/DeviceGray",
-            ImageColor::Cmyk => "/DeviceCMYK",
-            _ => "/DeviceRGB",
+            ImageColor::Gray | ImageColor::GrayAlpha => ImageColorSpace::Gray,
+            ImageColor::Cmyk => ImageColorSpace::Cmyk,
+            _ => ImageColorSpace::Rgb,
         },
         bits_per_component: 8,
         filter: "/DCTDecode",
@@ -7879,7 +7909,7 @@ fn decode_image_bytes(
     mime: Option<&str>,
     options: &PdfOptions,
 ) -> Option<ImageData> {
-    use crate::image_native::{ImageFormat, PngOutput};
+    use crate::image_native::{ImageFormat, PngOutput, PngStreamColor};
     let format = source_image_format(&data, mime);
     if format == Some(ImageFormat::Jpeg) {
         let info =
@@ -7895,24 +7925,41 @@ fn decode_image_bytes(
     if options.reuse_png_streams && format == Some(ImageFormat::Png) {
         return match crate::image_native::decode_png_with_options(&data, true).ok()? {
             PngOutput::Pixels(image) => image_from_pixels(image),
-            PngOutput::RgbStream {
+            PngOutput::Stream {
                 width,
                 height,
+                bit_depth,
+                color,
                 compressed,
+                alpha,
             } => Some(ImageData {
                 width,
                 height,
-                color_space: "/DeviceRGB",
-                bits_per_component: 8,
+                color_space: match color {
+                    PngStreamColor::Gray => ImageColorSpace::Gray,
+                    PngStreamColor::Rgb => ImageColorSpace::Rgb,
+                    PngStreamColor::Indexed(palette) => ImageColorSpace::Indexed(palette),
+                },
+                bits_per_component: bit_depth,
                 filter: "/FlateDecode",
                 png_predictor: true,
                 decode: None,
                 data: compressed,
-                alpha: None,
+                alpha: alpha.map(|a| image_alpha(width, height, &a)),
             }),
         };
     }
     image_from_pixels(crate::image_native::load_from_memory(&data).ok()?)
+}
+
+fn image_alpha(width: u32, height: u32, alpha: &[u8]) -> AlphaData {
+    AlphaData {
+        width,
+        height,
+        bits_per_component: 8,
+        filter: "/FlateDecode",
+        data: flate_compress(alpha),
+    }
 }
 
 fn image_from_pixels(decoded: crate::image_native::DecodedImage) -> Option<ImageData> {
@@ -7931,21 +7978,11 @@ fn image_from_pixels(decoded: crate::image_native::DecodedImage) -> Option<Image
     }
 
     let compressed = flate_compress(&rgb);
-    let alpha = if has_alpha {
-        Some(AlphaData {
-            width,
-            height,
-            bits_per_component: 8,
-            filter: "/FlateDecode",
-            data: flate_compress(&alpha),
-        })
-    } else {
-        None
-    };
+    let alpha = has_alpha.then(|| image_alpha(width, height, &alpha));
     Some(ImageData {
         width,
         height,
-        color_space: "/DeviceRGB",
+        color_space: ImageColorSpace::Rgb,
         bits_per_component: 8,
         filter: "/FlateDecode",
         png_predictor: false,
@@ -8017,7 +8054,7 @@ fn decode_image_bytes_variant(
         image: ImageData {
             width: crop.width,
             height: crop.height,
-            color_space: "/DeviceRGB",
+            color_space: ImageColorSpace::Rgb,
             bits_per_component: 8,
             filter: "/FlateDecode",
             png_predictor: false,
@@ -12954,6 +12991,85 @@ mod tests {
                 assert_eq!(stream.content, compressed);
             }
         }
+    }
+
+    #[test]
+    fn png_stream_roundtrips_packed_gray_and_indexed_with_soft_mask() {
+        // 3 x 2, two IDATs, nonzero padding, Sub/Up and a short tRNS table.
+        let gray = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACBAAAAAB979THAAAAA0lEQVR4nGOqZ4K+AAAAC0lEQVQUUmIymAAAAeQA+AOMfzAAAAAASUVORK5CYII=";
+        let indexed = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAgMAAADgGo6JAAAACVBMVEX/gAAICAgAgP+WAfbUAAAAAnRSTlMAgJsrThgAAAADSURBVHicY6pngr4AAAAJSURBVJBmqgAAANEAlgvdvwcAAAAASUVORK5CYII=";
+        let html = format!(
+            r#"<img src="data:image/png;base64,{gray}"><img src="data:image/png;base64,{indexed}">"#
+        );
+        let render = |enabled| {
+            crate::FullBleed::builder()
+                .reuse_png_streams(enabled)
+                .build()
+                .unwrap()
+                .render_to_buffer(
+                    &html,
+                    "@page { size: 144pt 80pt; margin: 0; } img { width: 48pt; height: 32pt; }",
+                )
+                .unwrap()
+        };
+        let preview = |bytes: &[u8]| {
+            crate::pdf_raster::pdf_bytes_to_png_pages(bytes, 72, None, false).unwrap()
+        };
+        let pdf = render(true);
+        assert_eq!(preview(&pdf), preview(&render(false)));
+        let parsed = LoDocument::load_mem(&pdf).unwrap();
+        let mut depths = Vec::new();
+        for image in parsed.objects.values().filter_map(|v| v.as_stream().ok()) {
+            let Ok(params) = image.dict.get(b"DecodeParms") else {
+                continue;
+            };
+            let params = params.as_dict().unwrap();
+            let depth = image
+                .dict
+                .get(b"BitsPerComponent")
+                .unwrap()
+                .as_i64()
+                .unwrap();
+            depths.push(depth);
+            for (key, value) in [
+                ("Predictor", 15),
+                ("Columns", 3),
+                ("Colors", 1),
+                ("BitsPerComponent", depth),
+            ] {
+                assert_eq!(params.get(key.as_bytes()).unwrap().as_i64().unwrap(), value);
+            }
+            let color = image.dict.get(b"ColorSpace").unwrap();
+            let compressed = if depth == 4 {
+                assert_eq!(color.as_name().unwrap(), b"DeviceGray");
+                assert!(image.dict.get(b"SMask").is_err());
+                assert_eq!(image.get_plain_content().unwrap(), [0x12, 0x34, 0x42, 0xc4]);
+                "eJxjFFJiMpgAAAHkAPg="
+            } else {
+                let space = color.as_array().unwrap();
+                assert_eq!(space[0].as_name().unwrap(), b"Indexed");
+                assert_eq!(space[1].as_name().unwrap(), b"DeviceRGB");
+                assert_eq!(space[2].as_i64().unwrap(), 2);
+                assert_eq!(
+                    space[3].as_str().unwrap(),
+                    [255, 128, 0, 8, 8, 8, 0, 128, 255]
+                );
+                assert_eq!(image.get_plain_content().unwrap(), [0x1b, 0x93]);
+                let key = image.dict.get(b"SMask").unwrap().as_reference().unwrap();
+                let mask = parsed.objects[&key].as_stream().unwrap();
+                assert_eq!(
+                    mask.get_plain_content().unwrap(),
+                    [0, 128, 255, 255, 128, 0]
+                );
+                "eJxjkGaqAAAA0QCW"
+            };
+            assert_eq!(
+                image.content,
+                crate::base64::decode_standard(compressed).unwrap()
+            );
+        }
+        depths.sort_unstable();
+        assert_eq!(depths, [2, 4]);
     }
 
     #[test]
