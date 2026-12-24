@@ -20,7 +20,7 @@ In a terminal with Conda, create the [Fullbleed environment](https://docs.fullbl
 and register its Python interpreter with your existing Jupyter installation.
 
 ```sh
-conda env create -f https://docs.fullbleed.dev/conda/environment.yml
+conda env create --solver libmamba -f https://docs.fullbleed.dev/conda/environment.yml
 conda install -n fullbleed-demo --override-channels -c conda-forge ipykernel
 conda run -n fullbleed-demo python -m ipykernel install --user --name fullbleed-demo --display-name "Python (Fullbleed)"
 ```
