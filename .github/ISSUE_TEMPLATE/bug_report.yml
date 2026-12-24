@@ -23,7 +23,7 @@ body:
       label: Environment
       description: >-
         Language/runtime or browser version, operating system, architecture if known,
-        and installation method or page URL.
+        and installation method or page URL without the query string or fragment.
       placeholder: Chrome on Windows 11, playground; or Node.js 22 on Linux x64, npm
     validations:
       required: true
@@ -32,9 +32,11 @@ body:
     attributes:
       label: Minimal reproduction
       description: >-
-        Include the steps, HTML/CSS or component source, and any command or application code needed.
-        For the playground, Download project provides a ZIP you can attach after reducing it
-        to synthetic data and assets you can share publicly.
+        Include steps and the smallest code sample that shows the problem.
+        For HTML/CSS, you can paste a [playground link](https://docs.fullbleed.dev/guides/playground-walkthrough/#share-a-ticket)
+        from **Share → Copy link**. Anyone with the link can read the source, including comments.
+        Use fictional data. For local files or larger examples, attach a **Download project** ZIP
+        only if every file is safe to publish.
     validations:
       required: true
   - type: textarea
