@@ -11,13 +11,24 @@ for reproducible bugs and feature proposals. Search existing threads first.
 
 ## Report a useful bug
 
-Include the Fullbleed and Python versions, operating system and architecture,
-the smallest runnable Python/HTML/CSS input, expected output, and actual output.
-For layout problems, attach a screenshot or PDF and identify the affected page.
-Use synthetic data and assets you can share publicly. A small failing document
-is more useful than a large application that we cannot run.
+Include the Fullbleed version, language runtime or browser version, operating
+system and architecture. Give the smallest runnable example and the steps to
+reproduce the problem. Describe what you expected and what happened. For layout
+problems, identify the page and attach a screenshot or PDF with fictional data.
 
-Useful diagnostics:
+If you can reproduce the problem in the [playground](https://docs.fullbleed.dev/playground/),
+you can [share the HTML and CSS by link](https://docs.fullbleed.dev/guides/playground-walkthrough/#share-a-ticket).
+
+1. Remove private details, including comments and embedded data. Anyone with
+   the link can read the source, and the URL may stay in browser history.
+2. Choose **Share → Copy link**. Open the link in a new tab, review the code,
+   then choose **Render PDF** to confirm the problem still occurs.
+3. Paste the link into the issue. Include the engine version shown beneath
+   the preview. For local files or a larger document, **Download project**
+   creates a ZIP. Check every file before attaching it to a public issue.
+
+If the problem only occurs in your application, include the relevant code and
+command. For Python, these commands provide useful diagnostics.
 
 ```bash
 python -m fullbleed --version
