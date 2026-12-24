@@ -1,3 +1,33 @@
+# Fullbleed Release Notes - 2.5.62
+
+## Keep all the rows in a flex column
+
+A card with a minimum height can grow as you add rows. Previously, a nested
+`flex: 1` column could treat its percentage basis as zero and clip the last
+rows above the footer. When the column height is indefinite, Fullbleed now
+measures the content to resolve that basis. An explicit `0px` still means
+zero. See the [six-row example](https://github.com/fullbleed-engine/fullbleed-official/issues/274)
+and [the fix](https://github.com/fullbleed-engine/fullbleed-official/pull/276).
+
+## Align button labels with different padding
+
+Inline blocks can now align their text through a flex child, including
+nested flex containers. That keeps adjacent labels on the same baseline
+when their buttons have different padding. Empty inline blocks and those
+with clipped overflow keep their bottom-edge alignment. See the
+[original example](https://github.com/fullbleed-engine/fullbleed-official/issues/270)
+and [the fix](https://github.com/fullbleed-engine/fullbleed-official/pull/272).
+
+## Decode PNG scanlines in place
+
+For non-interlaced 8-bit RGBA PNGs, the decoder reuses the inflated data
+buffer as it reconstructs the rows. It also uses a prefix lookup for short
+DEFLATE codes. These changes apply automatically. No change to templates
+or render options is needed.
+
+[Decoder changes](https://github.com/fullbleed-engine/fullbleed-official/pull/268) ·
+[Release checks](docs/release/2.5.62-runbook.md)
+
 # Fullbleed Release Notes - 2.5.61
 
 ## Keep PNG logos and scans compressed

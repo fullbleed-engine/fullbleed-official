@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "fullbleed"
-version = "2.5.61"
+version = "2.5.62"
 dependencies = [
  "fullbleed_audit_contract",
  "subsetter",
