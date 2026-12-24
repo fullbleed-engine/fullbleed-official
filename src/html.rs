@@ -7793,7 +7793,15 @@ fn coerce_items_to_inline_run(
                     width_spec,
                     order,
                 } => LayoutItem::Inline {
-                    flowable: wrap_line_box(flowable),
+                    // Edge-aligned atomic boxes are positioned by their bounds.
+                    // Snapping an internal baseline would move the whole box.
+                    flowable: if valign.baseline_shift().is_some()
+                        || flowable.inline_x_height(Pt::ZERO).is_some()
+                    {
+                        wrap_line_box(flowable)
+                    } else {
+                        flowable
+                    },
                     valign,
                     flex_grow,
                     flex_shrink,

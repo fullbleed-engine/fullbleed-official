@@ -108,6 +108,35 @@ def test_flex_baseline_uses_the_positioned_first_line(tmp_path, rule, content, e
     assert _baselines(path, ("F", "Z", "N")) == pytest.approx(expected, abs=0.001)
 
 
+def test_top_aligned_inline_flex_keeps_its_box_position(tmp_path):
+    if not hasattr(fullbleed, "PdfEngine"):
+        pytest.skip("fullbleed native extension is not available")
+    pypdf = pytest.importorskip("pypdf")
+    html = '<div class="stage"><div class="node">AgBb</div></div>'
+    css = """
+        @page { size: 520px 200px; margin: 0 }
+        * { box-sizing: border-box; margin: 0 }
+        body { padding: 16px; font-size: 0; white-space: nowrap; line-height: 1.2 }
+        .stage { display: inline-flex; vertical-align: top; align-items: center;
+                 justify-content: center; width: 156px; height: 164px; font-size: 16px;
+                 background: #f7fafc; border: 1px solid #cbd5e1 }
+        .node { width: 126px; height: 68px; padding: 7px; border: 2px solid #577590;
+                background: #e7f5ff }
+    """
+    path = tmp_path / "top-aligned.pdf"
+    path.write_bytes(bytes(fullbleed.PdfEngine().render_pdf(html, css)))
+    page, = pypdf.PdfReader(path).pages
+    rectangles = [
+        tuple(map(float, args))
+        for args, operator in page.get_contents().operations
+        if operator == b"re"
+    ]
+    # PDF coordinates are in points from the bottom left. The top edge must
+    # stay at 16px even when the label's internal baseline is fractional.
+    assert (12, 15, 117, 123) in rectangles
+    assert (23.25, 51, 94.5, 51) in rectangles
+
+
 def test_fractional_line_paint_keeps_positioned_text_and_list_layout(tmp_path):
     from importlib import resources
 
