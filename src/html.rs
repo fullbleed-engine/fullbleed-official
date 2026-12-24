@@ -14947,7 +14947,14 @@ fn compile_flex_layout(
     .with_reversals(reverse_main, wrap_reverse)
     .with_cross_reversal(reverse_cross)
     .with_css_pixel_main_axis_alignment_snap(matches!(style.display, DisplayMode::InlineFlex))
-    .with_axis_gaps(physical_row_gap, physical_column_gap);
+    .with_axis_gaps(physical_row_gap, physical_column_gap)
+    .with_auto_column_height(
+        !is_grid_like
+            && matches!(
+                style.height,
+                LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
+            ),
+    );
     let flex = if is_grid_like && grid_track_count > 0 {
         flex.with_grid_tracks(grid_track_count, effective_grid_row_tracks)
             .with_grid_column_tracks(effective_grid_column_tracks.clone())
