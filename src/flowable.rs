@@ -2623,6 +2623,16 @@ pub trait Flowable: FlowableClone + Send + Sync {
         self.first_baseline(avail_width)
     }
 
+    /// A formatting context that fills its parent's content box may need
+    /// the final height (e.g. to center a flex item) to locate its baseline.
+    fn baseline_in_content_box(&self, width: Pt, _height: Pt, last: bool) -> Option<Pt> {
+        if last {
+            self.inline_baseline(width)
+        } else {
+            self.first_baseline(width)
+        }
+    }
+
     /// Whether this flowable owns the device-pixel phase of every line
     /// baseline. A containing CSS line-box must not apply an additional
     /// terminal translation to such a compiled text program.
@@ -24218,6 +24228,7 @@ struct FlexLayoutCache {
     avail_height_milli: i64,
     lines_count: Option<usize>,
     layout: FlexLayout,
+    first_baseline: std::sync::OnceLock<Option<Pt>>,
 }
 
 #[derive(Clone)]
@@ -24246,7 +24257,7 @@ pub struct FlexFlowable {
     root_font_size: Pt,
     pagination: Pagination,
     css_pixel_main_axis_alignment_snap: bool,
-    layout_cache: Arc<Mutex<Option<FlexLayoutCache>>>,
+    layout_cache: Arc<Mutex<Option<Arc<FlexLayoutCache>>>>,
 }
 
 impl FlexFlowable {
@@ -25648,10 +25659,11 @@ impl FlexFlowable {
             avail_height_milli: avail_height.to_milli_i64(),
             lines_count,
             layout,
+            first_baseline: std::sync::OnceLock::new(),
         }
     }
 
-    fn cached_layout(&self, avail_width: Pt, avail_height: Pt) -> FlexLayoutCache {
+    fn cached_layout(&self, avail_width: Pt, avail_height: Pt) -> Arc<FlexLayoutCache> {
         let key_w = avail_width.to_milli_i64();
         let key_h = avail_height.to_milli_i64();
         if let Some(cache) = self.layout_cache.lock().unwrap().as_ref() {
@@ -25659,7 +25671,7 @@ impl FlexFlowable {
                 return cache.clone();
             }
         }
-        let cache = self.compute_layout(avail_width, avail_height);
+        let cache = Arc::new(self.compute_layout(avail_width, avail_height));
         *self.layout_cache.lock().unwrap() = Some(cache.clone());
         cache
     }
@@ -26910,6 +26922,16 @@ impl Flowable for FlexFlowable {
         }
     }
 
+    fn first_baseline(&self, avail_width: Pt) -> Option<Pt> {
+        self.flex_baseline(avail_width, huge_pt())
+    }
+
+    fn baseline_in_content_box(&self, width: Pt, height: Pt, _last: bool) -> Option<Pt> {
+        // Even on the last line of an inline-block, a flex box represents
+        // its contents with its first baseline in an inline context.
+        self.flex_baseline(width, height)
+    }
+
     fn draw(&self, canvas: &mut Canvas, x: Pt, y: Pt, avail_width: Pt, avail_height: Pt) {
         let perf = perf_start();
         let n = self.items.len();
@@ -26927,15 +26949,167 @@ impl Flowable for FlexFlowable {
             && !self.grid_definite_height
             && self.grid_uses_resolved_parent_height
         {
-            self.compute_layout_with_grid_height_mode(avail_width, avail_height, true)
+            Arc::new(self.compute_layout_with_grid_height_mode(avail_width, avail_height, true))
         } else {
             self.cached_layout(avail_width, avail_height)
         };
+        let mut paint_items =
+            self.positioned_items(x, y, avail_width, avail_height, &layout.layout);
+        paint_items.sort_by(|a, b| {
+            self.items[a.0]
+                .z_index
+                .cmp(&self.items[b.0].z_index)
+                .then_with(|| {
+                    self.items[a.0]
+                        .child
+                        .is_positioned()
+                        .cmp(&self.items[b.0].child.is_positioned())
+                })
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        for (idx, item_x, item_y, item_width, item_height, stretch_cross_axis, force_main_width) in
+            paint_items
+        {
+            let item = &self.items[idx];
+            let baseline_child = if self.grid_items_round_baselines() {
+                Some(item.child.with_grid_item_baseline_rounding())
+            } else if self.line_item_limit.is_some() && self.grid_definite_height {
+                Some(item.child.with_grid_item_parent_positioned_top_overflow())
+            } else {
+                None
+            };
+            let child = baseline_child.as_deref().unwrap_or(item.child.as_ref());
+            let block_snapped_child = self
+                .auto_grid_rows_snap_to_css_pixels()
+                .then(|| child.with_grid_item_block_paint_snap());
+            let child = block_snapped_child.as_deref().unwrap_or(child);
+            let snap_grid_item_paint =
+                self.line_item_limit.is_some() && force_main_width && child.grid_column_span() == 1;
+            let snap_inline_flex_item_paint = self.css_pixel_main_axis_alignment_snap
+                && matches!(self.direction, FlexDirection::Row)
+                && matches!(
+                    self.justify,
+                    JustifyContent::Center | JustifyContent::SafeCenter
+                );
+            let paint_snapped_child = (snap_grid_item_paint || snap_inline_flex_item_paint)
+                .then(|| child.with_grid_item_inline_paint_snap());
+            let child = paint_snapped_child.as_deref().unwrap_or(child);
+            if force_main_width {
+                child.draw_flexed_width_with_containing_block(
+                    canvas,
+                    item_x,
+                    item_y,
+                    item_width,
+                    self.item_inline_percentage_basis(item_width, avail_width),
+                    item_height,
+                    stretch_cross_axis,
+                );
+            } else if matches!(self.direction, FlexDirection::Column) {
+                child.draw_flexed_height(canvas, item_x, item_y, item_width, item_height);
+            } else if stretch_cross_axis {
+                child.draw_stretched(canvas, item_x, item_y, item_width, item_height);
+            } else {
+                child.draw(canvas, item_x, item_y, item_width, item_height);
+            }
+        }
+        perf_end("layout.flex.draw", perf);
+    }
+
+    fn uses_parent_content_height(&self) -> bool {
+        true
+    }
+
+    fn with_definite_parent_height(&self) -> Box<dyn Flowable> {
+        let mut definite = self.clone();
+        definite.grid_definite_height = true;
+        definite.layout_cache = Arc::new(Mutex::new(None));
+        Box::new(definite)
+    }
+
+    fn pagination(&self) -> Pagination {
+        self.pagination
+    }
+}
+
+impl FlexFlowable {
+    fn flex_baseline(&self, width: Pt, height: Pt) -> Option<Pt> {
+        // Grid uses this implementation for track placement, but has its
+        // own baseline rules. An empty flex box has no in-flow baseline.
+        if self.line_item_limit.is_some() || self.items.iter().all(|item| item.child.out_of_flow())
+        {
+            return None;
+        }
+        let layout = self.cached_layout(width, height);
+        // A baseline-aligned ancestor can ask for a descendant's baseline
+        // both to form the group and to position the item. Only visit each
+        // nested flex layout once for a given pair of dimensions.
+        *layout
+            .first_baseline
+            .get_or_init(|| self.first_item_baseline(width, height, &layout.layout))
+    }
+
+    fn first_item_baseline(&self, width: Pt, height: Pt, layout: &FlexLayout) -> Option<Pt> {
+        let items = self.positioned_items(Pt::ZERO, Pt::ZERO, width, height, layout);
+        let line = match layout {
+            FlexLayout::RowWrap { lines, .. } if self.wrap_reverse ^ self.reverse_cross => {
+                &items[items.len() - lines.last()?.indices.len()..]
+            }
+            FlexLayout::RowWrap { lines, .. } => &items[..lines.first()?.indices.len()],
+            _ => &items[..],
+        };
+        // Select in layout order, before z-index sorting. A shared first
+        // baseline takes precedence over the startmost item (Flexbox §8.5).
+        let mut candidates = line
+            .iter()
+            .filter(|item| !self.items[item.0].child.out_of_flow());
+        let shared = if matches!(self.direction, FlexDirection::Row) {
+            candidates.clone().find(|entry| {
+                let item = &self.items[entry.0];
+                if item.align_self.unwrap_or(self.align) != AlignItems::FirstBaseline {
+                    return false;
+                }
+                let margins = self.item_margins(entry.0, width);
+                margins.top.is_some() && margins.bottom.is_some()
+            })
+        } else {
+            None
+        };
+        let &(index, _, top, item_width, item_height, stretch, _) = shared.or_else(|| {
+            if self.reverse_main {
+                candidates.next_back()
+            } else {
+                candidates.next()
+            }
+        })?;
+        let child = &self.items[index].child;
+        let baseline = child.first_baseline(item_width).unwrap_or_else(|| {
+            // A baseline-less item contributes its own bottom border edge.
+            let size = if stretch && child.accepts_stretched_height() {
+                item_height
+            } else {
+                child.wrap(item_width, item_height).height
+            };
+            (size - self.item_margins(index, width).bottom.unwrap_or(Pt::ZERO)).max(Pt::ZERO)
+        });
+        Some(top + baseline)
+    }
+
+    // Keep baseline measurement and paint on the same resolved item widths,
+    // cross-axis alignment, line offsets and main-axis distribution.
+    fn positioned_items(
+        &self,
+        x: Pt,
+        y: Pt,
+        avail_width: Pt,
+        avail_height: Pt,
+        layout: &FlexLayout,
+    ) -> Vec<(usize, Pt, Pt, Pt, Pt, bool, bool)> {
+        let n = self.items.len();
         let column_gap_base = self.resolved_column_gap(avail_width);
         let row_gap_base = self.resolved_row_gap(avail_height);
         let mut paint_items: Vec<(usize, Pt, Pt, Pt, Pt, bool, bool)> = Vec::with_capacity(n);
 
-        match &layout.layout {
+        match layout {
             FlexLayout::RowNoWrap {
                 widths,
                 child_avails,
@@ -27717,79 +27891,7 @@ impl Flowable for FlexFlowable {
             }
         }
 
-        paint_items.sort_by(|a, b| {
-            self.items[a.0]
-                .z_index
-                .cmp(&self.items[b.0].z_index)
-                .then_with(|| {
-                    self.items[a.0]
-                        .child
-                        .is_positioned()
-                        .cmp(&self.items[b.0].child.is_positioned())
-                })
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        for (idx, item_x, item_y, item_width, item_height, stretch_cross_axis, force_main_width) in
-            paint_items
-        {
-            let item = &self.items[idx];
-            let baseline_child = if self.grid_items_round_baselines() {
-                Some(item.child.with_grid_item_baseline_rounding())
-            } else if self.line_item_limit.is_some() && self.grid_definite_height {
-                Some(item.child.with_grid_item_parent_positioned_top_overflow())
-            } else {
-                None
-            };
-            let child = baseline_child.as_deref().unwrap_or(item.child.as_ref());
-            let block_snapped_child = self
-                .auto_grid_rows_snap_to_css_pixels()
-                .then(|| child.with_grid_item_block_paint_snap());
-            let child = block_snapped_child.as_deref().unwrap_or(child);
-            let snap_grid_item_paint =
-                self.line_item_limit.is_some() && force_main_width && child.grid_column_span() == 1;
-            let snap_inline_flex_item_paint = self.css_pixel_main_axis_alignment_snap
-                && matches!(self.direction, FlexDirection::Row)
-                && matches!(
-                    self.justify,
-                    JustifyContent::Center | JustifyContent::SafeCenter
-                );
-            let paint_snapped_child = (snap_grid_item_paint || snap_inline_flex_item_paint)
-                .then(|| child.with_grid_item_inline_paint_snap());
-            let child = paint_snapped_child.as_deref().unwrap_or(child);
-            if force_main_width {
-                child.draw_flexed_width_with_containing_block(
-                    canvas,
-                    item_x,
-                    item_y,
-                    item_width,
-                    self.item_inline_percentage_basis(item_width, avail_width),
-                    item_height,
-                    stretch_cross_axis,
-                );
-            } else if matches!(self.direction, FlexDirection::Column) {
-                child.draw_flexed_height(canvas, item_x, item_y, item_width, item_height);
-            } else if stretch_cross_axis {
-                child.draw_stretched(canvas, item_x, item_y, item_width, item_height);
-            } else {
-                child.draw(canvas, item_x, item_y, item_width, item_height);
-            }
-        }
-        perf_end("layout.flex.draw", perf);
-    }
-
-    fn uses_parent_content_height(&self) -> bool {
-        true
-    }
-
-    fn with_definite_parent_height(&self) -> Box<dyn Flowable> {
-        let mut definite = self.clone();
-        definite.grid_definite_height = true;
-        definite.layout_cache = Arc::new(Mutex::new(None));
-        Box::new(definite)
-    }
-
-    fn pagination(&self) -> Pagination {
-        self.pagination
+        paint_items
     }
 }
 
@@ -29204,6 +29306,7 @@ struct ContainerState {
     // child margins. Ordinary HTML block layout keeps its existing behavior.
     flow_gap: Option<LengthSpec>,
     inline_bidi_transparent: bool,
+    inline_block: bool,
     margin: EdgeSizes,
     border_width: EdgeSizes,
     border_colors: ResolvedEdgeColors,
@@ -29296,6 +29399,11 @@ impl ContainerFlowable {
         }
     }
 
+    pub(crate) fn with_inline_block(mut self, inline_block: bool) -> Self {
+        self.state.inline_block = inline_block;
+        self
+    }
+
     pub(crate) fn with_inline_bidi_transparency(mut self, transparent: bool) -> Self {
         self.state.inline_bidi_transparent = transparent;
         self
@@ -29314,6 +29422,7 @@ impl ContainerFlowable {
             children,
             flow_gap: None,
             inline_bidi_transparent: false,
+            inline_block: false,
             margin: EdgeSizes::zero(),
             border_width: EdgeSizes::zero(),
             border_colors: ResolvedEdgeColors::uniform(Color::BLACK),
@@ -29439,7 +29548,7 @@ impl ContainerFlowable {
         })
     }
 
-    fn authored_flow_baseline(&self, avail_width: Pt, use_last: bool) -> Option<Pt> {
+    fn content_baseline(&self, avail_width: Pt, use_last: bool) -> Option<Pt> {
         let layout = self.cached_layout(avail_width, huge_pt());
         let mut offset = layout.margin.top + layout.border.top + layout.padding.top;
         let mut baseline = None;
@@ -29448,17 +29557,19 @@ impl ContainerFlowable {
             let Some(size) = layout.child_sizes[index] else {
                 continue;
             };
-            if child.is_flow_spacing_item(layout.content_width, layout.child_avail_height) {
+            if self.state.flow_gap.is_some()
+                && child.is_flow_spacing_item(layout.content_width, layout.child_avail_height)
+            {
                 if has_item {
                     offset += layout.flow_gap;
                 }
                 has_item = true;
             }
-            let child_baseline = if use_last {
-                child.inline_baseline(layout.content_width)
-            } else {
-                child.first_baseline(layout.content_width)
-            };
+            let child_baseline = child.baseline_in_content_box(
+                layout.content_width,
+                layout.content_height,
+                use_last,
+            );
             if let Some(value) = child_baseline {
                 baseline = Some(offset + value);
                 if !use_last {
@@ -37981,40 +38092,16 @@ impl Flowable for ContainerFlowable {
     }
 
     fn first_baseline(&self, avail_width: Pt) -> Option<Pt> {
-        if self.state.flow_gap.is_some() {
-            return self.authored_flow_baseline(avail_width, false);
-        }
-        let (margin, border, padding, content_width, _) = self.resolve_box(avail_width);
-        let mut offset = margin.top + border.top + padding.top;
-        for child in &self.state.children {
-            if child.out_of_flow() {
-                continue;
-            }
-            if let Some(baseline) = child.first_baseline(content_width) {
-                return Some(offset + baseline);
-            }
-            offset = offset + child.wrap(content_width, huge_pt()).height;
-        }
-        None
+        self.content_baseline(avail_width, false)
     }
 
     fn inline_baseline(&self, avail_width: Pt) -> Option<Pt> {
-        if self.state.flow_gap.is_some() {
-            return self.authored_flow_baseline(avail_width, true);
+        // CSS 2.1 §10.8.1 uses the bottom margin edge for an inline-block
+        // with non-visible overflow. The inline formatter supplies that edge.
+        if self.state.inline_block && self.clips_any_overflow() {
+            return None;
         }
-        let (margin, border, padding, content_width, _) = self.resolve_box(avail_width);
-        let mut offset = margin.top + border.top + padding.top;
-        let mut baseline = None;
-        for child in &self.state.children {
-            if child.out_of_flow() {
-                continue;
-            }
-            if let Some(child_baseline) = child.inline_baseline(content_width) {
-                baseline = Some(offset + child_baseline);
-            }
-            offset = offset + child.wrap(content_width, huge_pt()).height;
-        }
-        baseline
+        self.content_baseline(avail_width, true)
     }
 
     fn wrap(&self, avail_width: Pt, avail_height: Pt) -> Size {
@@ -38558,6 +38645,7 @@ impl Flowable for ContainerFlowable {
             children: placed,
             flow_gap: self.state.flow_gap.map(|_| LengthSpec::Absolute(flow_gap)),
             inline_bidi_transparent: self.state.inline_bidi_transparent,
+            inline_block: self.state.inline_block,
             margin: if clones_decoration {
                 self.state.margin
             } else {
@@ -38667,6 +38755,7 @@ impl Flowable for ContainerFlowable {
             children: remaining,
             flow_gap: self.state.flow_gap.map(|_| LengthSpec::Absolute(flow_gap)),
             inline_bidi_transparent: self.state.inline_bidi_transparent,
+            inline_block: self.state.inline_block,
             margin: if clones_decoration {
                 self.state.margin
             } else {
@@ -41296,6 +41385,34 @@ mod margin_collapse_tests {
             self.0.fetch_add(1, Ordering::Relaxed);
             Some(Pt::from_f32(9.0))
         }
+    }
+
+    #[test]
+    fn nested_flex_baseline_reuses_resolved_alignment() {
+        use super::{AlignContent, AlignItems, FlexDirection, FlexFlowable, JustifyContent};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut child: Box<dyn Flowable> = Box::new(FlowBaselineProbe(calls.clone()));
+        let width = Pt::from_f32(100.0);
+        let font = Pt::from_f32(12.0);
+        for _ in 0..8 {
+            child = Box::new(FlexFlowable::new_pt(
+                vec![(child, 0.0, 0.0, Some(LengthSpec::Absolute(width)), None)],
+                FlexDirection::Row,
+                JustifyContent::FlexStart,
+                AlignItems::FirstBaseline,
+                AlignContent::FlexStart,
+                LengthSpec::Absolute(Pt::ZERO),
+                false,
+                font,
+                font,
+            ));
+        }
+        assert_eq!(child.inline_baseline(width), Some(Pt::from_f32(9.0)));
+        let measured = calls.load(Ordering::Relaxed);
+        assert!(measured <= 3);
+        assert_eq!(child.first_baseline(width), Some(Pt::from_f32(9.0)));
+        assert_eq!(calls.load(Ordering::Relaxed), measured);
     }
 
     #[test]
