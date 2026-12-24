@@ -16,12 +16,101 @@ def test_inline_line_height_and_pagination_with_independent_reader(tmp_path):
     assert report["ok"] and len(report["cases"]) == 380
 
 
-def test_fractional_line_paint_keeps_positioned_text_and_list_layout(tmp_path):
+def _baselines(path, glyphs):
     import ctypes
-    from importlib import resources
 
     pdfium = pytest.importorskip("pypdfium2")
     raw = pytest.importorskip("pypdfium2.raw")
+    values = []
+    with pdfium.PdfDocument(path) as document:
+        assert len(document) == 1
+        page = document[0]
+        text = page.get_textpage()
+        try:
+            for index in range(text.count_chars()):
+                if text.get_text_range(index, 1) in glyphs:
+                    x, y = ctypes.c_double(), ctypes.c_double()
+                    assert raw.FPDFText_GetCharOrigin(text, index, ctypes.byref(x), ctypes.byref(y))
+                    values.append((page.get_height() - y.value) / 0.75)
+        finally:
+            text.close()
+            page.close()
+    return values
+
+
+def test_inline_block_uses_the_baseline_of_its_flex_child(tmp_path):
+    if not hasattr(fullbleed, "PdfEngine"):
+        pytest.skip("fullbleed native extension is not available")
+    # Issue #270. The small button has 3px less padding on both sides.
+    # Read the actual text origins to distinguish baseline and bottom alignment.
+    css = """
+        @page { size: 300px 220px; margin: 0 }
+        body { margin: 20px; font: 16px/20px sans-serif }
+        .button { display: inline-block; margin-right: 12px }
+        .small { padding: 8px }
+        .large { padding: 11px }
+        .flex { display: flex }
+        .clipped { overflow: hidden }
+    """
+    engine = fullbleed.PdfEngine()
+
+    def row(name, content, outer=""):
+        html = "".join(
+            f'<span class="button {outer}">{content.format(size=size, label=label)}</span>'
+            for size, label in (("small", "Filter"), ("large", "New"))
+        )
+        path = tmp_path / f"{name}.pdf"
+        path.write_bytes(bytes(engine.render_pdf(html, css)))
+        left, right = _baselines(path, ("F", "N"))
+        return left, right
+
+    standard = row("block", '<div class="{size}">{label}</div>')
+    assert standard[0] == pytest.approx(standard[1], abs=0.001)
+    flex = '<div class="flex {size}">{label}</div>'
+    nested = (
+        '<div class="flex {size}">'
+        '<span class="flex" style="align-items:center;min-height:20px">{label}</span></div>'
+    )
+    assert row("flex", flex) == pytest.approx(standard, abs=0.001)
+    assert row("nested", nested) == pytest.approx(standard, abs=0.001)
+    # Clipping the outer inline-block restores bottom-edge alignment.
+    left, right = row("clipped", flex, "clipped")
+    assert left - right == pytest.approx(3, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    "rule, content, expected",
+    [
+        ("align-items:center;min-height:44px", "F", [55, 55]),
+        ("flex-direction:column;justify-content:center;height:44px", "F", [55, 55]),
+        ("align-items:flex-end;height:44px", "F", [67, 67]),
+        ("flex-wrap:wrap;width:26px;row-gap:4px", "<div>Foo</div><div>Zoo</div>", [46, 70, 46]),
+        ("", "<span>F<br>Z</span>", [46, 66, 46]),
+        ("", "F<br>Z", [46, 66, 46]),
+        ("", '<span style="height:22px;width:14px"></span>F', [43, 50]),
+        ("height:20px", "", [56]),
+    ],
+)
+def test_flex_baseline_uses_the_positioned_first_line(tmp_path, rule, content, expected):
+    if not hasattr(fullbleed, "PdfEngine"):
+        pytest.skip("fullbleed native extension is not available")
+    html = (
+        f'<span class="button"><div style="display:flex;padding:8px;{rule}">{content}</div></span>'
+        '<span class="button" style="padding:11px">N</span>'
+    )
+    css = """
+        @page { size: 300px 220px; margin: 0 }
+        body { margin: 20px; font: 16px/20px sans-serif }
+        .button { display: inline-block; margin-right: 12px }
+    """
+    path = tmp_path / "baselines.pdf"
+    path.write_bytes(bytes(fullbleed.PdfEngine().render_pdf(html, css)))
+    assert _baselines(path, ("F", "Z", "N")) == pytest.approx(expected, abs=0.001)
+
+
+def test_fractional_line_paint_keeps_positioned_text_and_list_layout(tmp_path):
+    from importlib import resources
+
     font = resources.files("fullbleed_assets").joinpath("fonts/Inter-Variable.ttf")
     engine = fullbleed.PdfEngine(font_files=[str(font)])
 
@@ -32,21 +121,7 @@ def test_fractional_line_paint_keeps_positioned_text_and_list_layout(tmp_path):
         )
         path = tmp_path / f"{name}.pdf"
         path.write_bytes(bytes(engine.render_pdf(html, css)))
-        values = []
-        with pdfium.PdfDocument(path) as document:
-            assert len(document) == 1
-            page = document[0]
-            text = page.get_textpage()
-            try:
-                for index in range(text.count_chars()):
-                    if text.get_text_range(index, 1) == "X":
-                        x, y = ctypes.c_double(), ctypes.c_double()
-                        assert raw.FPDFText_GetCharOrigin(text, index, ctypes.byref(x), ctypes.byref(y))
-                        values.append((page.get_height() - y.value) / 0.75)
-            finally:
-                text.close()
-                page.close()
-        return values
+        return _baselines(path, ("X",))
 
     # A 24px Inter line advances 33.6px, with an integral 25px paint baseline.
     assert baselines(

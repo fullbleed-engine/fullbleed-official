@@ -12438,6 +12438,7 @@ fn container_flowable_with_role_options(
         .with_table_semantics(options.table_semantics)
         .with_tag_group_emission(options.emit_tag_group)
         .with_inline_bidi_transparency(matches!(style.display, DisplayMode::Inline))
+        .with_inline_block(matches!(style.display, DisplayMode::InlineBlock))
         .with_establishes_abs_containing_block(establishes_abs_containing_block(style))
         .with_establishes_stacking_context(establishes_stacking_context(style))
         .with_float_containment(
@@ -13436,8 +13437,16 @@ fn compile_flex_layout(
         }
     }
 
-    for (child_idx, child) in node.children().enumerate() {
-        let child_style = child.as_element().map(|el| {
+    let anonymous_content = |child: &NodeRef| {
+        matches!(child.data(), NodeData::Text(_))
+            || child
+                .as_element()
+                .is_some_and(|el| el.name.local.as_ref() == "br")
+    };
+    let mut pending_text = Vec::new();
+    let mut children = node.children().enumerate().peekable();
+    while let Some((child_idx, child)) = children.next() {
+        let mut child_style = child.as_element().map(|el| {
             let child_info = element_info(&child, resolver.has_sibling_selectors());
             let inline_style = el.attributes.borrow().get("style").map(|s| s.to_string());
             resolver.compute_style(&child_info, style, inline_style.as_deref(), ancestors)
@@ -13459,6 +13468,33 @@ fn compile_flex_layout(
                 perf,
                 doc_id,
             )
+        };
+        // A forced break inside anonymous flex text belongs to the same
+        // inline formatting context. A separate item would take the row's
+        // full width and lose the text's first line baseline.
+        let child_items = if !is_grid_like && anonymous_content(&child) {
+            if children
+                .peek()
+                .is_some_and(|(_, next)| anonymous_content(next))
+            {
+                pending_text.extend(child_items);
+                continue;
+            }
+            if pending_text.is_empty() {
+                child_items
+            } else {
+                pending_text.extend(child_items);
+                child_style = None;
+                coerce_items_to_inline_run(
+                    std::mem::take(&mut pending_text),
+                    VerticalAlign::Baseline,
+                    style,
+                    font_registry.clone(),
+                    true,
+                )
+            }
+        } else {
+            child_items
         };
         if child_items.is_empty() {
             continue;
