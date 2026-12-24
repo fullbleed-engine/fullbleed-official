@@ -993,6 +993,14 @@ fn render_commands(
                         pixmap.width(),
                         pixmap.height(),
                     );
+                } else if *width == Pt::ZERO || *height == Pt::ZERO {
+                    // Rect rejects empty boxes. A zero-sized overflow clip
+                    // still intersects the current clip, leaving no pixels.
+                    if let Some(mask) = state.clip_mask.as_mut() {
+                        mask.data_mut().fill(0);
+                    } else {
+                        state.clip_mask = Mask::new(pixmap.width(), pixmap.height());
+                    }
                 }
             }
             Command::ClipPath { evenodd } => {
