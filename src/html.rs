@@ -13493,6 +13493,24 @@ fn compile_flex_layout(
                     true,
                 )
             }
+        } else if let Some(inline_style) = child_style.as_ref().filter(|item| {
+            !is_grid_like
+                && matches!(item.display, DisplayMode::Inline)
+                && child_items.iter().any(|item| {
+                    matches!(item, LayoutItem::Block { flowable, .. }
+                        if flowable.forced_line_break_height().is_some())
+                })
+        }) {
+            // Transparent inline flex items can emit their text runs and
+            // breaks directly. Keep those runs on either side of a real
+            // line break instead of stacking the break as an extra block.
+            coerce_items_to_inline_run(
+                child_items,
+                VerticalAlign::Baseline,
+                inline_style,
+                font_registry.clone(),
+                true,
+            )
         } else {
             child_items
         };
