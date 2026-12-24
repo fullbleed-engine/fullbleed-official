@@ -4,7 +4,7 @@
 [![PyPI Downloads](https://img.shields.io/pypi/dm/fullbleed)](https://pypistats.org/packages/fullbleed)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**Turn HTML and CSS into PDFs in Python, Go, Rust, JavaScript and C#.**
+**Turn HTML and CSS into PDFs in Python, Go, Rust, JavaScript, PHP and C#.**
 
 Design invoices, reports and print runs with local fonts, tables, page numbers and
 repeating headers. Fullbleed runs a Rust layout engine. The Python wheel includes
@@ -44,6 +44,9 @@ installed engine before using it.
 
 ## Choose your language
 
+[Find a PDF guide by framework or task](https://docs.fullbleed.dev/guides/),
+or start with a package below.
+
 | Language | Install | Start here |
 | --- | --- | --- |
 | Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.61` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
@@ -51,6 +54,7 @@ installed engine before using it.
 | Browser JavaScript | `npm install fullbleed` | [Live editor](https://docs.fullbleed.dev/assets/browser-demo/) · [React](https://docs.fullbleed.dev/guides/react-pdf/) · [Vue](https://docs.fullbleed.dev/guides/vue-pdf/) |
 | Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
 | Rust | `cargo add fullbleed` | [Quickstart](https://docs.fullbleed.dev/getting-started/rust/) · [crates.io](https://crates.io/crates/fullbleed) |
+| PHP and Laravel | [Composer setup](#php-and-laravel) | [Repair ticket](https://docs.fullbleed.dev/guides/php-pdf/) · [PHP package](https://github.com/fullbleed-engine/fullbleed-php) |
 | C# and .NET | `dotnet add package FullBleed.DotNet` | [Quickstart](https://docs.fullbleed.dev/getting-started/dotnet/) · [NuGet](https://www.nuget.org/packages/FullBleed.DotNet) |
 
 [![Print PDF with Fullbleed](https://fullbleed-engine.github.io/fullbleed-node/print-pdf.svg)](https://fullbleed-engine.github.io/fullbleed-node/#github=fullbleed-engine/fullbleed-official/blob/master/README.md&theme=field&paper=A4&section=your-first-pdf)
@@ -185,6 +189,22 @@ with `cargo run --release -- --png logo.png scan.png` from the extracted folder.
 It prints the file size and render time for each PDF with PNG reuse on and off.
 [Check which images qualify](https://docs.fullbleed.dev/guides/photos-to-pdf/#png-streams).
 
+### PHP and Laravel
+
+Print a bicycle repair ticket with PHP 8.2 or later and Composer 2. In an empty
+directory, register the GitHub source and install the PHP library and local renderer.
+
+```sh
+composer init --name=example/tickets --no-interaction
+composer config repositories.fullbleed vcs https://github.com/fullbleed-engine/fullbleed-php
+composer require "fullbleed-engine/fullbleed:0.1.0"
+php vendor/bin/fullbleed-install
+php vendor/fullbleed-engine/fullbleed/examples/render.php
+```
+
+Open `service-ticket.pdf`. [Edit the deposit and reprint the ticket](https://docs.fullbleed.dev/guides/php-pdf/#print-and-edit-the-ticket)
+or [queue an invoice from a Laravel Blade view](https://docs.fullbleed.dev/guides/laravel-pdf/).
+
 ### C# and .NET
 
 The [C# guide](https://docs.fullbleed.dev/getting-started/dotnet/) includes a designed
@@ -215,7 +235,8 @@ page bands, styled and unstyled HTML export, and [PDF links](https://docs.fullbl
 | --- | --- |
 | Generate invoices from data | [JSON](https://docs.fullbleed.dev/guides/invoices/) · [Bulk CSV invoices](https://docs.fullbleed.dev/bulk-invoice-generator/) |
 | Return a PDF from an application | [FastAPI, Flask or Django](https://docs.fullbleed.dev/guides/web-frameworks/) · [Next.js](https://docs.fullbleed.dev/guides/nextjs-pdf/) · [ASP.NET](https://docs.fullbleed.dev/guides/aspnet-pdf/) |
-| Print a report | [Jupyter notebook](https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-notebook) · [pandas](https://docs.fullbleed.dev/guides/pandas-to-pdf/) · [Page numbers and headers](https://docs.fullbleed.dev/guides/numbered-reports/) |
+| Export a notebook | [Select cells and print in the browser](https://docs.fullbleed.dev/guides/jupyter-notebook-to-pdf/) · [Python and nbconvert](https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-notebook) |
+| Print a report | [pandas](https://docs.fullbleed.dev/guides/pandas-to-pdf/) · [Page numbers and headers](https://docs.fullbleed.dev/guides/numbered-reports/) |
 | Publish a documentation site as one PDF | [MkDocs plugin](packages/mkdocs-fullbleed/README.md) · [Offline Python handbook](https://github.com/fullbleed-engine/fullbleed-official/releases/download/mkdocs-fullbleed-v0.1.0/python-guide.pdf) |
 | Batch and verify output | [Compiled templates](https://docs.fullbleed.dev/guides/compiled-batches/) · [Regression tests](https://docs.fullbleed.dev/guides/pdf-regression-ci/) |
 | Prepare print and tagged documents | [Print profiles](https://docs.fullbleed.dev/guides/print-output/) · [Accessible showcase](https://docs.fullbleed.dev/guides/accessible-showcase/) |
