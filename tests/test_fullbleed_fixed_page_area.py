@@ -89,6 +89,25 @@ def test_fixed_bands_repeat_in_asymmetric_page_margins(nested):
             assert image.getpixel(((left + 236) * 2, (top + 86) * 2)) == (199, 219, 227)
 
 
+@pytest.mark.parametrize("position", ["absolute", "fixed"])
+def test_positioned_panel_contains_its_block_logo_margin(position):
+    marker = BytesIO()
+    Image.new("RGB", (8, 8), "#006244").save(marker, format="PNG")
+    png = b64encode(marker.getvalue()).decode("ascii")
+    html = f'<section><img alt="" src="data:image/png;base64,{png}"></section>'
+    css = f"""
+        @page {{size: 120pt 120pt; margin: 0}}
+        html, body {{margin: 0}}
+        section {{position: {position}; left: 10pt; top: 15pt;
+                  width: 80pt; height: 60pt; background: #c7dbe3}}
+        img {{display: block; margin: 10pt 20pt; width: 40pt; height: 40pt}}
+    """
+    [(_, images)] = list(_renderings(html, css))
+    for image in images:
+        _check_box(image, (10, 15, 90, 75), (199, 219, 227))
+        _check_box(image, (30, 25, 70, 65), (0, 98, 68))
+
+
 @pytest.mark.parametrize("inside_header", [False, True])
 def test_fixed_logo_uses_percentage_width_once(inside_header):
     marker = BytesIO()
