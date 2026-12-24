@@ -13410,7 +13410,7 @@ pub enum VerticalAlign {
 }
 
 impl VerticalAlign {
-    fn baseline_shift(self) -> Option<Pt> {
+    pub(crate) fn baseline_shift(self) -> Option<Pt> {
         match self {
             Self::Baseline => Some(Pt::ZERO),
             Self::BaselineShift(shift) => Some(shift),
