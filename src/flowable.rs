@@ -2349,6 +2349,11 @@ pub trait Flowable: FlowableClone + Send + Sync {
         basis.max(Pt::ZERO)
     }
 
+    /// Measure the outer height for a content-based column flex basis.
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        self.wrap(avail_width, huge_pt()).height
+    }
+
     /// Measure a flex item after the flex algorithm has assigned its used
     /// main-axis width. CSS boxes override this hook so an authored `width`
     /// does not keep their contents wrapped at the pre-flex width.
@@ -10693,6 +10698,10 @@ impl Flowable for CssLineBoxFlowable {
         self.child.min_content_contribution(avail_width)
     }
 
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        self.child.flex_content_height(avail_width)
+    }
+
     fn flex_min_content_width(&self, avail_width: Pt) -> Option<Pt> {
         self.child.flex_min_content_width(avail_width)
     }
@@ -11000,6 +11009,10 @@ impl Flowable for CssPixelHeightFlowable {
 
     fn min_content_contribution(&self, avail_width: Pt) -> Option<Pt> {
         self.child.min_content_contribution(avail_width)
+    }
+
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        round_to_css_pixel(self.child.flex_content_height(avail_width))
     }
 
     fn flex_min_content_width(&self, avail_width: Pt) -> Option<Pt> {
@@ -22674,6 +22687,7 @@ pub struct FlexFlowable {
     wrap: bool,
     wrap_reverse: bool,
     line_item_limit: Option<usize>,
+    auto_column_height: bool,
     grid_definite_height: bool,
     grid_uses_resolved_parent_height: bool,
     column_tracks: Vec<GridTrackSize>,
@@ -22730,6 +22744,7 @@ impl FlexFlowable {
             wrap,
             wrap_reverse: false,
             line_item_limit: None,
+            auto_column_height: false,
             grid_definite_height: false,
             grid_uses_resolved_parent_height: false,
             column_tracks: Vec::new(),
@@ -22759,6 +22774,14 @@ impl FlexFlowable {
     pub fn with_grid_column_tracks(mut self, column_tracks: Vec<GridTrackSize>) -> Self {
         self.column_tracks = column_tracks;
         self.fragment_column_widths = None;
+        self.layout_cache = Arc::new(Mutex::new(None));
+        self
+    }
+
+    /// The final height supplied for alignment when painting an auto-height
+    /// column is not a definite reference for percentage flex bases.
+    pub(crate) fn with_auto_column_height(mut self, auto: bool) -> Self {
+        self.auto_column_height = auto && matches!(self.direction, FlexDirection::Column);
         self.layout_cache = Arc::new(Mutex::new(None));
         self
     }
@@ -23419,6 +23442,7 @@ impl FlexFlowable {
             wrap: self.wrap,
             wrap_reverse: self.wrap_reverse,
             line_item_limit: self.line_item_limit,
+            auto_column_height: self.auto_column_height,
             grid_definite_height: self.grid_definite_height,
             grid_uses_resolved_parent_height: self.grid_uses_resolved_parent_height,
             column_tracks: self.column_tracks.clone(),
@@ -24599,6 +24623,31 @@ impl FlexFlowable {
         Some((Box::new(first), Box::new(second)))
     }
 
+    fn column_outer_basis(&self, item: &FlexItem, avail_width: Pt, avail_height: Pt) -> Pt {
+        let spec = item.basis.unwrap_or(LengthSpec::Auto);
+        // Flexbox §7.2.3: an unresolved percentage sizes to content. The 0%
+        // in 'flex: 1' is still a percentage even though it contributes no
+        // numeric percentage term. An explicit 0px remains definite.
+        let unresolved_percentage = (self.auto_column_height || avail_height >= huge_pt())
+            && (matches!(spec, LengthSpec::Percent(_)) || spec.has_percentage_component());
+        let outer = if matches!(spec, LengthSpec::Content) || unresolved_percentage {
+            item.child.flex_content_height(avail_width)
+        } else if matches!(
+            spec,
+            LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
+        ) {
+            item.child.wrap(avail_width, avail_height).height
+        } else {
+            item.child.flex_outer_height_for_basis(
+                spec.resolve_height(avail_height, self.font_size, self.root_font_size)
+                    .max(Pt::ZERO),
+                avail_width,
+                avail_height,
+            )
+        };
+        outer.max(Pt::ZERO)
+    }
+
     fn column_lines(&self, avail_width: Pt, avail_height: Pt) -> Vec<Vec<usize>> {
         let n = self.items.len();
         if n == 0 {
@@ -24616,24 +24665,8 @@ impl FlexFlowable {
         let mut current = Vec::new();
         let mut used = Pt::ZERO;
         for idx in 0..n {
-            let item = &self.items[idx];
-            let basis = item.basis.and_then(|spec| match spec {
-                LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial => None,
-                _ => Some(
-                    item.child.flex_outer_height_for_basis(
-                        spec.resolve_height(avail_height, self.font_size, self.root_font_size)
-                            .max(Pt::ZERO),
-                        avail_width,
-                        avail_height,
-                    ),
-                ),
-            });
-            let hypothetical_h = basis.unwrap_or_else(|| {
-                item.child
-                    .wrap(avail_width, avail_height)
-                    .height
-                    .max(Pt::ZERO)
-            });
+            let hypothetical_h =
+                self.column_outer_basis(&self.items[idx], avail_width, avail_height);
             let extra_gap = if current.is_empty() {
                 Pt::ZERO
             } else {
@@ -24667,28 +24700,10 @@ impl FlexFlowable {
         let gap_total = row_gap * (n.saturating_sub(1) as i32);
         let available =
             Self::bounded_height(avail_height).map(|height| (height - gap_total).max(Pt::ZERO));
-        let mut sizes = Vec::with_capacity(n);
-        let mut bases = Vec::with_capacity(n);
-
-        for idx in indices {
-            let item = &self.items[*idx];
-            let basis = item.basis.and_then(|spec| match spec {
-                LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial => None,
-                _ => Some(
-                    item.child.flex_outer_height_for_basis(
-                        spec.resolve_height(avail_height, self.font_size, self.root_font_size)
-                            .max(Pt::ZERO),
-                        avail_width,
-                        avail_height,
-                    ),
-                ),
-            });
-            let mut size = item.child.wrap(avail_width, basis.unwrap_or(avail_height));
-            let base = basis.unwrap_or(size.height).max(Pt::ZERO);
-            size.height = base;
-            bases.push(base);
-            sizes.push(size);
-        }
+        let mut bases: Vec<Pt> = indices
+            .iter()
+            .map(|&idx| self.column_outer_basis(&self.items[idx], avail_width, avail_height))
+            .collect();
         let base_total: Pt = bases.iter().copied().sum();
 
         if let Some(available) = available {
@@ -24746,14 +24761,12 @@ impl FlexFlowable {
             );
         }
 
+        let mut sizes = Vec::with_capacity(n);
         let mut column_w = Pt::ZERO;
-        for (pos, idx) in indices.iter().enumerate() {
-            let measured = self.items[*idx].child.wrap(avail_width, bases[pos]);
-            sizes[pos] = Size {
-                width: measured.width,
-                height: bases[pos],
-            };
-            column_w = column_w.max(measured.width);
+        for (&idx, height) in indices.iter().zip(bases) {
+            let width = self.items[idx].child.wrap(avail_width, height).width;
+            sizes.push(Size { width, height });
+            column_w = column_w.max(width);
         }
         (sizes, column_w)
     }
@@ -25448,6 +25461,7 @@ impl Flowable for FlexFlowable {
 
     fn with_definite_parent_height(&self) -> Box<dyn Flowable> {
         let mut definite = self.clone();
+        definite.auto_column_height = false;
         definite.grid_definite_height = true;
         definite.layout_cache = Arc::new(Mutex::new(None));
         Box::new(definite)
@@ -38979,6 +38993,18 @@ impl Flowable for ContainerFlowable {
         }
     }
 
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        if matches!(self.state.height, LengthSpec::Auto) {
+            return self.wrap(avail_width, huge_pt()).height;
+        }
+        // Measure content independently of a specified height. Keep the
+        // original layout cache for normal sizing and painting.
+        let mut content = self.clone();
+        content.state.height = LengthSpec::Auto;
+        content.state.layout_cache = Arc::new(Mutex::new(None));
+        content.wrap(avail_width, huge_pt()).height
+    }
+
     fn wrap_flexed_width(&self, avail_width: Pt, avail_height: Pt) -> Size {
         let margin =
             self.state
@@ -39753,6 +39779,10 @@ impl Flowable for ClearFlowable {
         self.child.min_content_contribution(avail_width)
     }
 
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        self.child.flex_content_height(avail_width)
+    }
+
     fn flex_min_content_width(&self, avail_width: Pt) -> Option<Pt> {
         self.child.flex_min_content_width(avail_width)
     }
@@ -40103,6 +40133,11 @@ impl Flowable for ExpandedWidthFlowable {
         self.child
             .min_content_contribution(self.expanded_width(avail_width))
             .map(|width| self.collapse_width_contribution(width))
+    }
+
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        self.child
+            .flex_content_height(self.expanded_width(avail_width))
     }
 
     fn flex_min_content_width(&self, avail_width: Pt) -> Option<Pt> {
@@ -40801,6 +40836,15 @@ impl Flowable for MetaFlowable {
 
     fn min_content_contribution(&self, avail_width: Pt) -> Option<Pt> {
         self.child.min_content_contribution(avail_width)
+    }
+
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        let height = self.child.flex_content_height(avail_width);
+        if self.requires_metadata_carrier() && height <= Pt::ZERO && !self.child.out_of_flow() {
+            Pt::from_f32(0.01)
+        } else {
+            height
+        }
     }
 
     fn flex_min_content_width(&self, avail_width: Pt) -> Option<Pt> {
@@ -41647,6 +41691,10 @@ impl Flowable for RelativePositionedFlowable {
 
     fn min_content_contribution(&self, avail_width: Pt) -> Option<Pt> {
         self.child.min_content_contribution(avail_width)
+    }
+
+    fn flex_content_height(&self, avail_width: Pt) -> Pt {
+        self.child.flex_content_height(avail_width)
     }
 
     fn flex_min_content_width(&self, avail_width: Pt) -> Option<Pt> {
@@ -47301,6 +47349,47 @@ mod grid_and_transform_regression_tests {
             })
             .collect();
         assert_eq!(rectangles, vec![(Pt::from_f32(30.0), Pt::from_f32(60.0))]);
+    }
+
+    #[test]
+    fn column_content_basis_ignores_preferred_height_without_changing_normal_layout() {
+        let font = Pt::from_f32(12.0);
+        let width = Pt::from_f32(160.0);
+        let mut margin = EdgeSizes::zero();
+        margin.bottom = LengthSpec::Absolute(Pt::from_f32(4.0));
+        let child = ContainerFlowable::new_pt(vec![Box::new(Spacer::new(60.0))], font, font)
+            .with_height(LengthSpec::Absolute(Pt::from_f32(24.0)))
+            .with_margin(margin);
+        assert_eq!(child.wrap(width, huge_pt()).height, Pt::from_f32(28.0));
+        assert_eq!(child.flex_content_height(width), Pt::from_f32(64.0));
+        assert_eq!(child.wrap(width, huge_pt()).height, Pt::from_f32(28.0));
+
+        let flex = FlexFlowable::new_pt(
+            vec![(
+                Box::new(child) as Box<dyn Flowable>,
+                0.0,
+                0.0,
+                Some(LengthSpec::Percent(0.25)),
+                None,
+            )],
+            FlexDirection::Column,
+            JustifyContent::FlexStart,
+            AlignItems::FlexStart,
+            AlignContent::FlexStart,
+            LengthSpec::Absolute(Pt::ZERO),
+            false,
+            font,
+            font,
+        );
+        let item = &flex.items[0];
+        assert_eq!(
+            flex.column_outer_basis(item, width, huge_pt()),
+            Pt::from_f32(64.0)
+        );
+        assert_eq!(
+            flex.column_outer_basis(item, width, Pt::from_f32(200.0)),
+            Pt::from_f32(54.0)
+        );
     }
 
     #[test]
