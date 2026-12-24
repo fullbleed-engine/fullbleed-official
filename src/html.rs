@@ -9519,6 +9519,52 @@ mod tests {
     }
 
     #[test]
+    fn positioned_panel_keeps_child_margins_inside_its_background() {
+        for position in ["absolute", "fixed"] {
+            let resolver = StyleResolver::new(&format!(
+                "html, body {{ margin: 0; width: 120pt; height: 120pt; }} \
+                 section {{ position: {position}; top: 0; left: 0; width: 80pt; background: red; }} \
+                 div {{ width: 40pt; height: 40pt; margin: 12pt 0 8pt; background: blue; }}"
+            ));
+            let story = html_to_story_with_resolver_and_fonts_and_report(
+                "<html><body><section><div></div></section></body></html>",
+                &resolver,
+                None,
+                None,
+                None,
+                false,
+                false,
+                None,
+                None,
+            );
+            let page = Size {
+                width: Pt::from_f32(120.0),
+                height: Pt::from_f32(120.0),
+            };
+            let mut canvas = Canvas::new(page);
+            for item in story {
+                item.draw(&mut canvas, Pt::ZERO, Pt::ZERO, page.width, page.height);
+            }
+            let rectangles = canvas.finish().pages[0]
+                .commands
+                .iter()
+                .filter_map(|cmd| match cmd {
+                    Command::DrawRect { y, height, .. } => Some((*y, *height)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                rectangles,
+                [
+                    (Pt::ZERO, Pt::from_f32(60.0)),
+                    (Pt::from_f32(12.0), Pt::from_f32(40.0)),
+                ],
+                "{position}"
+            );
+        }
+    }
+
+    #[test]
     fn html_absolute_siblings_paint_in_positive_z_index_order() {
         let resolver = StyleResolver::new(
             "* { box-sizing: border-box; margin: 0; padding: 0; } \
@@ -13247,7 +13293,8 @@ fn container_flowable_with_role_options(
         .with_establishes_stacking_context(establishes_stacking_context(style))
         .with_float_containment(
             matches!(style.display, DisplayMode::FlowRoot)
-                || matches!(style.overflow, OverflowMode::Hidden),
+                || matches!(style.overflow, OverflowMode::Hidden)
+                || matches!(style.position, PositionMode::Absolute | PositionMode::Fixed),
         )
         .with_margin(style.margin)
         .with_inline_paint_snapping(
