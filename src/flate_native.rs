@@ -588,6 +588,16 @@ impl<'a> BitReader<'a> {
         Ok(value)
     }
 
+    // Inspect up to nine bits without consuming the following byte. Stored
+    // blocks and the trailing-data check rely on offset tracking only bytes
+    // actually needed by read_bits. Near the end use the bitwise decoder.
+    fn peek_prefix(&self) -> Option<usize> {
+        let [lo, hi, ..] = self.data[self.offset..] else {
+            return None;
+        };
+        Some(self.bits as usize | (usize::from(u16::from_le_bytes([lo, hi])) << self.bit_count))
+    }
+
     fn align_to_byte(&mut self) {
         self.bits = 0;
         self.bit_count = 0;
@@ -629,8 +639,19 @@ impl<'a> BitReader<'a> {
     }
 }
 
+// Nine bits cover every fixed code. Bound each dynamic table to 512 entries
+// even when the stream contains the maximum 15-bit codes.
+const PREFIX_BITS: u8 = 9;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Prefix {
+    symbol: u16,
+    length: u8,
+}
+
 #[derive(Clone, Debug)]
 struct Huffman {
+    prefixes: Vec<Prefix>,
     codes_by_length: Vec<Vec<(u16, u16)>>,
     max_length: u8,
 }
@@ -667,6 +688,7 @@ impl Huffman {
         }
 
         let max_length = lengths.iter().copied().max().unwrap_or(0);
+        let mut prefixes = vec![Prefix::default(); 1 << max_length.min(PREFIX_BITS)];
         let mut codes_by_length = vec![Vec::new(); usize::from(max_length) + 1];
         for (symbol, &length) in lengths.iter().enumerate() {
             if length == 0 {
@@ -674,16 +696,38 @@ impl Huffman {
             }
             let canonical = next_code[usize::from(length)];
             next_code[usize::from(length)] += 1;
-            codes_by_length[usize::from(length)]
-                .push((reverse_bits(canonical, length), symbol as u16));
+            let wire_code = reverse_bits(canonical, length);
+            codes_by_length[usize::from(length)].push((wire_code, symbol as u16));
+            if length <= PREFIX_BITS {
+                // Bits arrive least significant first. A short code matches
+                // every suffix, including bits belonging to the next symbol.
+                for slot in (usize::from(wire_code)..prefixes.len()).step_by(1 << length) {
+                    prefixes[slot] = Prefix {
+                        symbol: symbol as u16,
+                        length,
+                    };
+                }
+            }
         }
         Ok(Self {
+            prefixes,
             codes_by_length,
             max_length,
         })
     }
 
     fn decode(&self, reader: &mut BitReader<'_>) -> Result<u16, InflateError> {
+        if let Some(bits) = reader.peek_prefix() {
+            let prefix = self.prefixes[bits & (self.prefixes.len() - 1)];
+            if prefix.length != 0 {
+                reader.read_bits(prefix.length)?;
+                return Ok(prefix.symbol);
+            }
+        }
+        self.decode_bitwise(reader)
+    }
+
+    fn decode_bitwise(&self, reader: &mut BitReader<'_>) -> Result<u16, InflateError> {
         let mut code = 0u16;
         for length in 1..=self.max_length {
             code |= (reader.read_bits(1)? as u16) << (length - 1);
@@ -993,6 +1037,65 @@ mod tests {
         let serial = AdlerPartial::for_bytes(&data).to_adler32();
         let parallel = adler32_parallel(&data, 4096);
         assert_eq!(parallel, serial);
+    }
+
+    #[test]
+    fn huffman_prefixes_agree_with_bitwise_decoding_at_every_alignment() {
+        // Complete tree with one symbol at each depth and a pair at depth 15.
+        let mixed = Huffman::from_lengths(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15])
+            .unwrap();
+        let (literals, distances) = fixed_huffman_trees();
+        for tree in [literals, distances, &mixed] {
+            for (length, codes) in tree.codes_by_length.iter().enumerate() {
+                for &(code, symbol) in codes {
+                    for start in 0..8u8 {
+                        for suffix in [0, u32::MAX] {
+                            let word = ((suffix << length) | u32::from(code)) << start;
+                            let bytes = word.to_le_bytes();
+                            let mut fast = BitReader::new(&bytes);
+                            let mut slow = BitReader::new(&bytes);
+                            fast.read_bits(start).unwrap();
+                            slow.read_bits(start).unwrap();
+                            assert_eq!(tree.decode(&mut fast), Ok(symbol));
+                            assert_eq!(tree.decode_bitwise(&mut slow), Ok(symbol));
+                            assert_eq!(fast.offset, slow.offset);
+                            assert_eq!(fast.bit_count, slow.bit_count);
+                            assert_eq!(fast.bits, slow.bits);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn huffman_prefixes_preserve_missing_codes_and_short_input_errors() {
+        let tree = Huffman::from_lengths(&[1, 2, 10]).unwrap();
+        for bytes in [&[][..], &[0], &[3], &[7, 0xff], &[0xff; 3]] {
+            let mut fast = BitReader::new(bytes);
+            let mut slow = BitReader::new(bytes);
+            let expected = tree.decode_bitwise(&mut slow);
+            assert_eq!(tree.decode(&mut fast), expected);
+            assert_eq!(fast.offset, slow.offset);
+            assert_eq!(fast.bit_count, slow.bit_count);
+            assert_eq!(fast.bits, slow.bits);
+        }
+        assert!(tree.decode(&mut BitReader::new(&[0xff; 3])).is_err());
+    }
+
+    #[test]
+    fn huffman_lookahead_leaves_stored_blocks_and_trailing_bytes_intact() {
+        // A fixed block containing 'A', then a byte-aligned stored 'B'.
+        let mixed = decode_hex("7204040100feff42");
+        assert_eq!(deflate_inflate(&mixed, 2).unwrap(), b"AB");
+        assert!(deflate_inflate(&mixed, 1).is_err());
+        for len in 0..mixed.len() {
+            assert!(deflate_inflate(&mixed[..len], 2).is_err());
+        }
+        // A final fixed block with no literals, plus a trailing zero byte.
+        let error = deflate_inflate(&[3, 0, 0], 0).unwrap_err();
+        assert_eq!(error.offset, 2);
+        assert_eq!(error.reason, "trailing bytes after final DEFLATE block");
     }
 
     #[test]

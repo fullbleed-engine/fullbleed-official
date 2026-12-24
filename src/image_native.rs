@@ -651,14 +651,61 @@ pub(crate) fn decode_png_with_options(
         }
     }
 
+    drop(compressed);
+    let rgba = if header.interlace == 0 && header.color_type == 6 && header.bit_depth == 8 {
+        compact_rgba8_rows(header, filtered)?
+    } else {
+        expand_png_samples(header, &auxiliary, &filtered)?
+    };
+    Ok(PngOutput::Pixels(DecodedImage {
+        pixels: RgbaImage {
+            width: header.width,
+            height: header.height,
+            data: rgba,
+        },
+        source_color: header.source_color(),
+        jpeg_adobe_transform: None,
+    }))
+}
+
+// Non-interlaced RGBA8 scanlines already have the output pixel layout.
+// Reconstruct each row into scratch space before overwriting its filter byte.
+// At row y the write starts y bytes before the filter, so it can never reach
+// the next unread row. The inflated buffer becomes the final image.
+fn compact_rgba8_rows(header: PngHeader, mut filtered: Vec<u8>) -> Result<Vec<u8>, ImageError> {
+    let row_bytes = png_row_bytes(header, header.width)?;
+    let mut previous = vec![0; row_bytes];
+    let mut current = vec![0; row_bytes];
+    for y in 0..header.height as usize {
+        let offset = y * (row_bytes + 1);
+        unfilter_png_row(
+            filtered[offset],
+            &filtered[offset + 1..offset + 1 + row_bytes],
+            &previous,
+            4,
+            &mut current,
+            offset,
+        )?;
+        filtered[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(&current);
+        std::mem::swap(&mut current, &mut previous);
+    }
+    filtered.truncate(header.height as usize * row_bytes);
+    Ok(filtered)
+}
+
+fn expand_png_samples(
+    header: PngHeader,
+    auxiliary: &PngAuxiliary,
+    filtered: &[u8],
+) -> Result<Vec<u8>, ImageError> {
     let mut rgba = vec![0u8; image_buffer_len(header.width, header.height, 4).unwrap()];
     if header.interlace == 0 {
         decode_png_pass(
-            &filtered,
+            filtered,
             header,
             header.width,
             (0, 0, 1, 1),
-            &auxiliary,
+            auxiliary,
             &mut rgba,
         )?;
     } else {
@@ -678,23 +725,14 @@ pub(crate) fn decode_png_with_options(
                 header,
                 pass_width,
                 (start_x, start_y, step_x, step_y),
-                &auxiliary,
+                auxiliary,
                 &mut rgba,
             )?;
             source_offset = pass_end;
         }
         debug_assert_eq!(source_offset, filtered.len());
     }
-
-    Ok(PngOutput::Pixels(DecodedImage {
-        pixels: RgbaImage {
-            width: header.width,
-            height: header.height,
-            data: rgba,
-        },
-        source_color: header.source_color(),
-        jpeg_adobe_transform: None,
-    }))
+    Ok(rgba)
 }
 
 const ADAM7_PASSES: [(u32, u32, u32, u32); 7] = [
@@ -865,6 +903,10 @@ fn unfilter_png_row(
             "internal PNG scanline length mismatch",
         ));
     }
+    if filter == 0 {
+        destination.copy_from_slice(source);
+        return Ok(());
+    }
     for index in 0..source.len() {
         let left = if index >= bytes_per_pixel {
             destination[index - bytes_per_pixel]
@@ -878,7 +920,6 @@ fn unfilter_png_row(
             0
         };
         let predictor = match filter {
-            0 => 0,
             1 => left,
             2 => up,
             3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
@@ -1951,6 +1992,48 @@ mod tests {
                 load_from_memory(&png).unwrap().into_rgba8().as_bytes(),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn png_rgba8_compaction_keeps_row_history_and_reuses_the_inflated_buffer() {
+        // Include tall, narrow images where the filter offset eventually
+        // exceeds a whole row of pixels, and vary the filter on every row.
+        for (width, height) in [(1, 41), (3, 17), (257, 9)] {
+            let stride = width as usize * 4 + 1;
+            let mut bytes = Vec::new();
+            for y in 0..height as usize {
+                bytes.push((y % 5) as u8);
+                bytes.extend((1..stride).map(|i| (i * 79 + y * 137) as u8));
+            }
+            let png = make_png(width, height, 8, 6, 0, None, None, &bytes);
+            let header = parse_png_header(&png).unwrap();
+            let expected = expand_png_samples(header, &PngAuxiliary::default(), &bytes).unwrap();
+            let address = bytes.as_ptr();
+            let compacted = compact_rgba8_rows(header, bytes).unwrap();
+            assert_eq!(compacted.as_ptr(), address);
+            assert_eq!(compacted, expected);
+            for reuse in [false, true] {
+                let PngOutput::Pixels(decoded) = decode_png_with_options(&png, reuse).unwrap()
+                else {
+                    panic!("interleaved RGBA needs a separate alpha channel");
+                };
+                assert_eq!(decoded.into_rgba8().into_raw(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn png_rgba8_compaction_reports_an_invalid_late_filter_at_the_original_offset() {
+        let mut bytes = vec![0; 50];
+        bytes[45] = 5;
+        let png = make_png(1, 10, 8, 6, 0, None, None, &bytes);
+        for reuse in [false, true] {
+            let Err(error) = decode_png_with_options(&png, reuse) else {
+                panic!("invalid filter accepted");
+            };
+            assert_eq!(error.offset, 45);
+            assert_eq!(error.reason, "invalid PNG scanline filter");
         }
     }
 
