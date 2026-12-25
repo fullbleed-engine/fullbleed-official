@@ -181,9 +181,9 @@ def verify(exe, cwd, samples, pandoc, example):
 
     ride = (ROOT / "examples/ride-card.html").read_bytes()
     (cwd / "ride-card.html").write_bytes(ride)
-    run("ride-card.html", "--preview", "ride", "--dpi", "144", "--max-pages", "1")
+    run("ride-card.html", "--max-pages", "1", "--preview", "ride-pages", "--dpi", "144")
     itinerary = (cwd / "ride-card.pdf").read_bytes()
-    proof = (cwd / "ride/page-1.png").read_bytes()
+    proof = (cwd / "ride-pages/page-1.png").read_bytes()
     require(run("-", "-", stdin=ride) == itinerary, "itinerary changed in the pipeline")
     # This auto-height column must size its 0% basis to content. Checking
     # extracted text alone misses rows that are present but clipped (#274).

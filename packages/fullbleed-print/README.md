@@ -67,7 +67,7 @@ and edit the places or times. The HTML includes its own A5 print styles.
 Print it from the folder containing the executable.
 
 ```sh
-./fullbleed-print ride-card.html --max-pages 1 --preview proof --dpi 144
+./fullbleed-print ride-card.html --max-pages 1 --preview ride-pages --dpi 144
 ```
 
 [Inspect the PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/ride-card.pdf) ·
