@@ -1,6 +1,6 @@
 [package]
 name = "fullbleed-print"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 description = "Print HTML and CSS to PDF with embedded fonts and PNG previews. Read Markdown, DOCX and ODT with optional Pandoc."
 license = "MIT"
@@ -12,7 +12,7 @@ categories = ["command-line-utilities", "text-processing"]
 include = ["src/**", "tests/**", "assets/**", "Cargo.toml", "Cargo.lock", "LICENSE", "THIRD_PARTY_LICENSES.md", "README.md"]
 
 [dependencies]
-fullbleed = { version = "=2.5.56", features = ["svg_raster"] }
+fullbleed = { version = "=2.5.62", features = ["svg_raster"] }
 
 [profile.release]
 strip = "symbols"

@@ -1,0 +1,103 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Fullbleed Contributors -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Cedar Loop ride card</title>
+<style>
+@page { size: A5; margin: 0; background: #f7f5eb; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font: 15px/20px Inter; color: #163938; }
+header { background: #133735; color: #fffced; padding: 28px 32px 26px; }
+.mast, .end { display: flex; justify-content: space-between;
+  font: 650 11px/16px Inter; letter-spacing: 1.6px; }
+.mast { color: #d4f578; }
+h1 { font: 780 76px/86px Inter; letter-spacing: -1.8px; margin: 10px 0; }
+.badges > span { display: inline-block; margin-right: 8px; }
+.badges > span > span { display: flex; align-items: center; padding: 5px 12px;
+  font: 640 14px/18px Inter; }
+.date { background: #d4f578; color: #133735; }
+.badges > .date > span { padding: 9px 13px; }
+.level { background: #ffd2b5; color: #133735; }
+.length { background: #2f5652; }
+main { padding: 0 32px; }
+.key, .stop { display: flex; align-items: center; }
+.key { height: 48px; font: 680 10px/14px Inter; letter-spacing: 1.2px;
+  border-bottom: 2px solid #163938; }
+.number { width: 55px; }
+.place { width: 267px; }
+.distance { width: 81px; text-align: right; }
+.time { width: 91px; text-align: right; }
+.itinerary, .list { display: flex; flex-direction: column; }
+.itinerary { min-height: 205px; }
+.list, .stops { flex: 1; }
+.stops { overflow: auto; }
+.stop { height: 62px; border-bottom: 1px solid #c3cec1; }
+.stop .number { font: 700 13px/18px Inter; color: #964321; }
+.stop .place { font: 700 19px/24px Inter; letter-spacing: -0.3px; }
+.stop .distance, .stop .time { font: 500 17px/22px Inter; }
+footer { display: flex; align-items: center; background: #d4f578;
+  padding: 17px 16px; margin-top: 22px; }
+footer .symbol { width: 50px; font: 750 30px/38px Inter; }
+footer strong { font: 740 16px/22px Inter; }
+footer p { font: 480 14px/19px Inter; }
+.end { margin-top: 23px; font-size: 10px; color: #3d5d58; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="mast"><strong>SWITCHBACK</strong><span>FIELD SERIES &nbsp; / &nbsp; 04</span></div>
+    <h1>Cedar Loop</h1>
+    <div class="badges"><span class="date"><span>Saturday, 11 July</span></span><span class="level"><span>Social ride</span></span><span class="length"><span>42 km</span></span></div>
+  </header>
+  <main>
+    <div class="key"><span class="number">NO.</span><span class="place">MEETING POINT</span><span class="distance">KM</span><span class="time">TIME</span></div>
+    <section class="itinerary">
+      <div class="list">
+        <div class="stops">
+          <div class="stop">
+            <span class="number">01</span>
+            <span class="place">Harbor steps</span>
+            <span class="distance">0.0</span>
+            <span class="time">07:30</span>
+          </div>
+          <div class="stop">
+            <span class="number">02</span>
+            <span class="place">The boathouse</span>
+            <span class="distance">8.5</span>
+            <span class="time">08:00</span>
+          </div>
+          <div class="stop">
+            <span class="number">03</span>
+            <span class="place">Cedar Mill</span>
+            <span class="distance">16.0</span>
+            <span class="time">08:25</span>
+          </div>
+          <div class="stop">
+            <span class="number">04</span>
+            <span class="place">Quarry overlook</span>
+            <span class="distance">25.5</span>
+            <span class="time">09:05</span>
+          </div>
+          <div class="stop">
+            <span class="number">05</span>
+            <span class="place">Orchard bridge</span>
+            <span class="distance">34.0</span>
+            <span class="time">09:40</span>
+          </div>
+          <div class="stop">
+            <span class="number">06</span>
+            <span class="place">Harbor steps</span>
+            <span class="distance">42.0</span>
+            <span class="time">10:10</span>
+          </div>
+        </div>
+      </div>
+      <footer>
+        <div class="symbol">↗</div>
+        <div><strong>Regroup at each stop</strong><p>Water at Cedar Mill. Coffee after the ride.</p></div>
+      </footer>
+    </section>
+    <div class="end"><span>SWITCHBACK &nbsp; / &nbsp; CYCLE CLUB</span><span>SUMMER &nbsp; 2026</span></div>
+  </main>
+</body>
+</html>
