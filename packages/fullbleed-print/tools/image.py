@@ -51,12 +51,22 @@ def build(dist, report, archive, tag):
         context.mkdir()
         prepare(dist, report, context)
         raw = Path(work) / "docker.tar"
-        docker("buildx", "build", "--network=none", "--provenance=false",
-               "--label", f"org.opencontainers.image.version={VERSION}",
-               "--output", f"type=docker,dest={raw}", "--tag", tag, str(context))
+        # The default Docker driver on Actions cannot export directly to a tar.
+        # Refuse to replace any pre-existing local tag.
+        require(not docker("image", "ls", "-q", tag).strip(), f"Tag already exists locally: {tag}")
+        iid = Path(work) / "id"
+        docker("build", "--network=none", "--provenance=false", "--iidfile", str(iid),
+               "--label", f"org.opencontainers.image.version={VERSION}", "--tag", tag, str(context))
+        original, = json.loads(docker("image", "inspect", tag))
+        require(original["Id"] == iid.read_text().strip(), "Image ID after build")
+        docker("image", "save", "--output", str(raw), tag)
+        require(docker("image", "inspect", "--format", "{{.Id}}", tag).decode().strip() == original["Id"],
+                "Tag changed before reload")
+        docker("image", "rm", tag)
         with archive.open("xb") as file, gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as out:
             with raw.open("rb") as src:
                 shutil.copyfileobj(src, out)
+        return original["Id"]
 
 
 def check(report, archive, tag, ride):
@@ -97,8 +107,9 @@ def main():
     arch = TARGETS[report["target"]].removeprefix("linux-")
     tag = f"{NAME}:{VERSION}"
     archive = dist / f"{NAME}-{VERSION}-docker-{arch}.tar.gz"
-    build(dist, report, archive, tag)
+    built_id = build(dist, report, archive, tag)
     result = check(report, archive, tag, (dist / "samples/ride-card.html").read_bytes())
+    require(result["id"] == built_id, "Image ID changed when reloaded")
     (dist / "image.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf8")
     print(json.dumps(result))
 
