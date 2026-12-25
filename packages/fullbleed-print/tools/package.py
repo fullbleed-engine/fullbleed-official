@@ -179,8 +179,23 @@ def verify(exe, cwd, samples, pandoc, example):
     require(card.startswith(b"%PDF-"), "font fallback")
     run("-", "-", "--font", "symbols.ttf", "--font", "symbols.ttf", stdin=symbols, status=1)
 
+    ride = (ROOT / "examples/ride-card.html").read_bytes()
+    (cwd / "ride-card.html").write_bytes(ride)
+    run("ride-card.html", "--preview", "ride", "--dpi", "144", "--max-pages", "1")
+    itinerary = (cwd / "ride-card.pdf").read_bytes()
+    proof = (cwd / "ride/page-1.png").read_bytes()
+    require(run("-", "-", stdin=ride) == itinerary, "itinerary changed in the pipeline")
+    # This auto-height column must size its 0% basis to content. Checking
+    # extracted text alone misses rows that are present but clipped (#274).
+    rule = b".list, .stops { flex: 1; }"
+    require(ride.count(rule) == 1, "missing flexible itinerary column")
+    control = ride.replace(rule, b".list, .stops { flex: none; }")
+    run("-", "control.pdf", "--preview", "control", "--dpi", "144", "--max-pages", "1", stdin=control)
+    require(proof == (cwd / "control/page-1.png").read_bytes(), "clipped itinerary rows or moved footer")
+
     samples.mkdir()
     for name, data in {
+        "ride-card.html": ride, "ride-card.pdf": itinerary, "ride-card.png": proof,
         "invoice.pdf": pdf, "invoice.png": png, "invoice.css": css, "invoice.html": html,
         "two.pdf": (cwd / "two.pdf").read_bytes(), "logo.pdf": logo,
         "logo.png": (cwd / "logo/page-1.png").read_bytes(), "symbols.pdf": card,

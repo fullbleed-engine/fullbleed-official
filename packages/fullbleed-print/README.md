@@ -1,21 +1,24 @@
 # Print HTML, Markdown and Word documents to PDF with one native command
 
 `fullbleed-print` reads a local file or stdin and writes a PDF. The executable
-includes Fullbleed 2.5.56, Inter, DM Serif Display, Bebas Neue and an editable
+includes Fullbleed 2.5.62, Inter, DM Serif Display, Bebas Neue and an editable
 invoice. HTML and CSS work offline without a browser, Python or system fonts.
 For Markdown, Word and OpenDocument files, install Pandoc as a local reader.
 
 ## Get the command
 
-Download the 0.3.0 archive for your computer. The binaries are unsigned.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/SHA256SUMS)
+[Install with Homebrew or Scoop](https://docs.fullbleed.dev/guides/html-to-pdf-cli/#install-fullbleed-print) ·
+[Use Docker](#print-html-with-docker) · [Try an itinerary](#print-a-six-stop-itinerary)
+
+Download the 0.3.1 archive for your computer. The binaries are unsigned.
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/SHA256SUMS)
 and extract it.
 
 | System | Intel / AMD 64-bit | ARM64 |
 | --- | --- | --- |
-| Linux | [Linux x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-linux-x86_64.tar.gz) | [Linux arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-linux-arm64.tar.gz) |
-| macOS | [macOS x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-macos-x86_64.tar.gz) | [macOS Apple silicon](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-macos-arm64.tar.gz) |
-| Windows | [Windows x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-windows-x86_64.zip) | [Windows arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/fullbleed-print-0.3.0-windows-arm64.zip) |
+| Linux | [Linux x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-linux-x86_64.tar.gz) | [Linux arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-linux-arm64.tar.gz) |
+| macOS | [macOS x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-macos-x86_64.tar.gz) | [macOS Apple silicon](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-macos-arm64.tar.gz) |
+| Windows | [Windows x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-windows-x86_64.zip) | [Windows arm64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-windows-arm64.zip) |
 
 Open a terminal in the extracted folder. On Windows use `.\fullbleed-print.exe`
 in place of `./fullbleed-print`. To build from a source checkout, run
@@ -57,10 +60,49 @@ Edit the customer in `fullbleed-demo/invoice.html` or change the colors in
 ./fullbleed-print fullbleed-demo/invoice.html revision.pdf --css fullbleed-demo/invoice.css --max-pages 1 --preview proof
 ```
 
+### Print a six-stop itinerary
+
+[Save ride-card.html](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/ride-card.html)
+and edit the places or times. The HTML includes its own A5 print styles.
+Print it from the folder containing the executable.
+
+```sh
+./fullbleed-print ride-card.html --max-pages 1 --preview proof --dpi 144
+```
+
+[Inspect the PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/ride-card.pdf) ·
+[View the preview](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/ride-card.png) ·
+[Generate the stops from JSON in Python](https://docs.fullbleed.dev/guides/printable-itinerary/)
+
+## Print HTML with Docker
+
+Download the image archive for your Linux container platform.
+Choose [x86_64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-docker-x86_64.tar.gz)
+or [ARM64](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/fullbleed-print-0.3.1-docker-arm64.tar.gz)
+and verify the archive against [SHA256SUMS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/SHA256SUMS).
+Load it once with [docker image load](https://docs.docker.com/reference/cli/docker/image/load/).
+For ARM64, change `x86_64` to `arm64` on the first line.
+
+```sh
+docker image load -i fullbleed-print-0.3.1-docker-x86_64.tar.gz
+docker run --rm --pull=never --network=none --read-only fullbleed-print:0.3.1 /examples/ride-card.html - > ride.pdf
+docker run --rm --pull=never --network=none --read-only -i fullbleed-print:0.3.1 < report.html > report.pdf
+```
+
+The second command prints the included example. For the third, use a trusted
+HTML file with inline CSS and embedded images. The default command reads HTML
+from stdin and writes PDF bytes to stdout. No host folder is mounted. Use a
+POSIX shell, leave the terminal flag `-t` off and use fresh output names.
+Redirection can replace existing files, even on failure.
+
+The image runs the same Linux binary as a non-root user. It contains the
+executable with its embedded fonts, notices and two HTML examples. For
+Markdown and Office input, use the native command with Pandoc.
+
 ## Turn a draft into a report
 
-[Download the editable report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/field-notes.zip)
-or [open its PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.0/activity.pdf).
+[Download the editable report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/field-notes.zip)
+or [open its PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-print-v0.3.1/activity.pdf).
 Install [Pandoc](https://pandoc.org/installing.html), make sure `pandoc --version`
 works in your terminal and extract the sample into the executable's folder.
 
@@ -86,7 +128,7 @@ limit including your CSS.
 - Pandoc reads the content and Fullbleed lays it out again. Headings, tables
   and images can move. Word page breaks, headers and exact page geometry
   may change. Check the previews before sharing.
-- Print styles start with [manuscript.css](https://github.com/fullbleed-engine/fullbleed-official/blob/fullbleed-print-v0.3.0/packages/fullbleed-print/assets/manuscript.css).
+- Print styles start with [manuscript.css](https://github.com/fullbleed-engine/fullbleed-official/blob/fullbleed-print-v0.3.1/packages/fullbleed-print/assets/manuscript.css).
   Add `--css FILE` to override those rules. Pandoc warnings stop the export.
 
 ## Use in scripts

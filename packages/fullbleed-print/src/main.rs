@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 const VERSION: &str = concat!(
     "fullbleed-print ",
     env!("CARGO_PKG_VERSION"),
-    " (Fullbleed 2.5.56)"
+    " (Fullbleed 2.5.62)"
 );
 
 fn new_dir(path: &Path) -> Result<()> {

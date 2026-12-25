@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "fullbleed"
-version = "2.5.56"
+version = "2.5.62"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cbb963b7a4708b11e3966cc953796e09e64dd1b9676f911feac883e9e3df490"
+checksum = "a47db34f75f7f01d639832fc57c5e6984430dee5ef689cdb449a2cb43fc4930b"
 dependencies = [
  "fullbleed_audit_contract",
  "subsetter",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "fullbleed-print"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "fullbleed",
 ]
