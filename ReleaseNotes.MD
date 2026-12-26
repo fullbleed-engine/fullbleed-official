@@ -1,3 +1,25 @@
+# Fullbleed Release Notes - 2.5.63
+
+## Use less memory when printing large PNGs
+
+A detailed screenshot can require millions of short-lived compression
+tokens. Fullbleed now writes each 128 KiB block as soon as it has been
+matched. Each worker keeps one block of tokens in memory at a time.
+The input pixels, compressed data and PDF still need their own storage.
+
+This change applies automatically to the native compressor, including
+RGBA images with partially transparent pixels. No change to templates,
+flags or dependencies is needed. The PNG stream reuse option stays off
+by default.
+
+The [development comparison](https://github.com/fullbleed-engine/fullbleed-official/pull/281)
+includes the test inputs, a Rust harness and before-and-after measurements.
+The largest savings came from noisy images. Flat graphics showed little
+change, and some timings increased slightly. The [original report](https://github.com/fullbleed-engine/fullbleed-official/issues/167)
+describes the photo and screenshot workloads that prompted this work.
+
+[Release checks](docs/release/2.5.63-runbook.md)
+
 # Fullbleed Release Notes - 2.5.62
 
 ## Keep all the rows in a flex column
