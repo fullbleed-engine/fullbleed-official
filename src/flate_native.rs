@@ -126,6 +126,23 @@ impl BitWriter {
         }
     }
 
+    // A fixed-Huffman block ends at a bit boundary. Only finish() may
+    // pad the stream to a byte, after all workers' blocks have been joined.
+    fn append(&mut self, next: &Self) {
+        let shift = self.bit_count;
+        if shift == 0 {
+            self.out.extend_from_slice(&next.out);
+        } else {
+            let mut carry = self.bit_buf as u8;
+            for &byte in &next.out {
+                self.out.push(carry | (byte << shift));
+                carry = byte >> (8 - shift);
+            }
+            self.bit_buf = u64::from(carry);
+        }
+        self.write_bits(next.bit_buf as u32, next.bit_count);
+    }
+
     fn finish(mut self) -> Vec<u8> {
         if self.bit_count > 0 {
             self.out.push((self.bit_buf & 0xFF) as u8);
@@ -330,7 +347,7 @@ fn reverse_bits(mut value: u16, len: u8) -> u16 {
     out
 }
 
-fn fixed_litlen_code(sym: u16) -> (u16, u8) {
+const fn fixed_litlen_code(sym: u16) -> (u16, u8) {
     match sym {
         0..=143 => (0x30 + sym, 8),
         144..=255 => (0x190 + (sym - 144), 9),
@@ -341,9 +358,19 @@ fn fixed_litlen_code(sym: u16) -> (u16, u8) {
 }
 
 fn write_fixed_litlen(bw: &mut BitWriter, sym: u16) {
-    let (code, len) = fixed_litlen_code(sym);
-    let bits = reverse_bits(code, len) as u32;
-    bw.write_bits(bits, len);
+    // The canonical wire codes are fixed for every block.
+    const CODES: [(u16, u8); 288] = {
+        let mut codes = [(0, 0); 288];
+        let mut i = 0;
+        while i < codes.len() {
+            let (value, len) = fixed_litlen_code(i as u16);
+            codes[i] = (value.reverse_bits() >> (16 - len), len);
+            i += 1;
+        }
+        codes
+    };
+    let (bits, len) = CODES[sym as usize];
+    bw.write_bits(u32::from(bits), len);
 }
 
 fn write_fixed_dist(bw: &mut BitWriter, sym: u16) {
@@ -413,12 +440,6 @@ fn encode_chunk_fixed_huffman(bw: &mut BitWriter, chunk: &ChunkPlan, final_block
     write_fixed_litlen(bw, 256);
 }
 
-fn estimate_deflate_capacity(input_len: usize) -> usize {
-    // Empirical upper-bound-ish heuristic for fixed-Huffman + literals.
-    // We can emit roughly <= 2x input bits on very small chunks plus headers.
-    2 + input_len.saturating_mul(2) + 64
-}
-
 pub(crate) fn zlib_deflate_parallel(data: &[u8]) -> Vec<u8> {
     zlib_deflate_with_chain(data, MAX_CHAIN_STEPS)
 }
@@ -440,23 +461,39 @@ pub(crate) fn zlib_deflate_compiled_flow(
 }
 
 fn zlib_deflate_with_chain(data: &[u8], max_chain_steps: usize) -> Vec<u8> {
-    let ranges = chunk_ranges(data.len(), LZ77_CHUNK_BYTES);
-
-    let plans = crate::parallel::map_ordered(&ranges, |(start, end)| {
-        plan_lz77_chunk_with_chain(&data[*start..*end], max_chain_steps)
+    // Keep the same DEFLATE block boundaries at every thread count. Each
+    // worker encodes one block at a time so only one token plan stays live
+    // per worker, even when a large image consists almost entirely of literals.
+    let blocks = chunk_ranges(data.len(), LZ77_CHUNK_BYTES);
+    let workers = crate::parallel::current_num_threads().min(blocks.len());
+    let groups: Vec<_> = blocks.chunks(blocks.len().div_ceil(workers)).collect();
+    let outputs = crate::parallel::map_indexed_ordered(&groups, |idx, group| {
+        let mut bw = BitWriter::with_capacity(data.len().min(LZ77_CHUNK_BYTES) + 8);
+        if idx == 0 {
+            // zlib header: DEFLATE with a 32 KiB window and fast compression hint.
+            bw.out.extend_from_slice(&[0x78, 0x01]);
+        }
+        for &(start, end) in *group {
+            let plan = plan_lz77_chunk_with_chain(&data[start..end], max_chain_steps);
+            encode_chunk_fixed_huffman(&mut bw, &plan, end == data.len());
+        }
+        bw
     });
 
-    let adler = adler32_parallel(data, DEFAULT_ADLER_CHUNK);
-
-    let mut bw = BitWriter::with_capacity(estimate_deflate_capacity(data.len()));
-    // zlib header: CMF=0x78 (deflate + 32K window), FLG=0x01 (valid FCHECK, fast hint).
-    bw.out.extend_from_slice(&[0x78, 0x01]);
-
-    for (idx, plan) in plans.iter().enumerate() {
-        let final_block = idx + 1 == plans.len();
-        encode_chunk_fixed_huffman(&mut bw, plan, final_block);
+    // Reuse the first buffer. Allow one carry byte per join plus final
+    // padding and the four-byte Adler checksum.
+    let mut streams = outputs.into_iter();
+    let mut bw = streams.next().expect("even empty input has one block");
+    let remaining = streams
+        .as_slice()
+        .iter()
+        .map(|s| s.out.len() + 1)
+        .sum::<usize>();
+    bw.out.reserve_exact(remaining + 5);
+    for stream in streams {
+        bw.append(&stream);
     }
-
+    let adler = adler32_parallel(data, DEFAULT_ADLER_CHUNK);
     let mut out = bw.finish();
     out.extend_from_slice(&adler.to_be_bytes());
     out
@@ -923,6 +960,51 @@ mod tests {
             (len + 65_535 - 1) / 65_535
         };
         2 + 4 + len + blocks * 5
+    }
+
+    #[test]
+    fn bit_writer_appends_at_every_alignment() {
+        for prefix in 0..8 {
+            for suffix in 0..8 {
+                for len in [0, 1, 7, 8, 13, 32] {
+                    let mut left = BitWriter::default();
+                    let mut right = BitWriter::default();
+                    let mut expected = BitWriter::default();
+                    for writer in [&mut left, &mut expected] {
+                        writer.write_bits(0x55 & ((1 << prefix) - 1), prefix);
+                    }
+                    for writer in [&mut right, &mut expected] {
+                        for i in 0..len {
+                            writer.write_bits(0xb5 ^ i, 8);
+                        }
+                        writer.write_bits(0x39 & ((1 << suffix) - 1), suffix);
+                    }
+                    left.append(&right);
+                    assert_eq!(left.bit_count, expected.bit_count);
+                    assert_eq!(left.bit_buf, expected.bit_buf);
+                    left.write_bits(0xad, 8);
+                    expected.write_bits(0xad, 8);
+                    assert_eq!(left.finish(), expected.finish(), "{prefix}/{len}/{suffix}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zlib_lz77_preserves_wire_bytes_across_uneven_worker_groups() {
+        let src: Vec<u8> = (0..4 * LZ77_CHUNK_BYTES + 21)
+            .map(|i| if i % 100 < 12 { (i % 213) as u8 } else { b'X' })
+            .collect();
+        let encode =
+            |threads| crate::parallel::with_thread_count(threads, || zlib_deflate_parallel(&src));
+        let original = encode(1);
+        // Length and checksum of the compressed stream from the serial bit writer.
+        assert_eq!(original.len(), 16_282);
+        assert_eq!(AdlerPartial::for_bytes(&original).to_adler32(), 0x21a2_b937);
+        assert_eq!(zlib_inflate(&original, src.len()).unwrap(), src);
+        for threads in [2, 3, 4, 7] {
+            assert_eq!(encode(threads), original, "{threads} threads");
+        }
     }
 
     #[test]
