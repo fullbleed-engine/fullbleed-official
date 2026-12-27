@@ -189,6 +189,7 @@ fn retained_prefix_state(
                             | crate::link_semantics::META_LINK_TARGET
                             | crate::link_semantics::META_LINK_LABEL
                             | crate::link_semantics::META_DESTINATION
+                            | crate::link_semantics::META_BOOKMARK
                             | crate::link_semantics::META_NAVIGATION_SUPPRESSED
                     ) =>
                 {

@@ -7,8 +7,8 @@ use crate::canvas::{
 };
 use crate::font::FontRegistry;
 use crate::link_semantics::{
-    META_DESTINATION, META_LINK_ID, META_LINK_LABEL, META_LINK_TARGET, META_NAVIGATION_SUPPRESSED,
-    local_fragment,
+    META_BOOKMARK, META_DESTINATION, META_LINK_ID, META_LINK_LABEL, META_LINK_TARGET,
+    META_NAVIGATION_SUPPRESSED, local_fragment,
 };
 use crate::pdf::CompiledFlowTextOverride;
 use crate::pdf_link_geometry::{Matrix, Point, Quad, Region, flatten_cubic};
@@ -70,6 +70,8 @@ pub(crate) struct PageLinks {
 pub(crate) struct DocumentLinks {
     pub pages: Vec<PageLinks>,
     pub destinations: BTreeMap<String, (usize, Point)>,
+    // Ordinals keep the hierarchy in source order even for reordered boxes.
+    pub headings: BTreeMap<usize, Heading>,
 }
 
 impl DocumentLinks {
@@ -96,6 +98,8 @@ impl DocumentLinks {
             let mut collector = Collector {
                 registry,
                 forms: &forms,
+                page_index,
+                headings: &mut result.headings,
                 output: PageLinks::default(),
                 link_indices: HashMap::new(),
                 labels: HashMap::new(),
@@ -197,6 +201,7 @@ pub(crate) fn has_navigation(commands: &[Command]) -> bool {
         Command::Meta { key, .. } => {
             key == META_LINK_ID
                 || key == META_DESTINATION
+                || key == META_BOOKMARK
                 || key == META_LINK_RECT
                 || key == META_LINK_QUAD
         }
@@ -287,6 +292,8 @@ struct Scope {
     label: Option<String>,
     destinations: Vec<String>,
     navigation_suppressed: bool,
+    heading: Option<usize>,
+    out_of_flow: bool,
 }
 
 #[derive(Default)]
@@ -330,9 +337,56 @@ impl Path {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct Heading {
+    pub level: u8,
+    pub title: String,
+    pub destination: Option<(usize, Point)>,
+    automatic: bool,
+    last_line: Option<(usize, f64)>,
+}
+
+impl Heading {
+    fn parse(value: &str) -> Option<(usize, Self)> {
+        let mut parts = value.splitn(3, ':');
+        let ordinal = parts.next()?.parse().ok()?;
+        let level = parts.next()?.parse().ok()?;
+        let label = parts.next()?;
+        (1..=6).contains(&level).then(|| {
+            (
+                ordinal,
+                Self {
+                    level,
+                    title: label.to_owned(),
+                    destination: None,
+                    automatic: label.is_empty(),
+                    last_line: None,
+                },
+            )
+        })
+    }
+
+    fn append(&mut self, text: &str, page: usize, y: f64, size: f64) {
+        if !self.automatic {
+            return;
+        }
+        // Wrapped text loses its separating space at a line boundary.
+        if self
+            .last_line
+            .is_some_and(|(p, top)| p != page || (top - y).abs() > size * 0.65)
+        {
+            self.title.push(' ');
+        }
+        self.title.push_str(text);
+        self.last_line = Some((page, y));
+    }
+}
+
 struct Collector<'a> {
     registry: Option<&'a FontRegistry>,
     forms: &'a Forms,
+    page_index: usize,
+    headings: &'a mut BTreeMap<usize, Heading>,
     output: PageLinks,
     link_indices: HashMap<String, usize>,
     labels: HashMap<String, String>,
@@ -365,7 +419,7 @@ impl Collector<'_> {
         }
     }
 
-    fn region(&mut self, scope: &Scope, state: &State, region: Region) {
+    fn region(&mut self, scope: &Scope, state: &State, region: Region, text: Option<&str>) {
         if scope.navigation_suppressed || state.transparent_placement {
             return;
         }
@@ -373,7 +427,14 @@ impl Collector<'_> {
         let Some(bounds) = region.bounds() else {
             return;
         };
-        self.destination(scope, Point::new(bounds[0], bounds[3]));
+        let point = Point::new(bounds[0], bounds[3]);
+        self.destination(scope, point);
+        if let Some(heading) = scope.heading.and_then(|id| self.headings.get_mut(&id)) {
+            heading.destination.get_or_insert((self.page_index, point));
+            if let Some(text) = text {
+                heading.append(text, self.page_index, point.y, pt(state.size));
+            }
+        }
         let (Some(id), Some(target)) = (&scope.source_id, &scope.target) else {
             return;
         };
@@ -395,7 +456,7 @@ impl Collector<'_> {
 
     fn rectangle(&mut self, scope: &Scope, state: &State, x: f64, y: f64, width: f64, height: f64) {
         if let Some(quad) = Quad::rectangle(state.matrix, x, y, width, height) {
-            self.region(scope, state, Region::quad(quad));
+            self.region(scope, state, Region::quad(quad), None);
         }
     }
 
@@ -507,13 +568,26 @@ impl Collector<'_> {
                     state.stroke =
                         ((*stroke * 1000.0).round() as i32).clamp(0, 1000) as f32 / 1000.0;
                 }
-                Command::Meta { key, .. } if key == META_DIAGNOSTIC_SCOPE_BEGIN_KEY => {
-                    scopes.push(scope.clone())
+                Command::Meta { key, value } if key == META_DIAGNOSTIC_SCOPE_BEGIN_KEY => {
+                    scopes.push(scope.clone());
+                    scope.out_of_flow |= value == "out-of-flow";
                 }
                 Command::Meta { key, .. } if key == META_DIAGNOSTIC_SCOPE_END_KEY => {
                     scope = scopes.pop().ok_or_else(|| {
                         io::Error::new(io::ErrorKind::InvalidData, "unbalanced link metadata scope")
                     })?;
+                }
+                Command::Meta { key, value } if key == META_BOOKMARK => {
+                    scope.heading = Heading::parse(value).and_then(|(id, heading)| {
+                        let entry = self.headings.entry(id).or_insert(heading);
+                        // Fixed overlays replay on every page. In-flow headings
+                        // can genuinely continue onto the following page.
+                        let repeated = scope.out_of_flow
+                            && entry
+                                .destination
+                                .is_some_and(|(page, _)| page != self.page_index);
+                        (!repeated).then_some(id)
+                    });
                 }
                 Command::Meta { key, value } if key == META_LINK_ID => {
                     scope.source_id = Some(value.clone());
@@ -533,7 +607,17 @@ impl Collector<'_> {
                     scope.navigation_suppressed = value == "true";
                 }
                 Command::Meta { key, value } if key == META_READING_TEXT_KEY => {
-                    self.text(&scope, value)
+                    self.text(&scope, value);
+                    if !scope.navigation_suppressed && !value.is_empty() && value.trim().is_empty()
+                    {
+                        if let Some(heading) =
+                            scope.heading.and_then(|id| self.headings.get_mut(&id))
+                        {
+                            if heading.automatic {
+                                heading.title.push(' ');
+                            }
+                        }
+                    }
                 }
                 Command::Meta { key, value } if key == META_LINK_RECT && state.fill > 0.0 => {
                     if let Some([x, y, width, box_height]) = coordinates::<4>(value) {
@@ -563,7 +647,7 @@ impl Collector<'_> {
                             ))
                         });
                         if let Some(quad) = Quad::new(points) {
-                            self.region(&scope, &state, Region::quad(quad));
+                            self.region(&scope, &state, Region::quad(quad), None);
                         }
                     }
                 }
@@ -622,14 +706,15 @@ impl Collector<'_> {
                     self.text(&scope, clean);
                     if state.text_visible() {
                         let (width, ascent, descent) = self.text_metrics(&state, text);
-                        self.rectangle(
-                            &scope,
-                            &state,
+                        if let Some(quad) = Quad::rectangle(
+                            state.matrix,
                             pt(x),
                             height - pt(*y) - pt(state.size) - descent,
                             width,
                             ascent + descent,
-                        );
+                        ) {
+                            self.region(&scope, &state, Region::quad(quad), Some(clean));
+                        }
                     }
                 }
                 Command::DrawStringTransformed {
@@ -657,14 +742,15 @@ impl Collector<'_> {
                             pt(x),
                             pt(*y),
                         ]));
-                        self.rectangle(
-                            &scope,
-                            &transformed,
+                        if let Some(quad) = Quad::rectangle(
+                            transformed.matrix,
                             0.0,
                             -descent,
                             width,
                             ascent + descent,
-                        );
+                        ) {
+                            self.region(&scope, &transformed, Region::quad(quad), Some(clean));
+                        }
                     }
                 }
                 Command::DrawGlyphRun {

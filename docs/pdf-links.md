@@ -45,6 +45,15 @@ Empty targets do not add a line box or normal-flow height. Hidden, transparent,
 and clipped targets can still identify a destination; `display:none` targets
 cannot. Invisible link content does not create an active click region.
 
+## PDF bookmarks from headings
+
+On `master`, add `data-fb-bookmarks="headings"` to `body` to create a nested
+outline in the reader's bookmarks panel. Set `data-fb-bookmark="Short title"` on
+a heading to change its label or `data-fb-bookmark=""` to leave it out. This
+source feature targets ordinary and `tagged` PDFs. It postdates 2.6.0a14.
+
+[Open the proof sheet and try the Rust, Python or component examples](../examples/bookmarks/).
+
 ## Python components and HTML export
 
 ```python

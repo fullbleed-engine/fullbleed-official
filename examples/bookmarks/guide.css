@@ -1,0 +1,28 @@
+@page { size: A5; margin: 15mm 14mm; }
+
+body { margin: 0; color: #172f38; font: 12pt/17pt Helvetica; }
+p, h1, h2, h3 { margin: 0; }
+h1, h2, .deck { font-family: Times; }
+h1 { font-size: 55pt; line-height: 59pt; margin-top: 13pt; }
+h2 { font-size: 33pt; line-height: 40pt; margin-top: 17pt; }
+h3 { font-size: 14pt; line-height: 18pt; margin: 18pt 0 4pt; }
+a { color: #105955; text-decoration: underline; }
+
+.page { break-before: page; }
+.line, .label, .log, .back {
+  font: bold 9pt/13pt Helvetica;
+  letter-spacing: 1pt;
+}
+.line { border-top: 4pt solid #172f38; padding-top: 6pt; }
+.deck { font-size: 17pt; line-height: 21pt; margin-bottom: 17pt; }
+.label { margin: 17pt 0 7pt; color: #9b361e; }
+.entry { border-top: 0.8pt solid #a3bbb8; padding: 6pt 0; font-weight: bold; }
+.note { margin-top: 13pt; font-size: 10pt; line-height: 14pt; }
+.log, .back { margin-top: 24pt; border-top: 1pt solid #a3bbb8; padding-top: 8pt; }
+
+.rule { width: 50mm; height: 12mm; background: #f35b3d; }
+table { border-collapse: collapse; width: 100%; }
+td { width: 20%; text-align: center; padding: 3pt 0; font-size: 9pt; }
+.swatches td { height: 40pt; }
+.type { padding: 10pt 12pt; background: #f6e9cc; }
+.type p { line-height: 19pt; }

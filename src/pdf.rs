@@ -1,4 +1,5 @@
 mod color;
+mod outlines;
 
 use crate::canvas::{
     Command, Document, ImageSourceClip, META_HTML_FIGURE_GROUP_KEY, META_LIST_NUMBERING_KEY, Page,
@@ -1583,6 +1584,7 @@ pub(crate) struct PdfStreamWriter<'a, W: Write> {
     page_parent_tree_keys: Vec<usize>,
     next_parent_tree_key: usize,
     active_semantic_forms: Vec<String>,
+    outline: outlines::Outline,
     page_ids: Vec<usize>,
     page_content_bytes: Vec<usize>,
     page_content_stream_count: usize,
@@ -2020,6 +2022,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             page_parent_tree_keys: Vec::new(),
             next_parent_tree_key: 0,
             active_semantic_forms: Vec::new(),
+            outline: outlines::Outline::default(),
             page_ids: Vec::new(),
             page_content_bytes: Vec::new(),
             page_content_stream_count: 0,
@@ -2074,6 +2077,14 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
     fn register_document_links(&mut self, links: &DocumentLinks) {
         let first_page = self.page_ids.len() + self.pending_compiled_flow_pages.len();
         self.current_link_document = first_page;
+        // Limit headings to ordinary and explicitly tagged documents. Special
+        // profiles have their own navigation and conformance requirements.
+        if matches!(
+            self.options.pdf_profile,
+            PdfProfile::None | PdfProfile::Tagged
+        ) {
+            self.outline.append(links, first_page);
+        }
         if matches!(
             self.options.pdf_profile,
             PdfProfile::PdfX4 | PdfProfile::PdfVt1
@@ -3678,6 +3689,9 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         }
 
         let mut catalog = format!("<< /Type /Catalog /Pages {} 0 R", PDF_PAGES_ID);
+        if let Some(root) = self.write_outline()? {
+            catalog.push_str(&format!(" /Outlines {root} 0 R"));
+        }
         if let Some(lang) = doc_lang.as_deref() {
             catalog.push_str(&format!(" /Lang ({})", escape_pdf_string(lang)));
         }
