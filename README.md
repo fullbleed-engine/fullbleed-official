@@ -64,6 +64,11 @@ or start with a package below.
 [![Print PDF with Fullbleed](https://fullbleed-engine.github.io/fullbleed-node/print-pdf.svg)](https://fullbleed-engine.github.io/fullbleed-node/#github=fullbleed-engine/fullbleed-official/blob/master/README.md&theme=field&paper=A4&section=your-first-pdf)
 [Print the quickstart](https://fullbleed-engine.github.io/fullbleed-node/#github=fullbleed-engine/fullbleed-official/blob/master/README.md&theme=field&paper=A4&section=your-first-pdf) or [give your own README a print button](https://github.com/fullbleed-engine/fullbleed-node/tree/main/examples/markdown#add-a-print-pdf-badge-to-a-public-github-project).
 
+Rendering HTML supplied by a client? The current source build can
+[limit PDF and PNG image reads to supplied bytes](docs/bundled-assets.md).
+Pass a logo in memory with `AssetBundle.add_bytes`, then call
+`render_pdf_bundled_assets`. Ordinary renders can still load images from disk.
+
 ## Your first PDF
 
 To try an existing design, open the [invoice generator](https://docs.fullbleed.dev/invoice-generator/).

@@ -1145,12 +1145,8 @@ impl FullBleed {
         mut progress: impl FnMut(AuthoringPreviewProgress),
         bundled_assets_only: bool,
     ) -> Result<AuthoringPreviewArtifactV1, FullBleedError> {
-        let asset_audit = bundled_assets_only.then(|| {
-            Arc::new(crate::assets::AssetReadContext {
-                bundle: Arc::clone(&self.asset_bundle),
-                blocked: std::sync::atomic::AtomicUsize::new(0),
-            })
-        });
+        let asset_audit =
+            bundled_assets_only.then(|| crate::assets::AssetReadContext::new(&self.asset_bundle));
         let _asset_scope = crate::assets::AssetReadScope::enter(asset_audit.clone());
         let started = Timer::now();
         check_cancelled(cancellation)?;
@@ -1252,7 +1248,7 @@ impl FullBleed {
         });
         if asset_audit
             .as_ref()
-            .is_some_and(|audit| audit.blocked.load(Ordering::Relaxed) != 0)
+            .is_some_and(|audit| audit.was_blocked())
         {
             return Err(FullBleedError::InvalidConfiguration("ASSET_FILESYSTEM_BLOCKED: Authoring preview requires supplied asset bytes; vendor the missing image or use an inline data URI".into()));
         }

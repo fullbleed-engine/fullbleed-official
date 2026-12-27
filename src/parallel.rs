@@ -68,13 +68,17 @@ where
     }
 
     let chunk_len = items.len().div_ceil(worker_count);
+    // Table layout and page workers can resolve images independently.
+    let assets = crate::assets::AssetReadScope::current();
     let mut completed = std::thread::scope(|scope| {
         let (sender, receiver) = std::sync::mpsc::channel();
         for (chunk_index, chunk) in items.chunks(chunk_len).enumerate() {
             let sender = sender.clone();
             let operation = &operation;
             let start = chunk_index * chunk_len;
+            let assets = assets.clone();
             scope.spawn(move || {
+                let _assets = crate::assets::AssetReadScope::enter(assets);
                 let _worker = WorkerGuard::enter();
                 let values = chunk
                     .iter()
