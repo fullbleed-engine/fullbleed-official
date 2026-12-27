@@ -96,6 +96,13 @@ class AssetBundle(metaclass=_NativeFacadeType):
             raise TypeError("asset must be an Asset")
         return _call(self._handle, "AssetBundle.add", asset._handle)
 
+    def add_bytes(self, /, name, data, kind, trusted=False):
+        """Register named bytes without opening a file or URL. Return the Asset."""
+        handle = _call(
+            self._handle, "AssetBundle.add_bytes", name, data, kind, trusted
+        )
+        return Asset._from_handle(handle)
+
     def add_file(self, /, path, kind, name=None, trusted=False, remote=False):
         handle = _call(
             self._handle,
@@ -685,6 +692,20 @@ class PdfEngine(metaclass=_NativeFacadeType):
     def render_pdf(self, /, html, css, deterministic_hash=None):
         return _call(
             self._handle, "PdfEngine.render_pdf", html, css, deterministic_hash
+        )
+
+    def render_pdf_bundled_assets(self, /, html, css=""):
+        """Render PDF bytes using images from the bundle and data URIs only.
+
+        A fallback to disk raises ValueError with ASSET_FILESYSTEM_BLOCKED.
+        This applies to image reads during this call. It is not a sandbox.
+        """
+        return _call(self._handle, "PdfEngine.render_pdf_bundled_assets", html, css)
+
+    def render_image_pages_bundled_assets(self, /, html, css="", dpi=150):
+        """Return PNG pages with the same image policy as render_pdf_bundled_assets."""
+        return _call(
+            self._handle, "PdfEngine.render_image_pages_bundled_assets", html, css, dpi
         )
 
     def compile_pdf(self, /, html, css):

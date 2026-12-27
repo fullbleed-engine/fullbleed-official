@@ -209,6 +209,17 @@ jobs:
       - name: Verify concurrent use of one installed Python engine
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
 
+      - name: Verify bundled image isolation and retain the PDF and PNG pairs
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_bundled_assets.py -q -ra --basetemp target/bundled-images --junitxml target/bundled-images/results.xml
+
+      - name: Retain bundled image results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bundled-images-${{ runner.os }}
+          path: target/bundled-images
+          if-no-files-found: error
+
       - name: Retain concurrent reports and test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -277,6 +288,17 @@ jobs:
 
       - name: Verify concurrent use of one installed Python engine
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
+
+      - name: Verify bundled image isolation and retain the PDF and PNG pairs
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_bundled_assets.py -q -ra --basetemp target/bundled-images --junitxml target/bundled-images/results.xml
+
+      - name: Retain bundled image results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bundled-images-${{ runner.os }}
+          path: target/bundled-images
+          if-no-files-found: error
 
       - name: Retain concurrent reports and test results
         if: always()

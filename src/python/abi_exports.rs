@@ -415,6 +415,25 @@ fn dispatch_bundle(
             bundle.add(&asset);
             ().into_py_value()
         }
+        "AssetBundle.add_bytes" => {
+            expect_arity(payload, 4)?;
+            let name: String = argument(payload, 0)?;
+            if name.trim().is_empty() {
+                return Err(PyValueError::new_err("asset name must not be empty"));
+            }
+            let data = argument_object(payload, 1)?;
+            let bytes = data.downcast::<PyBytes>()?;
+            let kind: String = argument(payload, 2)?;
+            let asset = asset_from_bytes(
+                name,
+                bytes.as_bytes().to_vec(),
+                parse_asset_kind(&kind)?,
+                None,
+                argument(payload, 3)?,
+            )?;
+            bundle.bundle.add(asset.clone());
+            capsule(PyAsset { asset }, ASSET_CAPSULE, drop_asset)
+        }
         "AssetBundle.add_file" => {
             expect_arity(payload, 5)?;
             let path: String = argument(payload, 0)?;
@@ -766,6 +785,29 @@ fn dispatch_engine_read(
             engine
                 .render_pdf(py, &html, &css, optional_argument(payload, 2)?)
                 .and_then(IntoPyValue::into_py_value)
+        }
+        "PdfEngine.render_pdf_bundled_assets" => {
+            expect_arity(payload, 2)?;
+            let html: String = argument(payload, 0)?;
+            let css: String = argument(payload, 1)?;
+            let bytes = py
+                .allow_threads(|| engine.engine.render_to_buffer_bundled_assets(&html, &css))
+                .map_err(to_py_err)?;
+            Ok(PyBytes::new(py, &bytes).unbind().into_any())
+        }
+        "PdfEngine.render_image_pages_bundled_assets" => {
+            expect_arity(payload, 3)?;
+            let html: String = argument(payload, 0)?;
+            let css: String = argument(payload, 1)?;
+            let dpi = argument(payload, 2)?;
+            let pages = py
+                .allow_threads(|| {
+                    engine
+                        .engine
+                        .render_image_pages_bundled_assets(&html, &css, dpi)
+                })
+                .map_err(to_py_err)?;
+            PdfEngine::image_page_bytes(py, pages)
         }
         "PdfEngine.render_image_pages" => {
             expect_arity(payload, 3)?;

@@ -222,6 +222,16 @@ fn build_asset(
         }
     }
     let data = load_asset_bytes(py, source, remote)?;
+    asset_from_bytes(asset_name, data, kind, Some(source.to_string()), trusted)
+}
+
+fn asset_from_bytes(
+    asset_name: String,
+    data: Vec<u8>,
+    kind: AssetKind,
+    source: Option<String>,
+    trusted: bool,
+) -> PyResult<Asset> {
     if kind == AssetKind::Font {
         if crate::font::font_primary_name_from_bytes(&data, Some(&asset_name)).is_none() {
             return Err(PyValueError::new_err("invalid font data (unable to parse)"));
@@ -230,13 +240,7 @@ fn build_asset(
         let report = inspect_pdf_bytes(&data).map_err(pdf_asset_inspect_err_to_py)?;
         require_pdf_composition_compatibility(&report).map_err(pdf_asset_inspect_err_to_py)?;
     }
-    Ok(Asset::new(
-        asset_name,
-        kind,
-        data,
-        Some(source.to_string()),
-        trusted,
-    ))
+    Ok(Asset::new(asset_name, kind, data, source, trusted))
 }
 
 #[derive(Debug, Clone)]
@@ -10064,6 +10068,10 @@ impl PdfEngine {
         let pages = py
             .allow_threads(|| self.engine.render_image_pages(html, css, dpi))
             .map_err(to_py_err)?;
+        Self::image_page_bytes(py, pages)
+    }
+
+    fn image_page_bytes(py: Python<'_>, pages: Vec<Vec<u8>>) -> PyResult<PyObject> {
         let out = PyList::empty(py);
         for page in pages {
             out.append(PyBytes::new(py, &page))?;
