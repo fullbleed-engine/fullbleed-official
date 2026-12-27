@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) const META_LINK_ID: &str = "__fb_link_id";
 pub(crate) const META_LINK_TARGET: &str = "__fb_link_target";
 pub(crate) const META_LINK_LABEL: &str = "__fb_link_label";
+pub(crate) const META_BOOKMARK: &str = "__fb_heading_bookmark";
 pub(crate) const META_DESTINATION: &str = "__fb_link_destination";
 pub(crate) const META_NAVIGATION_SUPPRESSED: &str = "__fb_navigation_suppressed";
 
@@ -48,6 +49,7 @@ impl HtmlLinkIndex {
         let mut references = HashSet::new();
         let mut ids = HashMap::<String, NodeRef>::new();
         let mut names = HashMap::<String, NodeRef>::new();
+        let mut heading_bookmarks = false;
         for (ordinal, node) in document.descendants().enumerate() {
             let Some(element) = node.as_element() else {
                 continue;
@@ -56,7 +58,25 @@ impl HtmlLinkIndex {
             if let Some(id) = attributes.get("id").filter(|id| !id.is_empty()) {
                 ids.entry(id.to_owned()).or_insert_with(|| node.clone());
             }
-            if element.name.local.as_ref() != "a" {
+            let tag = element.name.local.as_ref();
+            if matches!(tag, "html" | "body") {
+                heading_bookmarks |= attributes.get("data-fb-bookmarks") == Some("headings");
+            }
+            if let [b'h', level @ b'1'..=b'6'] = tag.as_bytes() {
+                // Keep the source identity independent of optional, possibly
+                // duplicate HTML IDs. An empty override omits this heading.
+                let label = attributes.get("data-fb-bookmark").map(str::trim);
+                if label.map_or(heading_bookmarks, |text| !text.is_empty()) {
+                    index.add(
+                        &node,
+                        vec![(
+                            META_BOOKMARK.into(),
+                            format!("{}:{}:{}", ordinal + 1, level - b'0', label.unwrap_or("")),
+                        )],
+                    );
+                }
+            }
+            if tag != "a" {
                 continue;
             }
             if let Some(name) = attributes.get("name").filter(|name| !name.is_empty()) {

@@ -42624,6 +42624,7 @@ impl MetaFlowable {
                 key.as_str(),
                 META_READING_LAYOUT_KEY
                     | crate::link_semantics::META_DESTINATION
+                    | crate::link_semantics::META_BOOKMARK
                     | crate::link_semantics::META_LINK_ID
                     | crate::link_semantics::META_LINK_TARGET
                     | crate::link_semantics::META_LINK_LABEL

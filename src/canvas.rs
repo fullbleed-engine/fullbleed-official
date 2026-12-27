@@ -1317,7 +1317,7 @@ impl Canvas {
                 self.navigation_suppressed = suppressed;
                 self.destination_names.truncate(count);
             }
-            crate::link_semantics::META_LINK_ID => {
+            crate::link_semantics::META_LINK_ID | crate::link_semantics::META_BOOKMARK => {
                 self.navigation_active = true;
             }
             crate::link_semantics::META_DESTINATION => {
