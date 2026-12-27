@@ -242,6 +242,20 @@ impl Transform {
         }
     }
 
+    pub(crate) fn pixel_bounds_for_rect(
+        self,
+        [x0, y0, x1, y1]: [f32; 4],
+        width: u32,
+        height: u32,
+    ) -> Option<(u32, u32, u32, u32)> {
+        let map = |x, y| self.map(Point::from_xy(x, y));
+        pixel_bounds(
+            &[map(x0, y0), map(x0, y1), map(x1, y0), map(x1, y1)],
+            width,
+            height,
+        )
+    }
+
     pub(crate) fn inverse(self) -> Option<Self> {
         let determinant = self.sx as f64 * self.sy as f64 - self.kx as f64 * self.ky as f64;
         if !determinant.is_finite() || determinant.abs() <= f64::EPSILON {

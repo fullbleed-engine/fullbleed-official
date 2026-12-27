@@ -1,0 +1,111 @@
+{
+  "script": "packing_slip.py",
+  "scriptSha256": "33c0d1a1628d2c88b3229241187b3fc67ff1de1859750e6c2b3a43bf4c26bf16",
+  "font": {
+    "url": "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/Noto-COLRv1.ttf",
+    "sha256": "0ae57fe58645638523ba35f388d93739d292539a9acb84df5700c81b1e1a28d2",
+    "size": 4991984
+  },
+  "platform": "Windows x86-64, CPython 3.11.8",
+  "readers": {
+    "pypdf": "6.19.0",
+    "pypdfium2": "5.14.0",
+    "PyMuPDF": "1.26.5",
+    "Pillow": "12.3.0"
+  },
+  "baseline": "2.5.64 Windows wheel from GitHub Releases",
+  "parent": "1141e8cc611b1fb4903cca3570cc3f92329675da",
+  "after": "Local source build with static COLR layers from this change",
+  "codegenUnitsForSourceBuilds": 16,
+  "wheelSha256": {
+    "baseline": "38129d9bf411c7fc937815400f849c37f34f357b0459575229dc71109d8ba32b",
+    "parent": "59f2542e3826e1e104fdaaf9b257c6a9cbea95aacecf5db94c89223384f697f7",
+    "after": "9893ef5e35b4135b5673cb7806257fe449156b68f4993c1822d3153cde194ee4"
+  },
+  "packingList": {
+    "baseline": {
+      "bytes": 4995708,
+      "sha256": "b108c31a2ac28733a8d6da7799ed4bc213dd2d864ea814a626deaea72b9655ae",
+      "pages": 1,
+      "formObjects": 0,
+      "markedPixels": {
+        "packing-list": [
+          0,
+          0,
+          0
+        ],
+        "native-packing": [
+          0,
+          0,
+          0
+        ],
+        "final-packing": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "parent": {
+      "bytes": 4995742,
+      "sha256": "47a0e27b277a4890375e8e4fa83b2cfe50d9c94521be8272664e29914403def7",
+      "pages": 1,
+      "formObjects": 0,
+      "markedPixels": {
+        "packing-list": [
+          0,
+          0,
+          0
+        ],
+        "native-packing": [
+          0,
+          0,
+          0
+        ],
+        "final-packing": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "after": {
+      "bytes": 23951,
+      "sha256": "60d8b32502022db0f5d6e6841f7b45d181f137385e92ad6fe9360fc7a6e5c617",
+      "pages": 1,
+      "formObjects": 5,
+      "markedPixels": {
+        "packing-list": [
+          8656,
+          1601,
+          528
+        ],
+        "native-packing": [
+          8643,
+          1562,
+          565
+        ],
+        "final-packing": [
+          8641,
+          1561,
+          557
+        ]
+      }
+    }
+  },
+  "pixelCheck": {
+    "dpi": 144,
+    "previews": [
+      "packing-list (PDFium)",
+      "native-packing (direct Fullbleed)",
+      "final-packing (Fullbleed from PDF)"
+    ],
+    "cropsInOrder": [
+      "parcel [635,95,788,252], R > 120 and R-G > 15 and G-B > 30",
+      "check [32,782,136,899], G-R > 24 and G-B > 40",
+      "receipt [49,955,142,1090], B-R > 25 and B-G > 8"
+    ],
+    "origin": "top left, right and bottom exclusive"
+  },
+  "textCheck": "PyMuPDF and pypdf extracted all three icons. PDFium omitted them. The words matched within each reader after splitting on whitespace."
+}
