@@ -187,6 +187,36 @@ jobs:
           path: ${{ runner.temp }}/compiled-reflow-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: error
 
+  python-shared-engine-arm:
+    name: Shared Python engine (macOS ARM64)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: arm64
+
+      - name: Build and install the native wheel on Apple Silicon
+        run: |
+          python -c 'import platform; assert platform.machine() == "arm64"'
+          python build_backend/fullbleed_build_backend.py wheel --out target/wheels
+          python -m pip install --no-index target/wheels/fullbleed-*.whl
+          python -m pip install --only-binary=:all: pytest==9.1.1 pypdf==6.19.0
+
+      - name: Verify concurrent use of one installed Python engine
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
+
+      - name: Retain concurrent reports and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-shared-engine-${{ runner.os }}
+          path: target/shared-engine
+          if-no-files-found: error
+
   python-wheel-smoke:
     name: Python Wheel Smoke (${{ matrix.os }}, py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
@@ -244,6 +274,17 @@ jobs:
 
       - name: Smoke-test installed wheel
         run: python tools/smoke_installed_package.py --expected-version "${{ env.FULLBLEED_CI_VERSION }}" --json
+
+      - name: Verify concurrent use of one installed Python engine
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
+
+      - name: Retain concurrent reports and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-shared-engine-${{ runner.os }}
+          path: target/shared-engine
+          if-no-files-found: error
 
       - name: Run the Python and Rust package examples
         if: runner.os == 'Linux'

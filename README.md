@@ -152,6 +152,9 @@ this checkout with the stable wheel to print a [4 × 6 inch pickup ticket](https
 [Edit the Python example](examples/quickstart/ticket.py) or
 [compare the layouts in 2.5.58 and 2.5.59](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.59/fullbleed-2.5.59-layouts.html).
 
+Building from this source tree? [Print four orders concurrently](docs/python-concurrency.md) with one
+configured Python engine. On 2.5.63, use one engine per worker.
+
 ### Node.js
 
 With Node.js 22 or newer, run this in a fresh folder.
