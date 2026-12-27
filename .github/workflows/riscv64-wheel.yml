@@ -1,0 +1,179 @@
+name: Linux RISC-V wheel
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/riscv64-wheel.yml
+      - .github/workflows/release.yml
+      - build_backend/fullbleed_build_backend.py
+      - tools/smoke_installed_package.py
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional annotated Fullbleed tag to build from its original source"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER: riscv64-linux-gnu-gcc
+      POLICY_IMAGE: quay.io/pypa/manylinux_2_39_riscv64@sha256:01111b3d0ee61e933397e5e18a2b33d906f44f0accf0ff34dad6094b472848c8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Identify the source and wheel policy
+        id: source
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
+            test "$(git cat-file -t "refs/tags/$RELEASE_TAG")" = tag
+            git switch --detach "refs/tags/$RELEASE_TAG^{}"
+          fi
+          revision=$(git rev-parse HEAD)
+          if [[ -n "$SOURCE_SHA" ]]; then
+            test "$revision" = "$SOURCE_SHA"
+          fi
+          version=$(python3 -I -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
+          test -z "$RELEASE_TAG" || test "$RELEASE_TAG" = "v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Keep the original manifest when replaying older release workflows.
+          # A direct dispatch can still produce a supplemental wheel for that tag.
+          if [[ -n "$SOURCE_SHA" && ! -e .github/workflows/riscv64-wheel.yml ]]; then
+            echo 'historical=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the Linux cross toolchain
+        if: steps.source.outputs.historical != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross
+          rustup target add riscv64gc-unknown-linux-gnu
+
+      - name: Build the locked stable-ABI extension
+        if: steps.source.outputs.historical != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          mkdir -p dist evidence
+          args=(--target riscv64 --compatibility manylinux_2_39)
+          if [[ -n "$RELEASE_TAG" && ! -e .github/workflows/riscv64-wheel.yml ]]; then
+            # The old backend only accepts the complete triple and explicit tag.
+            args=(--target riscv64gc-unknown-linux-gnu --plat-name manylinux_2_39_riscv64)
+          fi
+          python3 build_backend/fullbleed_build_backend.py wheel --out dist "${args[@]}"
+          wheel="dist/fullbleed-$VERSION-cp310-abi3-manylinux_2_39_riscv64.whl"
+          unzip -p "$wheel" fullbleed/_fullbleed.abi3.so > "$RUNNER_TEMP/extension.so"
+          readelf -h -d -V "$RUNNER_TEMP/extension.so" | tee evidence/elf.txt
+          grep -Eq 'Machine: +RISC-V' evidence/elf.txt
+          grep -q 'double-float ABI' evidence/elf.txt
+          git rev-parse HEAD > evidence/source.txt
+          rustc -Vv > evidence/compiler.txt
+          riscv64-linux-gnu-gcc --version >> evidence/compiler.txt
+          echo "$POLICY_IMAGE" >> evidence/compiler.txt
+          (cd dist && sha256sum *.whl) > evidence/SHA256SUMS
+
+      - name: Set up RISC-V user-mode emulation
+        if: steps.source.outputs.historical != 'true'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          platforms: riscv64
+
+      - name: Audit and install offline in the PyPA RISC-V image
+        if: steps.source.outputs.historical != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          docker pull --platform linux/riscv64 "$POLICY_IMAGE"
+          docker run --rm -i --network none --platform linux/riscv64 \
+            --env VERSION --env PIP_DISABLE_PIP_VERSION_CHECK=1 \
+            -v "$PWD/dist:/wheels:ro" -v "$PWD/tools/smoke_installed_package.py:/smoke.py:ro" \
+            -v "$PWD/evidence:/proof" -w /tmp "$POLICY_IMAGE" \
+            bash -eu -o pipefail -s 2>&1 <<'SHELL' | tee evidence/smoke.log
+          test "$(uname -m)" = riscv64
+          getconf GNU_LIBC_VERSION
+          auditwheel show /wheels/*.whl
+          for abi in cp310-cp310 cp313-cp313; do
+            python=/opt/python/$abi/bin/python
+            "$python" -VV
+            "$python" -m pip install --no-index --only-binary=:all: \
+              --find-links=/wheels "fullbleed==$VERSION"
+            "$python" -I /smoke.py --expected-version "$VERSION" --json
+            "$python" -I -m fullbleed doctor --strict --json
+            "$python" -I - <<'PY'
+          from pathlib import Path
+          import platform, sys
+          from fullbleed import PdfEngine
+
+          assert platform.machine() == "riscv64"
+          output = Path("/proof") / sys.implementation.cache_tag
+          engine = PdfEngine()
+          html = "<p>Fullbleed RV-1042</p>"
+          css = "@page {size: 180pt 90pt; margin: 12pt} p {font-size: 12pt; color: #143d38}"
+          output.with_suffix(".pdf").write_bytes(engine.render_pdf(html, css))
+          page, = engine.render_image_pages(html, css, 72)
+          output.with_suffix(".png").write_bytes(page)
+          PY
+          done
+          SHELL
+
+      - name: Check the policy report and read both rendered PDFs
+        if: steps.source.outputs.historical != 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/readers"
+          "$RUNNER_TEMP/readers/bin/python" -m pip install --only-binary=:all: pypdf==6.19.0 pillow==12.3.0
+          "$RUNNER_TEMP/readers/bin/python" - <<'PY'
+          from pathlib import Path
+          import re
+          from PIL import Image
+          from pypdf import PdfReader
+
+          text = " ".join(Path("evidence/smoke.log").read_text().split())
+          match = re.search(r'consistent with the following platform tag:\s*"manylinux_2_(\d+)_riscv64"', text)
+          if not match or int(match.group(1)) > 39:
+              raise SystemExit("auditwheel did not confirm the requested glibc policy")
+          for tag in ["cpython-310", "cpython-313"]:
+              path = Path("evidence") / tag
+              page, = PdfReader(path.with_suffix(".pdf")).pages
+              assert "Fullbleed RV-1042" in page.extract_text(), tag
+              with Image.open(path.with_suffix(".png")) as image:
+                  assert image.size == (180, 90) and image.convert("L").getextrema()[0] < 100, tag
+          PY
+
+      - name: Retain platform and installation evidence
+        if: always() && steps.source.outputs.historical != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: riscv64-verification
+          path: evidence
+          if-no-files-found: warn
+
+      - name: Upload only the tested wheel
+        if: steps.source.outputs.historical != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-manylinux-riscv64
+          path: dist/*.whl
+          if-no-files-found: error

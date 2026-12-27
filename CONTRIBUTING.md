@@ -69,6 +69,31 @@ include pytest, JSON Schema validation, and independent PDF, image, and font rea
 used by the suite. CI uses the same requirements file for the current checkout.
 These are development tools; installing Fullbleed itself does not require them.
 
+### Linux RISC-V wheels
+
+On a 64-bit RISC-V Linux build host with the Rust GNU toolchain, the backend
+accepts `--target riscv64`. This selects `riscv64gc-unknown-linux-gnu` and
+produces a local `linux_riscv64` wheel by default. For a policy build in the
+[PyPA manylinux 2.39 environment](https://github.com/pypa/manylinux),
+run
+
+```bash
+python build_backend/fullbleed_build_backend.py wheel --out dist \
+  --target riscv64 --compatibility manylinux_2_39
+auditwheel show dist/*-manylinux_2_39_riscv64.whl
+```
+
+The compatibility option sets a label. Build against an appropriate sysroot
+and check the shared libraries before distributing a wheel. A local build on
+newer glibc may require newer symbols. Existing scripts that specify the full
+Rust target and `--plat-name manylinux_2_39_riscv64` still work.
+
+The [RISC-V workflow](.github/workflows/riscv64-wheel.yml) shows the cross
+linker configuration for Ubuntu 24.04. It installs the wheel offline in a
+RISC-V container under QEMU and retains the ELF and auditwheel reports,
+a small PDF and a PNG for each tested Python version. Emulation checks the
+install and rendering path. Use native hardware for performance measurements.
+
 ## Make and check a change
 
 Keep each pull request focused on one behavior. Add a regression test when fixing

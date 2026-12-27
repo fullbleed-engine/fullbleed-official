@@ -14,6 +14,7 @@ def candidate(tmp_path, python_version, cargo_version):
     for name in (
         "Cargo.toml", "pyproject.toml", "Cargo.lock", "crates/fullbleed_audit_contract/Cargo.toml",
         ".github/workflows/release.yml", ".github/workflows/ci.yml",
+        ".github/workflows/riscv64-wheel.yml",
         ".github/workflows/publish-crates.yml", ".github/workflows/pdfvt-release-gate.yml",
     ):
         target = tmp_path / name
@@ -83,3 +84,14 @@ def test_requested_tag_version_cannot_disagree_with_the_checked_out_source(tmp_p
     report = release.run(folder, "2.6.0a2")
     assert not report["ok"]
     assert {flag["target"] for flag in report["flags"] if flag["code"] == "REL_VERSION_MISMATCH"} == {"Cargo.toml", "pyproject.toml"}
+
+
+def test_release_requires_a_tested_riscv_wheel(tmp_path):
+    folder = candidate(tmp_path, "2.6.0a1", "2.6.0-alpha.1")
+    report = release.run(folder, "2.6.0a1")
+    assert report["ok"] and "manylinux-riscv64" in report["wheel_targets"]
+    job = folder / ".github/workflows/riscv64-wheel.yml"
+    job.write_text(job.read_text("utf-8").replace("auditwheel show", "echo"), encoding="utf-8")
+    report = release.run(folder, "2.6.0a1")
+    assert not report["ok"]
+    assert any(flag["code"] == "REL_RISCV_WHEEL_MISSING" for flag in report["flags"])
