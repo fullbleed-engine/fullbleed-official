@@ -126,7 +126,9 @@ fn watermark_from_payload(value: Option<Bound<'_, PyAny>>) -> PyResult<Option<Py
     )))
 }
 
-fn capsule<T>(
+// A Python handle may be used or dropped by a different thread. For Arc<T>
+// this bound also requires T: Sync, so the payload can be read concurrently.
+fn capsule<T: Send + 'static>(
     value: T,
     name: &'static [u8],
     destructor: unsafe extern "C" fn(*mut ffi::PyObject),
@@ -170,7 +172,7 @@ unsafe extern "C" fn drop_engine(capsule: *mut ffi::PyObject) {
     if pointer.is_null() {
         drop(PyErr::fetch());
     } else {
-        unsafe { drop(Box::from_raw(pointer.cast::<Mutex<PdfEngine>>())) };
+        unsafe { drop(Box::from_raw(pointer.cast::<Mutex<Arc<PdfEngine>>>())) };
     }
 }
 
@@ -533,7 +535,16 @@ fn new_engine(payload: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         optional_argument(payload, 66)?,
         pdf_vt_job.as_ref(),
     )?;
-    capsule(engine, ENGINE_CAPSULE, drop_engine)
+    capsule(Arc::new(engine), ENGINE_CAPSULE, drop_engine)
+}
+
+// A reader owns a strong reference through Python argument conversion, native
+// rendering without the GIL and result conversion. Never wait for a reader
+// while holding the GIL: it needs the GIL to finish the call.
+fn exclusive_engine(slot: &mut Arc<PdfEngine>) -> PyResult<&mut PdfEngine> {
+    Arc::get_mut(slot).ok_or_else(|| {
+        PyErr::runtime_error("Fullbleed native object is already in use by another call")
+    })
 }
 
 fn dispatch_engine(
@@ -542,11 +553,11 @@ fn dispatch_engine(
     operation: &str,
     payload: &Bound<'_, PyAny>,
 ) -> PyResult<PyObject> {
-    let mut engine = unsafe { capsule_lock::<PdfEngine>(handle, ENGINE_CAPSULE)? };
+    let mut slot = unsafe { capsule_lock::<Arc<PdfEngine>>(handle, ENGINE_CAPSULE)? };
     match operation {
         "PdfEngine.register_stylesheet" => {
             expect_arity(payload, 2)?;
-            engine
+            exclusive_engine(&mut slot)?
                 .register_stylesheet(argument(payload, 0)?, argument(payload, 1)?)?
                 .into_py_value()
         }
@@ -554,57 +565,74 @@ fn dispatch_engine(
             expect_arity(payload, 1)?;
             let bundle_handle = argument_object(payload, 0)?;
             let bundle = unsafe { capsule_lock::<PyAssetBundle>(&bundle_handle, BUNDLE_CAPSULE)? };
-            engine.register_bundle(&bundle)?.into_py_value()
+            exclusive_engine(&mut slot)?
+                .register_bundle(&bundle)?
+                .into_py_value()
         }
-        "PdfEngine.get_document_lang" => engine.document_lang().into_py_value(),
         "PdfEngine.set_document_lang" => {
             expect_arity(payload, 1)?;
-            engine
+            exclusive_engine(&mut slot)?
                 .set_document_lang(optional_argument(payload, 0)?)?
                 .into_py_value()
         }
+        "PdfEngine.set_document_title" => {
+            expect_arity(payload, 1)?;
+            exclusive_engine(&mut slot)?
+                .set_document_title(optional_argument(payload, 0)?)?
+                .into_py_value()
+        }
+        "PdfEngine.set_document_css_href" => {
+            expect_arity(payload, 1)?;
+            exclusive_engine(&mut slot)?
+                .set_document_css_href(optional_argument(payload, 0)?)?
+                .into_py_value()
+        }
+        "PdfEngine.set_document_css_source_path" => {
+            expect_arity(payload, 1)?;
+            exclusive_engine(&mut slot)?
+                .set_document_css_source_path(optional_argument(payload, 0)?)?
+                .into_py_value()
+        }
+        "PdfEngine.set_document_css_media" => {
+            expect_arity(payload, 1)?;
+            exclusive_engine(&mut slot)?
+                .set_document_css_media(optional_argument(payload, 0)?)?
+                .into_py_value()
+        }
+        "PdfEngine.set_document_css_required" => {
+            expect_arity(payload, 1)?;
+            exclusive_engine(&mut slot)?
+                .set_document_css_required(argument(payload, 0)?)?
+                .into_py_value()
+        }
+        _ => {
+            let engine = Arc::clone(&slot);
+            drop(slot);
+            dispatch_engine_read(py, &engine, operation, payload)
+        }
+    }
+}
+
+fn dispatch_engine_read(
+    py: Python<'_>,
+    engine: &PdfEngine,
+    operation: &str,
+    payload: &Bound<'_, PyAny>,
+) -> PyResult<PyObject> {
+    match operation {
+        "PdfEngine.get_document_lang" => engine.document_lang().into_py_value(),
         "PdfEngine.get_document_title" => engine.document_title().into_py_value(),
         "PdfEngine.get_document_timestamp" => engine
             .builder
             .document_timestamp_value()
             .map(str::to_owned)
             .into_py_value(),
-        "PdfEngine.set_document_title" => {
-            expect_arity(payload, 1)?;
-            engine
-                .set_document_title(optional_argument(payload, 0)?)?
-                .into_py_value()
-        }
         "PdfEngine.get_document_css_href" => engine.document_css_href().into_py_value(),
-        "PdfEngine.set_document_css_href" => {
-            expect_arity(payload, 1)?;
-            engine
-                .set_document_css_href(optional_argument(payload, 0)?)?
-                .into_py_value()
-        }
         "PdfEngine.get_document_css_source_path" => {
             engine.document_css_source_path().into_py_value()
         }
-        "PdfEngine.set_document_css_source_path" => {
-            expect_arity(payload, 1)?;
-            engine
-                .set_document_css_source_path(optional_argument(payload, 0)?)?
-                .into_py_value()
-        }
         "PdfEngine.get_document_css_media" => engine.document_css_media().into_py_value(),
-        "PdfEngine.set_document_css_media" => {
-            expect_arity(payload, 1)?;
-            engine
-                .set_document_css_media(optional_argument(payload, 0)?)?
-                .into_py_value()
-        }
         "PdfEngine.get_document_css_required" => engine.document_css_required().into_py_value(),
-        "PdfEngine.set_document_css_required" => {
-            expect_arity(payload, 1)?;
-            engine
-                .set_document_css_required(argument(payload, 0)?)?
-                .into_py_value()
-        }
         "PdfEngine.document_metadata" => {
             expect_arity(payload, 0)?;
             engine.document_metadata(py)
