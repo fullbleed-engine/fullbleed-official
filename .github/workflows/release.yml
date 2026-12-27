@@ -814,6 +814,12 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+  riscv64-wheel:
+    needs: validate
+    uses: ./.github/workflows/riscv64-wheel.yml
+    with:
+      source_sha: ${{ needs.validate.outputs.source_sha }}
+
   build-sdist:
     name: Build source distribution
     needs: validate
@@ -1051,6 +1057,7 @@ jobs:
       - build-sdist
       - test-native-wheels
       - test-linux-wheels
+      - riscv64-wheel
     runs-on: ubuntu-latest
     steps:
       - name: Checkout description verifier
@@ -1088,10 +1095,6 @@ jobs:
           from pathlib import Path
 
           wheels = sorted(Path("dist").glob("*.whl"))
-          assert len(wheels) == 15, (
-              f"expected 15 platform wheels, observed {len(wheels)}: "
-              f"{[wheel.name for wheel in wheels]}"
-          )
           invalid = [wheel.name for wheel in wheels if "-cp310-abi3-" not in wheel.name]
           assert not invalid, f"non-abi3 wheel tags: {invalid}"
           required_platforms = {
@@ -1111,6 +1114,13 @@ jobs:
               "macOS x86-64": ("-macosx_", "_x86_64.whl"),
               "macOS ARM64": ("-macosx_", "_arm64.whl"),
           }
+          # An older release checkout still has its original 15-wheel manifest.
+          if Path(".github/workflows/riscv64-wheel.yml").is_file():
+              required_platforms["manylinux RISC-V"] = ("-manylinux_2_39_riscv64.whl",)
+          assert len(wheels) == len(required_platforms), (
+              f"expected {len(required_platforms)} platform wheels, observed {len(wheels)}: "
+              f"{[wheel.name for wheel in wheels]}"
+          )
           missing = [
               label
               for label, fragments in required_platforms.items()

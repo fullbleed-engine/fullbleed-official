@@ -139,6 +139,50 @@ def test_platform_tags_cover_release_matrix(
     )
 
 
+@pytest.mark.parametrize(
+    ("target", "compatibility", "resolved", "platform_tag"),
+    [
+        ("riscv64", "manylinux_2_39", "riscv64gc-unknown-linux-gnu", "manylinux_2_39_riscv64"),
+        ("riscv64gc-unknown-linux-gnu", "off", "riscv64gc-unknown-linux-gnu", "linux_riscv64"),
+        ("riscv64gc-unknown-linux-gnu", "manylinux_2_39", "riscv64gc-unknown-linux-gnu", "manylinux_2_39_riscv64"),
+        ("riscv64", "musllinux_1_2", "riscv64gc-unknown-linux-musl", "musllinux_1_2_riscv64"),
+    ],
+)
+def test_linux_riscv_wheel_tags(backend, monkeypatch, target, compatibility, resolved, platform_tag):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("FULLBLEED_WHEEL_PLATFORM_TAG", raising=False)
+    options = backend._build_options({"target": target, "compatibility": compatibility})
+    assert options["target"] == resolved
+    assert backend._wheel_tag(options) == f"cp310-abi3-{platform_tag}"
+    assert backend._extension_wheel_path(options) == "fullbleed/_fullbleed.abi3.so"
+
+
+@pytest.mark.parametrize(
+    ("target", "compatibility"),
+    [
+        ("riscv64gc-unknown-linux-gnu", "manylinux2014"),
+        ("riscv64gc-unknown-linux-gnu", "2014"),
+        ("riscv64gc-unknown-linux-gnu", "manylinux_2_17"),
+        ("riscv64gc-unknown-linux-gnu", "musllinux_1_2"),
+        ("riscv64gc-unknown-linux-musl", "manylinux_2_39"),
+        ("riscv64gc-unknown-none-elf", "off"),
+        ("riscv64imac-unknown-none-elf", "off"),
+        ("riscv32gc-unknown-linux-gnu", "off"),
+    ],
+)
+def test_riscv_rejects_incompatible_wheel_policies(backend, target, compatibility):
+    with pytest.raises(backend.BuildBackendError):
+        backend._wheel_tag({"target": target, "compatibility": compatibility})
+
+
+def test_riscv_downstream_platform_override_is_preserved(backend):
+    options = backend._build_options({
+        "target": "riscv64gc-unknown-linux-gnu",
+        "plat-name": "manylinux_2_39_riscv64",
+    })
+    assert backend._wheel_tag(options) == "cp310-abi3-manylinux_2_39_riscv64"
+
+
 def test_macos_platform_tags_use_supported_deployment_floors(
     backend, monkeypatch
 ) -> None:

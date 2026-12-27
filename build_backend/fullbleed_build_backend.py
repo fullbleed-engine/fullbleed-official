@@ -326,6 +326,7 @@ def _resolve_target(target: str, compatibility: str) -> str:
             "x86_64": "x86_64-unknown-linux-musl",
             "i686": "i686-unknown-linux-musl",
             "aarch64": "aarch64-unknown-linux-musl",
+            "riscv64": "riscv64gc-unknown-linux-musl",
             "armv7": "armv7-unknown-linux-musleabihf",
         }
     else:
@@ -333,6 +334,7 @@ def _resolve_target(target: str, compatibility: str) -> str:
             "x86_64": "x86_64-unknown-linux-gnu",
             "i686": "i686-unknown-linux-gnu",
             "aarch64": "aarch64-unknown-linux-gnu",
+            "riscv64": "riscv64gc-unknown-linux-gnu",
             "armv7": "armv7-unknown-linux-gnueabihf",
             "s390x": "s390x-unknown-linux-gnu",
             "ppc64le": "powerpc64le-unknown-linux-gnu",
@@ -353,6 +355,9 @@ def _target_arch(target: str) -> str:
         return "aarch64"
     if normalized.startswith(("armv7", "armv7l")):
         return "armv7l"
+    # Only the hosted GC targets map to the standard Linux RISC-V wheel ABI.
+    if normalized in {"riscv64gc-unknown-linux-gnu", "riscv64gc-unknown-linux-musl"}:
+        return "riscv64"
     if normalized.startswith("s390x"):
         return "s390x"
     if normalized.startswith(("powerpc64le", "ppc64le")):
@@ -385,8 +390,16 @@ def _platform_tag(options: dict) -> str:
         mac_arch = "arm64" if arch == "aarch64" else arch
         return f"macosx_{deployment.replace('.', '_')}_{mac_arch}"
     if compatibility in {"2014", "manylinux2014", "manylinux_2_17"}:
+        if arch == "riscv64":
+            raise BuildBackendError("RISC-V is not a manylinux2014 platform")
         return f"manylinux_2_17_{arch}.manylinux2014_{arch}"
+    if compatibility == "manylinux_2_39":
+        if "-linux-gnu" not in lowered:
+            raise BuildBackendError("manylinux_2_39 requires a Linux glibc target")
+        return f"manylinux_2_39_{arch}"
     if compatibility.startswith("musllinux_"):
+        if arch == "riscv64" and not lowered.endswith("-musl"):
+            raise BuildBackendError("musllinux on RISC-V requires a Linux musl target")
         version = compatibility[len("musllinux_") :]
         if not re.fullmatch(r"\d+_\d+", version):
             raise BuildBackendError(f"invalid musllinux compatibility: {compatibility}")

@@ -10,7 +10,7 @@ from typing import Any
 
 
 SUPPORTED_PYTHONS = ("3.10", "3.11", "3.12", "3.13", "3.14")
-REQUIRED_WHEEL_TARGETS = (
+MATRIX_WHEEL_TARGETS = (
     "manylinux-x86_64",
     "manylinux-x86",
     "manylinux-aarch64",
@@ -27,6 +27,7 @@ REQUIRED_WHEEL_TARGETS = (
     "macos-x86_64",
     "macos-aarch64",
 )
+REQUIRED_WHEEL_TARGETS = (*MATRIX_WHEEL_TARGETS, "manylinux-riscv64")
 REQUIRED_CARGO_PINS = {
     "subsetter": "0.2.6",
     "unicode-bidi": "0.3.18",
@@ -350,7 +351,7 @@ def run(repo_root: Path, expected_version: str | None = None) -> dict[str, Any]:
                 f"Missing Python {python_version_supported} smoke coverage",
             )
 
-    for wheel_target in REQUIRED_WHEEL_TARGETS:
+    for wheel_target in MATRIX_WHEEL_TARGETS:
         if not re.search(
             rf"(?m)^\s+(?:-\s+)?label:\s+{re.escape(wheel_target)}\s*$",
             workflow,
@@ -372,7 +373,22 @@ def run(repo_root: Path, expected_version: str | None = None) -> dict[str, Any]:
                 f"Missing installed-wheel smoke target: {wheel_target}",
             )
 
+    riscv_path = ".github/workflows/riscv64-wheel.yml"
+    riscv = _read(repo_root / riscv_path) if (repo_root / riscv_path).is_file() else ""
     for marker in (
+        "--target riscv64 --compatibility manylinux_2_39",
+        "auditwheel show",
+        "platforms: riscv64",
+        "tools/smoke_installed_package.py",
+        "name: wheels-manylinux-riscv64",
+    ):
+        if marker not in riscv:
+            _flag(flags, "REL_RISCV_WHEEL_MISSING", riscv_path, f"Missing RISC-V check: {marker}")
+
+    for marker in (
+        "uses: ./.github/workflows/riscv64-wheel.yml",
+        "- riscv64-wheel",
+        "-manylinux_2_39_riscv64.whl",
         'environment: "pypi"',
         "publish_pypi:",
         "build_backend/fullbleed_build_backend.py",
