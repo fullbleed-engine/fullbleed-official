@@ -1,0 +1,73 @@
+name: Offline Rust invoice
+
+on:
+  pull_request:
+    paths:
+      - 'examples/rust-offline/**'
+      - 'packages/fullbleed-print/**'
+      - '.github/workflows/rust-invoice.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'examples/rust-offline/**'
+      - 'packages/fullbleed-print/**'
+      - '.github/workflows/rust-invoice.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: '1.97.0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt
+      - run: rustfmt --edition 2024 --check examples/rust-offline/invoice.rs
+      - run: python examples/rust-offline/build.py dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-invoice
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  verify:
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: rustup toolchain install 1.97.0 --profile minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-invoice
+          path: dist
+      - name: Run the downloaded example and install the CLI with Cargo offline
+        run: python examples/rust-offline/verify.py dist proof
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-invoice-${{ matrix.os }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 14
