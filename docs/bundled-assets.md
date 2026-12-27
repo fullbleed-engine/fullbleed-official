@@ -12,7 +12,9 @@ image files.
 
 ## Python
 
-From a source checkout with its wheel installed, try
+From the repository root, install the stable wheel with
+`python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.65`.
+Then run
 `python examples/bundled_assets/tram_ticket.py my-ticket --rider "Lee Park"`.
 Use a new output directory. The example supplies an SVG, a stylesheet and
 the Inter font from the Python package. The application writes the returned
@@ -45,6 +47,9 @@ styles and `"font"` for a font. The engine registers a snapshot of the bundle.
 Finish setup before sharing an engine across requests.
 
 ## Rust
+
+In a new project, run `cargo add fullbleed@=2.5.65 --features svg_raster`.
+Save the example in `src/main.rs` and use `cargo run --release`.
 
 ```rust
 use fullbleed::{Asset, AssetBundle, AssetKind, FullBleed, FullBleedError};
