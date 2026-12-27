@@ -4,6 +4,8 @@
 //! and the native shaping work. Every offset and count is checked before use so untrusted font
 //! bytes cannot escape their table or file bounds.
 
+pub(crate) mod color;
+
 use std::fmt;
 
 const TTC_TAG: [u8; 4] = *b"ttcf";

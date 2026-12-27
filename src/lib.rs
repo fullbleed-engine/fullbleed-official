@@ -8106,6 +8106,30 @@ impl FullBleed {
         Ok(bytes)
     }
 
+    /// Render a PDF with image reads limited to the engine's bundle and inline data.
+    ///
+    /// Any attempted image fallback to disk fails the render with
+    /// `ASSET_FILESYSTEM_BLOCKED`, including during layout and PDF writing.
+    /// Only register assets the document may use. Engine setup, logging, links
+    /// and resource limits are separate concerns. This is not a sandbox.
+    ///
+    /// ```
+    /// use fullbleed::FullBleed;
+    /// let engine = FullBleed::builder().build()?;
+    /// let pdf = engine.render_to_buffer_bundled_assets("<p>Invoice 42</p>", "")?;
+    /// assert!(pdf.starts_with(b"%PDF-"));
+    /// let error = engine.render_to_buffer_bundled_assets("<img src='missing.png'>", "");
+    /// assert!(error.unwrap_err().to_string().contains("ASSET_FILESYSTEM_BLOCKED"));
+    /// # Ok::<(), fullbleed::FullBleedError>(())
+    /// ```
+    pub fn render_to_buffer_bundled_assets(
+        &self,
+        html: &str,
+        css: &str,
+    ) -> Result<Vec<u8>, FullBleedError> {
+        assets::with_bundled_assets(&self.asset_bundle, || self.render_to_buffer(html, css))
+    }
+
     /// Render a PDF and return layout/page measurements alongside its bytes.
     pub fn render_with_metrics(
         &self,
@@ -8460,6 +8484,19 @@ impl FullBleed {
         }
         self.emit_debug_summary("render_image_pages");
         Ok(pages)
+    }
+
+    /// Preview the layout as PNGs with the same image restrictions as
+    /// [`Self::render_to_buffer_bundled_assets`]. A blocked read fails the whole call.
+    pub fn render_image_pages_bundled_assets(
+        &self,
+        html: &str,
+        css: &str,
+        dpi: u32,
+    ) -> Result<Vec<Vec<u8>>, FullBleedError> {
+        assets::with_bundled_assets(&self.asset_bundle, || {
+            self.render_image_pages(html, css, dpi)
+        })
     }
 
     /// Save layout previews as `{stem}_page1.png`, `{stem}_page2.png`, and so on.
