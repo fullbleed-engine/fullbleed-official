@@ -55,9 +55,9 @@ explicit-face controls for file, directory, bundle, fixed-template, and reflow
 rendering. This is a focused regression check, not a claim of complete CSS font
 matching conformance.
 
-## Color symbols in source builds
+## Color symbols
 
-Use a local TrueType font with COLR and CPAL tables. The [A5 packing list](../examples/color_glyphs/) includes a full Python example, its output, and a link to the exact Noto font. Try a small sample first.
+Fullbleed 2.5.65 can print static color layers. Use a local TrueType font with COLR and CPAL tables. The [A5 packing list](../examples/color_glyphs/) includes a full Python example, its output, and a link to the exact Noto font. Try a small sample first.
 
 ```python
 from pathlib import Path

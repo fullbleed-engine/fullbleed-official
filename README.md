@@ -53,7 +53,7 @@ or start with a package below.
 
 | Language | Install | Start here |
 | --- | --- | --- |
-| Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.64` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
+| Python | `python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.65` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
 | Node.js and TypeScript | `npm install fullbleed` | [Invoice project](https://docs.fullbleed.dev/getting-started/node/) · [npm](https://www.npmjs.com/package/fullbleed) |
 | Browser JavaScript | `npm install fullbleed` | [Live editor](https://docs.fullbleed.dev/assets/browser-demo/) · [React](https://docs.fullbleed.dev/guides/react-pdf/) · [Vue](https://docs.fullbleed.dev/guides/vue-pdf/) |
 | Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
@@ -64,10 +64,10 @@ or start with a package below.
 [![Print PDF with Fullbleed](https://fullbleed-engine.github.io/fullbleed-node/print-pdf.svg)](https://fullbleed-engine.github.io/fullbleed-node/#github=fullbleed-engine/fullbleed-official/blob/master/README.md&theme=field&paper=A4&section=your-first-pdf)
 [Print the quickstart](https://fullbleed-engine.github.io/fullbleed-node/#github=fullbleed-engine/fullbleed-official/blob/master/README.md&theme=field&paper=A4&section=your-first-pdf) or [give your own README a print button](https://github.com/fullbleed-engine/fullbleed-node/tree/main/examples/markdown#add-a-print-pdf-badge-to-a-public-github-project).
 
-Rendering HTML supplied by a client? The current source build can
-[limit PDF and PNG image reads to supplied bytes](docs/bundled-assets.md).
-Pass a logo in memory with `AssetBundle.add_bytes`, then call
-`render_pdf_bundled_assets`. Ordinary renders can still load images from disk.
+[Render images from memory](https://docs.fullbleed.dev/guides/bundled-assets/) in Python or Rust.
+[Download the tram ticket project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.65/fullbleed-2.5.65-ticket.zip) to print a PDF
+and a PNG preview from the same SVG and CSS. The example restricts image reads
+to supplied bytes. Ordinary render methods can still load images from disk.
 
 ## Your first PDF
 
@@ -80,7 +80,7 @@ with your data and styles. Keep the ZIP private if it contains customer details.
 With [uv](https://docs.astral.sh/uv/), generate an editable invoice in one command.
 
 ```sh
-uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.64 demo
+uvx --default-index https://docs.fullbleed.dev/simple fullbleed@2.5.65 demo
 ```
 
 Open `fullbleed-demo/output/invoice.pdf` and its PNG preview in `output/preview/`.
@@ -88,7 +88,7 @@ Change the customer in `data.json` or the total color in `templates/invoice.css`
 Run it again with the same wheel.
 
 ```sh
-uv run --no-project --default-index https://docs.fullbleed.dev/simple --with fullbleed==2.5.64 fullbleed-demo/report.py
+uv run --no-project --default-index https://docs.fullbleed.dev/simple --with fullbleed==2.5.65 fullbleed-demo/report.py
 ```
 
 Using [VS Code, Codex or Claude Code](https://docs.fullbleed.dev/guides/ai-agents/#editor-setup)?
@@ -98,12 +98,12 @@ check the result for page overflow and missing glyphs.
 Using pip? In a new virtual environment, run
 
 ```sh
-python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.64
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.65
 python -m fullbleed demo
 ```
 
 The [Fullbleed wheel index](https://docs.fullbleed.dev/simple/fullbleed/) links
-to the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.64)
+to the [GitHub release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.65)
 and includes SHA-256 hashes. PyPI has older builds while the
 [storage request](https://github.com/pypi/support/issues/13657) is open.
 The `-i` option applies only to this install.
@@ -136,7 +136,7 @@ pdf = fullbleed.PdfEngine().render_pdf(html, css)
 Path("invoice.pdf").write_bytes(pdf)
 ```
 
-[Print an A5 packing list with color symbols](examples/color_glyphs/) from the current source build.
+[Print an A5 packing list with color symbols](examples/color_glyphs/) using Fullbleed 2.5.65.
 
 [Add fonts and a preview](https://docs.fullbleed.dev/getting-started/quickstart/) or [run a notebook in Colab](https://colab.research.google.com/github/fullbleed-engine/fullbleed-official/blob/master/examples/notebooks/first_invoice.ipynb).
 
