@@ -1,3 +1,22 @@
+# Fullbleed Release Notes - 2.5.64
+
+## Share a Python engine across concurrent renders
+
+Several Python threads can now call `render_pdf` on the same configured
+`PdfEngine`. Previously, overlapping calls could raise `RuntimeError` with
+“Fullbleed native object is already in use by another call” even when
+neither caller changed the engine. A render now keeps a reference to the
+configuration until it finishes. Metadata reads, previews and template
+compilation can also overlap.
+
+Register bundles and set metadata before starting work. Changing the
+configuration during a call still raises `RuntimeError`. Give simultaneous
+file writers separate paths. To vary the document title or fonts across
+jobs, use separate engines.
+
+[Print four orders in Python](docs/python-concurrency.md) ·
+[Release checks](docs/release/2.5.64-runbook.md)
+
 # Fullbleed Release Notes - 2.5.63
 
 ## Use less memory when printing large PNGs

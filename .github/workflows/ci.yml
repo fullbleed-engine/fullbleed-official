@@ -1,7 +1,7 @@
 name: CI
 
 env:
-  FULLBLEED_CI_VERSION: "2.5.63"
+  FULLBLEED_CI_VERSION: "2.5.64"
   RUST_MIN_STACK: "4194304"
 
 on:
@@ -137,6 +137,36 @@ jobs:
           path: ${{ runner.temp }}/compiled-reflow-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: error
 
+  python-shared-engine-arm:
+    name: Shared Python engine (macOS ARM64)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: arm64
+
+      - name: Build and install the native wheel on Apple Silicon
+        run: |
+          python -c 'import platform; assert platform.machine() == "arm64"'
+          python build_backend/fullbleed_build_backend.py wheel --out target/wheels
+          python -m pip install --no-index target/wheels/fullbleed-*.whl
+          python -m pip install --only-binary=:all: pytest==9.1.1 pypdf==6.19.0
+
+      - name: Verify concurrent use of one installed Python engine
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
+
+      - name: Retain concurrent reports and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-shared-engine-${{ runner.os }}
+          path: target/shared-engine
+          if-no-files-found: error
+
   python-wheel-smoke:
     name: Python Wheel Smoke (${{ matrix.os }}, py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
@@ -192,6 +222,17 @@ jobs:
 
       - name: Install independent PDF test tools
         run: python -m pip install pypdf==6.19.0 pypdfium2==5.14.0 fonttools==4.65.0 pillow==12.3.0
+
+      - name: Verify concurrent use of one installed Python engine
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
+
+      - name: Retain concurrent reports and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-shared-engine-${{ runner.os }}
+          path: target/shared-engine
+          if-no-files-found: error
 
       - name: Run the Python and Rust package examples
         if: runner.os == 'Linux'
