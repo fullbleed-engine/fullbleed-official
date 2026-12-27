@@ -181,3 +181,27 @@ ordinary, fixed, and reflow output. It retains PDFs, extracted text, and native,
 finalized, and PDFium previews; small-cap positive controls cover ordinary and
 reflow output. CI runs this check on Windows and Linux. The comparisons verify
 the named controls, not complete CSS Fonts conformance.
+
+## Color symbols
+
+Use a local TrueType font with COLR and CPAL tables. The [A5 packing list](https://github.com/fullbleed-engine/fullbleed-official/tree/master/examples/color_glyphs/) includes a full Python example, its output, and a link to the exact Noto font. Try a small sample first.
+
+```python
+from pathlib import Path
+
+from fullbleed import PdfEngine
+
+engine = PdfEngine(font_files=["Noto-COLRv1.ttf"])
+pdf = engine.render_pdf(
+    '<p><span class="symbol">✅</span> Checked by Lane</p>',
+    '.symbol { font: 24pt "Noto Color Emoji" }',
+)
+Path("checked.pdf").write_bytes(pdf)
+```
+
+This path handles ordinary filled Unicode text in the default PDF profile. For a glyph with an empty monochrome outline, Fullbleed can draw static COLR v0 layers and a subset of COLR v1. Supported paints include solid palette colors, opacity, translation, scaling, affine transforms and a single source-in mask with a solid backdrop. Repeated symbols share a vector form.
+
+- Use the default palette. Gradient paints, variable paints, foreground brushes, nested masks and clips that cut into a path are outside this subset. Bitmap and SVG-only fonts use different formats.
+- If any layer is unsupported, the writer skips that glyph's color drawing and keeps the font program. A reader may show a blank if there is no monochrome outline. One unsupported symbol can increase the size of the whole PDF.
+- Check the final PDF when using named PDF profiles, synthetic font styles or compiled text replacements. These paths do not all draw color layers. A preview of the source HTML can differ from the final PDF.
+- Keep important information in words. Readers vary in their handling of text associated with empty glyph outlines, even when the vector symbol is visible.

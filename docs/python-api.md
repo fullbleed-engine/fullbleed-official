@@ -94,6 +94,11 @@ Key methods:
 - `register_bundle(bundle)`
 - `compile_pdf(html, css) -> CompiledDocument`
 - `render_pdf(html, css, deterministic_hash=None) -> bytes`
+- `render_pdf_bundled_assets(html, css="") -> bytes`
+- `render_image_pages_bundled_assets(html, css="", dpi=150) -> list[bytes]`
+  These two methods use supplied image assets and inline data URIs. An
+  attempted fallback to disk raises `ValueError` with `ASSET_FILESYSTEM_BLOCKED`.
+  See [image policy and examples](bundled-assets.md).
 - `render_pdf_to_file(html, css, path, deterministic_hash=None) -> int`
 - `render_pdf_with_page_data(html, css) -> (bytes, dict|None)`
 - `render_pdf_with_page_data_and_glyph_report(html, css) -> (bytes, dict|None, list[dict])`
@@ -333,6 +338,8 @@ heading instead of being retried wholesale on a fresh page.
 Container for CSS/font/image/PDF/SVG assets.
 
 - `add(asset)`
+- `add_bytes(name, data, kind, trusted=False) -> Asset` registers a Python
+  `bytes` value under a nonempty name without opening a file or URL.
 - `add_file(path, kind, name=None, trusted=False, remote=False)`
 - `css() -> str`
 - `assets_info() -> list[dict]`

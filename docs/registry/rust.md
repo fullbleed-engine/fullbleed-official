@@ -67,6 +67,16 @@ mask when needed. RGB and grayscale color keys, images with an alpha channel,
 16-bit samples and interlaced PNGs use the regular decoder. The option is off
 by default. Compare file sizes on your own images before enabling it.
 
+## Limit image reads to supplied bytes
+
+For server-generated documents use `render_to_buffer_bundled_assets` for a PDF
+and `render_image_pages_bundled_assets` for layout previews. Register the images
+that a document may use with `FullBleedBuilder::register_bundle` or inline them
+as data URIs. Both calls fail with `ASSET_FILESYSTEM_BLOCKED` on an attempted
+filesystem image read. Ordinary rendering methods can read local images.
+Applications still control engine configuration, output destinations and
+resource limits. See the [Rust example](https://github.com/fullbleed-engine/fullbleed-official/blob/master/docs/bundled-assets.md#rust).
+
 ## Next steps
 
 - [Register a font and render PNG previews](https://docs.fullbleed.dev/getting-started/rust/#register-fonts-and-create-previews).

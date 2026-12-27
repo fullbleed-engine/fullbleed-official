@@ -1,3 +1,5 @@
+mod color;
+
 use crate::canvas::{
     Command, Document, ImageSourceClip, META_HTML_FIGURE_GROUP_KEY, META_LIST_NUMBERING_KEY, Page,
     PageGeometry, ResolvedImageSourceCrop,
@@ -683,6 +685,7 @@ struct StreamFont<'a> {
     kind: StreamFontKind,
     glyph_map: BTreeMap<u16, String>,
     font_data: Option<&'a [u8]>,
+    color: Option<Box<color::Forms<'a>>>,
 }
 
 // Negative letter spacing can make readers treat separate, overlapping
@@ -2715,8 +2718,18 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                             }
                         }
                         let used_gids: BTreeSet<u16> = glyph_map.keys().copied().collect();
-                        let truetype_subset =
-                            registry.cached_truetype_subset(&font.name, &used_gids);
+                        // Painted subsets are specific to this writer. Sharing
+                        // them with another job could discard required layers.
+                        let truetype_subset = if let Some(forms) = &font_state.color {
+                            if forms.painted(&used_gids) {
+                                crate::font_subset::subset_painted_color(&font.data, &used_gids)
+                                    .map(crate::font::CachedTrueTypeSubset::encode)
+                            } else {
+                                None
+                            }
+                        } else {
+                            registry.cached_truetype_subset(&font.name, &used_gids)
+                        };
                         let cff_subset = registry.cached_cff_subset(&font.name, &used_gids);
                         let subset_tag = truetype_subset
                             .as_ref()
@@ -2736,6 +2749,9 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                                     .as_ref()
                                     .and_then(|value| value.compressed.as_deref())
                             });
+                        let full_color = (font_state.color.is_some() && subset_tag.is_none())
+                            .then(|| crate::flate_native::zlib_deflate_parallel(program));
+                        let compressed = compressed.or(full_color.as_deref());
                         let subset_glyph_count = truetype_subset
                             .as_ref()
                             .map(|value| value.glyph_count)
@@ -3540,6 +3556,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         x: Pt,
         text: &str,
         pre_shaped: Option<&ShapedText>,
+        paint_layers: bool,
     ) -> io::Result<bool> {
         let font_key = self.font_key(font_name);
         // Resolve only fonts used by text, and record usage in each document
@@ -3646,6 +3663,23 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             }
         }
         out.push_str("ET\n");
+        if paint_layers
+            && self
+                .fonts
+                .get(&font_key)
+                .is_some_and(|font| font.color.is_some())
+        {
+            self.paint_color_text(
+                out,
+                &font_key,
+                font_name,
+                text,
+                font_size,
+                x,
+                page_height,
+                placement,
+            )?;
+        }
         Ok(true)
     }
 
@@ -3741,7 +3775,14 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let program = CompiledFlowPageProgram {
             static_segments,
             slots,
-            resource_fonts: compiled_flow_page_resource_fonts(&page.commands),
+            // Replaying only font resources cannot restore color form IDs.
+            resource_fonts: compiled_flow_page_resource_fonts(&page.commands).filter(|fonts| {
+                !fonts.iter().any(|name| {
+                    self.fonts
+                        .get(&self.font_key(name))
+                        .is_some_and(|f| f.color.is_some())
+                })
+            }),
             capacity: raw.len().saturating_add(256),
         };
         let content = wrap_page_content_for_presentation(raw, geometry);
@@ -3897,6 +3938,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                 bound.x,
                 bound.text.as_ref(),
                 bound.shaped.as_ref(),
+                false,
             )? {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -4361,6 +4403,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                         x,
                         text,
                         compiled_flow_override.and_then(|value| value.shaped.as_ref()),
+                        current_text_rendering_mode == 0 && compiled_flow_override.is_none(),
                     )? {
                         continue;
                     }
@@ -4412,6 +4455,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                         x,
                         text,
                         compiled_flow_override.and_then(|value| value.shaped.as_ref()),
+                        current_text_rendering_mode == 0 && compiled_flow_override.is_none(),
                     )? {
                         continue;
                     }
@@ -5288,15 +5332,15 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             self.font_program_subset_count = self.font_program_subset_count.saturating_add(1);
             self.font_program_subset_glyphs =
                 self.font_program_subset_glyphs.saturating_add(glyphs);
-            if let Some(compressed) = compressed.filter(|encoded| encoded.len() < data.len()) {
-                dict.push_str(" /Filter /FlateDecode");
-                self.font_program_encoded_bytes = self
-                    .font_program_encoded_bytes
-                    .saturating_add(compressed.len());
-                self.font_program_compressed_count =
-                    self.font_program_compressed_count.saturating_add(1);
-                return self.write_stream_object_bytes(obj_id, &dict, compressed);
-            }
+        }
+        if let Some(compressed) = compressed.filter(|encoded| encoded.len() < data.len()) {
+            dict.push_str(" /Filter /FlateDecode");
+            self.font_program_encoded_bytes = self
+                .font_program_encoded_bytes
+                .saturating_add(compressed.len());
+            self.font_program_compressed_count =
+                self.font_program_compressed_count.saturating_add(1);
+            return self.write_stream_object_bytes(obj_id, &dict, compressed);
         }
         self.font_program_encoded_bytes =
             self.font_program_encoded_bytes.saturating_add(data.len());
@@ -5395,6 +5439,11 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                 start_id,
                 kind,
                 glyph_map,
+                color: if self.options.pdf_profile == PdfProfile::None {
+                    font_data.and_then(color::Forms::new)
+                } else {
+                    None
+                },
                 font_data,
             },
         );
@@ -6716,6 +6765,114 @@ fn shaped_glyph_unicode_map(
     map
 }
 
+enum TextPaintOp {
+    Glyph(u16),
+    Adjust(i64),
+}
+
+fn visit_shaped_tj(
+    glyphs: &[crate::text_shape::ShapedGlyph],
+    default_advances: &[i32],
+    units_per_em: u16,
+    mut visit: impl FnMut(TextPaintOp),
+) {
+    for (glyph, advance) in glyphs.iter().zip(default_advances) {
+        if glyph.glyph_id == 0 {
+            continue;
+        }
+        if glyph.x_offset != 0 {
+            visit(TextPaintOp::Adjust(font_units_fixed(
+                -i64::from(glyph.x_offset),
+                units_per_em,
+            )));
+        }
+        visit(TextPaintOp::Glyph(glyph.glyph_id));
+        let adjust = i64::from(*advance) - i64::from(glyph.x_advance);
+        if adjust != 0 {
+            visit(TextPaintOp::Adjust(font_units_fixed(adjust, units_per_em)));
+        }
+    }
+}
+
+fn cid_glyph_width(registry: &FontRegistry, font: &crate::font::RegisteredFont, gid: u16) -> i64 {
+    registry
+        .glyph_advance_units(&font.name, gid)
+        .filter(|(advance, _)| *advance > 0)
+        .map(|(advance, units_per_em)| font_units_fixed(i64::from(advance), units_per_em))
+        .unwrap_or_else(|| i64::from(font.metrics.missing_width) * 100_000)
+}
+
+struct TextPaintGlyph {
+    gid: u16,
+    x: i64,
+}
+
+struct TextPaintPlan {
+    glyphs: Vec<TextPaintGlyph>,
+}
+
+/// Actual encoded text positions, including the writer's rounded TJ operations
+/// and /W widths. This deliberately does not substitute ideal shaping advances
+/// or a preview font for an unembedded standard font.
+fn text_paint_plan(
+    registry: &FontRegistry,
+    options: &PdfOptions,
+    name: &str,
+    text: &str,
+) -> Result<TextPaintPlan, &'static str> {
+    let name = name.trim().trim_matches('"').trim_matches('\'');
+    let font = registry.resolve(name).ok_or("unresolved_paint_font")?;
+    let (_, encoding, _) = stream_font_selection(Some(registry), options, &font.name)
+        .map_err(|_| "unresolved_paint_font")?;
+    if encoding != FontEncoding::IdentityH {
+        return Err("unsupported_paint_font_encoding");
+    }
+    let mut plan = TextPaintPlan { glyphs: Vec::new() };
+    let mut pen = Some(0_i64);
+    let mut missing = false;
+    let mut visit = |op| {
+        let Some(x) = pen else {
+            return;
+        };
+        match op {
+            TextPaintOp::Adjust(value) => pen = x.checked_sub(value),
+            TextPaintOp::Glyph(gid) => {
+                // CID zero uses the PDF default width and may paint .notdef.
+                // Reject it instead of treating missing text as whitespace.
+                missing |= gid == 0;
+                plan.glyphs.push(TextPaintGlyph { gid, x });
+                pen = x.checked_add(cid_glyph_width(registry, font, gid));
+            }
+        }
+    };
+    if let Some(shaped) = options
+        .shape_text
+        .then(|| shape_text_native(&font.data, text))
+        .flatten()
+    {
+        visit_shaped_tj(
+            &shaped.glyphs,
+            &shaped.default_advances,
+            shaped.units_per_em,
+            &mut visit,
+        );
+    } else {
+        let (_, clean) = crate::text_shape::decode_shape_options(text);
+        for ch in clean.chars() {
+            visit(TextPaintOp::Glyph(
+                registry.map_glyph_id_for_char(&font.name, ch),
+            ));
+        }
+    }
+    if missing {
+        return Err("missing_paint_glyph");
+    }
+    if pen.is_none() {
+        return Err("text_position_overflow");
+    }
+    Ok(plan)
+}
+
 fn shape_text_native(font_data: &[u8], text: &str) -> Option<ShapedText> {
     let (_, clean_text) = crate::text_shape::decode_shape_options(text);
     let face = SfntFace::parse(font_data, 0).ok()?;
@@ -6739,23 +6896,12 @@ fn shape_text_native(font_data: &[u8], text: &str) -> Option<ShapedText> {
 
     // Build a TJ array.
     let mut parts: Vec<String> = Vec::new();
-    for glyph in &shaped.glyphs {
-        let gid = glyph.glyph_id;
-        if gid == 0 {
-            continue;
-        }
-
-        if glyph.x_offset != 0 {
-            parts.push(format_font_units(-i64::from(glyph.x_offset), units_per_em));
-        }
-        parts.push(format!("<{:04X}>", gid));
-
-        let adv_default = i64::from(face.glyph_hor_advance(GlyphId(gid)).unwrap_or(0));
-        let adjust = adv_default - i64::from(glyph.x_advance);
-        if adjust != 0 {
-            parts.push(format_font_units(adjust, units_per_em));
-        }
-    }
+    visit_shaped_tj(&source_glyphs, &default_advances, units_per_em, |op| {
+        parts.push(match op {
+            TextPaintOp::Glyph(gid) => format!("<{gid:04X}>"),
+            TextPaintOp::Adjust(value) => format_fixed(value, 5),
+        });
+    });
 
     if parts.is_empty() {
         return None;
@@ -10538,6 +10684,12 @@ fn fmt(value: f32) -> String {
 }
 
 fn format_font_units(units: i64, units_per_em: u16) -> String {
+    format_fixed(font_units_fixed(units, units_per_em), 5)
+}
+
+// Integer units are 1e-5 PDF glyph units, or 1e-8 em. Both the serialized
+// widths/TJ adjustments and color glyph positions use this rounding.
+fn font_units_fixed(units: i64, units_per_em: u16) -> i64 {
     let denominator = i128::from(units_per_em.max(1));
     let numerator = i128::from(units).saturating_mul(100_000_000);
     let rounded = if numerator >= 0 {
@@ -10545,10 +10697,7 @@ fn format_font_units(units: i64, units_per_em: u16) -> String {
     } else {
         (numerator - denominator / 2) / denominator
     };
-    format_fixed(
-        rounded.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
-        5,
-    )
+    rounded.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
 fn format_milli(milli: i64) -> String {
@@ -13167,6 +13316,56 @@ mod tests {
         .expect("pdf bytes");
         assert_eq!(count_token(&bytes, b"/FontFile2"), 1);
         assert_eq!(count_token(&bytes, b"/ASCIIHexDecode"), 0);
+    }
+
+    const BARS: &[u8] = include_bytes!("../tests/fixtures/color-glyph/FullbleedBars-Regular.ttf");
+
+    #[test]
+    fn color_glyphs_keep_text_and_reuse_forms_without_poisoning_the_cache() {
+        let mut registry = FontRegistry::new();
+        let name = registry
+            .register_bytes(BARS.to_vec(), Some("FullbleedBars-Regular.ttf"))
+            .unwrap();
+        let render = |doc: &Document| {
+            document_to_pdf_with_metrics_and_registry(
+                doc,
+                None,
+                Some(&registry),
+                &PdfOptions::default(),
+            )
+            .unwrap()
+        };
+        let bars = text_page(&name, "AAB");
+        let bytes = render(&bars);
+        assert_eq!(count_token(&bytes, b"/Subtype /Form"), 2);
+        assert_eq!(count_token(&bytes, b"/ToUnicode"), 1);
+        assert!(count_token(&bytes, b"+FullbleedBars-Regular") > 0);
+        // X has an unsupported second paint. No partial form or stripped font.
+        for text in ["X", "AX", "C"] {
+            let pdf = render(&text_page(&name, text));
+            assert_eq!(
+                count_token(&pdf, b"/Subtype /Form"),
+                usize::from(text == "AX")
+            );
+            let parsed = LoDocument::load_mem(&pdf).unwrap();
+            assert!(parsed.objects.values().any(|object| match object {
+                LoObject::Stream(stream) if stream.dict.get(b"Length1").is_ok() =>
+                    stream.get_plain_content().is_ok_and(|data| data == BARS),
+                _ => false,
+            }));
+        }
+        let hidden = one_page_document(vec![
+            Command::SetFontName(name.clone()),
+            Command::SetFontSize(Pt::from_f32(12.)),
+            Command::SetTextRenderingMode(3),
+            Command::DrawString {
+                x: Pt::ZERO,
+                y: Pt::ZERO,
+                text: "A".to_owned(),
+            },
+        ]);
+        assert_eq!(count_token(&render(&hidden), b"/Subtype /Form"), 0);
+        assert_eq!(render(&bars), bytes);
     }
 
     #[test]

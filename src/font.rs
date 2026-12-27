@@ -120,6 +120,19 @@ pub(crate) struct CachedTrueTypeSubset {
     pub(crate) glyph_count: usize,
 }
 
+impl CachedTrueTypeSubset {
+    pub(crate) fn encode(subset: crate::font_subset::TrueTypeSubset) -> Arc<Self> {
+        let compressed = crate::flate_native::zlib_deflate_parallel(&subset.data);
+        let compressed = (compressed.len() < subset.data.len()).then_some(compressed);
+        Arc::new(CachedTrueTypeSubset {
+            data: subset.data,
+            compressed,
+            tag: subset.tag,
+            glyph_count: subset.glyph_count,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct CachedCffSubset {
     pub(crate) data: Vec<u8>,
@@ -195,6 +208,19 @@ pub(crate) struct RegisteredGlyphOutline {
     pub(crate) commands: Vec<GlyphOutlineCommand>,
     pub(crate) units_per_em: u16,
     pub(crate) advance: u16,
+}
+
+impl RegisteredGlyphOutline {
+    pub(crate) fn from_face(face: &SfntFace<'_>, glyph_id: u16) -> Option<Self> {
+        let glyph = GlyphId(glyph_id);
+        let mut collector = GlyphOutlineCollector::default();
+        face.outline_glyph(glyph, &mut collector)?;
+        Some(RegisteredGlyphOutline {
+            commands: collector.commands,
+            units_per_em: face.units_per_em().max(1),
+            advance: face.glyph_hor_advance(glyph).unwrap_or(0),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -756,16 +782,8 @@ impl FontRegistry {
             }
         }
 
-        let computed = crate::font_subset::subset_truetype(&font.data, glyphs).map(|subset| {
-            let compressed = crate::flate_native::zlib_deflate_parallel(&subset.data);
-            let compressed = (compressed.len() < subset.data.len()).then_some(compressed);
-            Arc::new(CachedTrueTypeSubset {
-                data: subset.data,
-                compressed,
-                tag: subset.tag,
-                glyph_count: subset.glyph_count,
-            })
-        });
+        let computed = crate::font_subset::subset_truetype(&font.data, glyphs)
+            .map(CachedTrueTypeSubset::encode);
         let value = computed
             .as_ref()
             .map(|subset| FontSubsetCacheValue::TrueType(subset.clone()))
@@ -866,14 +884,7 @@ impl FontRegistry {
     ) -> Option<RegisteredGlyphOutline> {
         let font = self.resolve(name)?;
         let face = SfntFace::parse(&font.data, 0).ok()?;
-        let glyph = GlyphId(glyph_id);
-        let mut collector = GlyphOutlineCollector::default();
-        face.outline_glyph(glyph, &mut collector)?;
-        Some(RegisteredGlyphOutline {
-            commands: collector.commands,
-            units_per_em: face.units_per_em().max(1),
-            advance: face.glyph_hor_advance(glyph).unwrap_or(0),
-        })
+        RegisteredGlyphOutline::from_face(&face, glyph_id)
     }
 
     pub(crate) fn positioned_glyph_outlines(

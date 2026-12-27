@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 thread_local! {
-    // The authoring API explicitly propagates this scope to its layout worker.
+    // Propagate this scope explicitly to layout and ordered render workers.
     // This is a render-boundary capability, never an ambient environment switch.
     static RESTRICTED_ASSET_READS: RefCell<Option<Arc<AssetReadContext>>> = const { RefCell::new(None) };
 }
@@ -16,8 +16,42 @@ pub(crate) struct AssetReadContext {
     pub(crate) blocked: AtomicUsize,
 }
 
+impl AssetReadContext {
+    pub(crate) fn new(bundle: &Arc<AssetBundle>) -> Arc<Self> {
+        Arc::new(Self {
+            bundle: Arc::clone(bundle),
+            blocked: AtomicUsize::new(0),
+        })
+    }
+
+    pub(crate) fn was_blocked(&self) -> bool {
+        self.blocked.load(Ordering::Relaxed) != 0
+    }
+}
+
+/// Scope the entire render. Some layout and paint paths intentionally tolerate
+/// missing images, so check the shared audit before returning any output.
+pub(crate) fn with_bundled_assets<T>(
+    bundle: &Arc<AssetBundle>,
+    render: impl FnOnce() -> Result<T, crate::FullBleedError>,
+) -> Result<T, crate::FullBleedError> {
+    let audit = AssetReadContext::new(bundle);
+    let _scope = AssetReadScope::enter(Some(Arc::clone(&audit)));
+    let result = render();
+    if audit.was_blocked() {
+        return Err(crate::FullBleedError::Asset(
+            "ASSET_FILESYSTEM_BLOCKED: Supply image bytes in the bundle or a data URI".into(),
+        ));
+    }
+    result
+}
+
 pub(crate) struct AssetReadScope(Option<Arc<AssetReadContext>>);
 impl AssetReadScope {
+    pub(crate) fn current() -> Option<Arc<AssetReadContext>> {
+        RESTRICTED_ASSET_READS.with(|slot| slot.borrow().clone())
+    }
+
     pub(crate) fn enter(audit: Option<Arc<AssetReadContext>>) -> Self {
         Self(RESTRICTED_ASSET_READS.with(|slot| {
             let previous = slot.borrow().clone();
@@ -337,7 +371,7 @@ pub fn resolve_image_asset(bundle: Option<&AssetBundle>, source: &str) -> Resolv
     // Backgrounds, border images and generated content also resolve at lower
     // layers which do not carry the bundle parameter. Use this render's exact
     // supplied bytes there; never weaken the filesystem boundary.
-    let inherited = RESTRICTED_ASSET_READS.with(|slot| slot.borrow().clone());
+    let inherited = AssetReadScope::current();
     let bundle = bundle.or_else(|| inherited.as_ref().map(|audit| audit.bundle.as_ref()));
     let trimmed = source.trim();
     if trimmed.is_empty() {
@@ -591,6 +625,53 @@ mod tests {
         renderable_image_source, resolve_image_asset,
     };
     use std::path::Path;
+
+    #[test]
+    fn bundled_assets_follow_render_workers_and_fail_after_a_swallowed_read_error() {
+        let mut bundle = AssetBundle::default();
+        bundle.add(Asset::new(
+            "brand.png".into(),
+            AssetKind::Image,
+            b"supplied".to_vec(),
+            None,
+            false,
+        ));
+        let bundle = std::sync::Arc::new(bundle);
+        for count in [1, 4] {
+            let result = super::with_bundled_assets(&bundle, || {
+                crate::parallel::with_thread_count(count, || {
+                    crate::parallel::for_each_indexed(&[0; 8], |index, _| {
+                        assert_eq!(super::read_asset_path("brand.png").unwrap(), b"supplied");
+                        if index == 7 {
+                            // A lower layer might skip a missing image and keep drawing.
+                            let _ = super::read_asset_path("not-in-bundle.png");
+                        }
+                    });
+                });
+                Ok(())
+            });
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("ASSET_FILESYSTEM_BLOCKED"));
+            assert!(!error.contains("not-in-bundle"));
+            assert!(super::AssetReadScope::current().is_none());
+        }
+    }
+
+    #[test]
+    fn bundled_assets_restore_outer_policy_on_inner_failure() {
+        let outer = super::AssetReadContext::new(&Default::default());
+        let _scope = super::AssetReadScope::enter(Some(outer.clone()));
+        super::with_bundled_assets(&Default::default(), || {
+            super::read_asset_path("absent.png").map_err(crate::FullBleedError::Io)
+        })
+        .unwrap_err();
+        assert!(!outer.was_blocked());
+        assert_eq!(
+            super::read_asset_path("absent.png").unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert!(outer.was_blocked());
+    }
 
     #[test]
     fn restricted_asset_scope_denies_reads_before_io_and_restores_on_drop() {

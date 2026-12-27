@@ -3348,6 +3348,96 @@ fn shading_stops(stops: &[ShadingStop], opacity: f32) -> Vec<GradientStop> {
     out
 }
 
+fn draw_color_glyph(
+    pixmap: &mut Pixmap,
+    state: &RasterState,
+    face: &SfntFace<'_>,
+    placement: &GlyphPlacement,
+    transform: Transform,
+) -> bool {
+    use crate::font::GlyphOutlineCommand::*;
+    let Some(layers) = crate::sfnt::color::layers(face, placement.glyph_id) else {
+        return false;
+    };
+    let draw = |pixmap: &mut Pixmap,
+                layers: &[crate::sfnt::color::Layer],
+                transform: Transform,
+                opacity: f32,
+                blend: MixBlendMode,
+                clip: Option<&Mask>| {
+        for layer in layers {
+            let mut path =
+                GlyphPathBuilder::new(placement.origin_x, placement.origin_y, placement.scale);
+            for command in layer.outline.commands.iter().copied() {
+                match command {
+                    MoveTo(x, y) => path.move_to(x, y),
+                    LineTo(x, y) => path.line_to(x, y),
+                    QuadTo(u, v, x, y) => path.quad_to(u, v, x, y),
+                    CurveTo(u, v, s, t, x, y) => path.curve_to(u, v, s, t, x, y),
+                    Close => path.close(),
+                }
+            }
+            if let Some(path) = path.finish() {
+                let paint = fill_paint(layer.color, opacity * layer.alpha, blend);
+                fill_path_blended(
+                    pixmap,
+                    &path,
+                    &paint,
+                    FillRule::Winding,
+                    transform,
+                    clip,
+                    blend,
+                );
+            }
+        }
+    };
+    for group in layers.chunk_by(|a, b| a.mask == b.mask) {
+        if let Some(mask) = group[0].mask {
+            // Limit the temporary surface to the visible part of this mask.
+            let [left, bottom, right, top] = mask.bounds;
+            let x = |v: f32| placement.origin_x + placement.scale * v;
+            let y = |v: f32| placement.origin_y + placement.scale * v;
+            let Some((x0, y0, x1, y1)) = transform.pixel_bounds_for_rect(
+                [x(left), y(bottom), x(right), y(top)],
+                pixmap.width(),
+                pixmap.height(),
+            ) else {
+                continue;
+            };
+            let Some(mut offscreen) = Pixmap::new(x1 - x0, y1 - y0) else {
+                continue;
+            };
+            let local = Transform::from_translate(-(x0 as f32), -(y0 as f32)).pre_concat(transform);
+            draw(&mut offscreen, group, local, 1., MixBlendMode::Normal, None);
+            let paint = PixmapPaint {
+                opacity: state.fill_opacity * mask.alpha,
+                blend_mode: sk_blend_mode(state.blend_mode),
+                ..PixmapPaint::default()
+            };
+            draw_pixmap_blended(
+                pixmap,
+                x0 as i32,
+                y0 as i32,
+                offscreen.as_ref(),
+                &paint,
+                Transform::identity(),
+                state.clip_mask.as_ref(),
+                state.blend_mode,
+            );
+        } else {
+            draw(
+                pixmap,
+                group,
+                transform,
+                state.fill_opacity,
+                state.blend_mode,
+                state.clip_mask.as_ref(),
+            );
+        }
+    }
+    true
+}
+
 fn draw_string(
     pixmap: &mut Pixmap,
     state: &RasterState,
@@ -3391,6 +3481,12 @@ fn draw_string(
 
         let mut drawn = 0usize;
         for placement in placements {
+            if state.text_rendering_mode == 0
+                && draw_color_glyph(pixmap, state, &face, &placement, device_transform)
+            {
+                drawn += 1;
+                continue;
+            }
             let mut builder =
                 GlyphPathBuilder::new(placement.origin_x, placement.origin_y, placement.scale);
             if !outline_raster_glyph(&face, &outlines, placement.glyph_id, &mut builder) {
@@ -3536,6 +3632,18 @@ fn draw_string_transformed(
         }
         let mut drawn = 0usize;
         for placement in placements {
+            if state.text_rendering_mode == 0
+                && draw_color_glyph(
+                    pixmap,
+                    state,
+                    &face,
+                    &placement,
+                    device_transform.pre_concat(run_transform),
+                )
+            {
+                drawn += 1;
+                continue;
+            }
             let mut builder =
                 GlyphPathBuilder::new(placement.origin_x, placement.origin_y, placement.scale);
             if !outline_raster_glyph(&face, &outlines, placement.glyph_id, &mut builder) {

@@ -1,7 +1,7 @@
 name: CI
 
 env:
-  FULLBLEED_CI_VERSION: "2.5.64"
+  FULLBLEED_CI_VERSION: "2.5.65"
   RUST_MIN_STACK: "4194304"
 
 on:
@@ -159,6 +159,17 @@ jobs:
       - name: Verify concurrent use of one installed Python engine
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
 
+      - name: Verify bundled image isolation and retain the PDF and PNG pairs
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_bundled_assets.py -q -ra --basetemp target/bundled-images --junitxml target/bundled-images/results.xml
+
+      - name: Retain bundled image results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bundled-images-${{ runner.os }}
+          path: target/bundled-images
+          if-no-files-found: error
+
       - name: Retain concurrent reports and test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -225,6 +236,17 @@ jobs:
 
       - name: Verify concurrent use of one installed Python engine
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
+
+      - name: Verify bundled image isolation and retain the PDF and PNG pairs
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_bundled_assets.py -q -ra --basetemp target/bundled-images --junitxml target/bundled-images/results.xml
+
+      - name: Retain bundled image results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bundled-images-${{ runner.os }}
+          path: target/bundled-images
+          if-no-files-found: error
 
       - name: Retain concurrent reports and test results
         if: always()
@@ -382,7 +404,7 @@ jobs:
       - name: Verify font subsets in composed and merged PDF previews
         env:
           FULLBLEED_TEST_INSTALLED_NATIVE: "1"
-        run: python -m pytest tests/test_fullbleed_composed_preview_fonts.py -q --basetemp target/composed-preview-fonts --junitxml target/composed-preview-fonts.xml
+        run: python -m pytest tests/test_fullbleed_composed_preview_fonts.py tests/test_fullbleed_color_glyphs.py -q -ra --basetemp target/composed-preview-fonts --junitxml target/composed-preview-fonts.xml
 
       - name: Retain composed PDF font regression evidence
         if: always()

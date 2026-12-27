@@ -1,3 +1,29 @@
+# Fullbleed Release Notes - 2.5.65
+
+## Supply assets in memory and limit image reads
+
+Use `AssetBundle.add_bytes` to register a named image, font or stylesheet
+in Python. For PDF and PNG output, `render_pdf_bundled_assets` and
+`render_image_pages_bundled_assets` restrict image reads to the bundle and
+inline data. Rust exposes `render_to_buffer_bundled_assets` and
+`render_image_pages_bundled_assets`. If a render attempts an image read
+from disk, the call fails with `ASSET_FILESYSTEM_BLOCKED`. Ordinary methods
+retain their local-file behavior. The policy is per call and does not
+sandbox the document.
+
+[Render a tram ticket](docs/bundled-assets.md) · [Open the PDF](examples/bundled_assets/ticket.pdf)
+
+## Keep supported color symbols visible
+
+The default PDF profile can paint static COLR v0 and selected COLR v1 glyphs
+with solid palette layers as reusable vector forms. When all required layers
+are painted, the writer can subset the font. This can cut several megabytes
+from a PDF using a large color font. Gradient glyphs can still appear blank.
+Pair important symbols with text because readers differ on text extraction.
+
+[Color font example](docs/font-registration.md#color-symbols) ·
+[Release checks](docs/release/2.5.65-runbook.md)
+
 # Fullbleed Release Notes - 2.5.64
 
 ## Share a Python engine across concurrent renders
