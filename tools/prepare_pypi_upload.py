@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 REPOSITORY = "https://github.com/fullbleed-engine/fullbleed-official"
@@ -48,8 +49,8 @@ def verify_tag(manifest: dict, tag: str, commit: str) -> None:
         raise ValueError("Remote annotated tag or target changed")
 
 
-def missing_files(manifest: dict, published: list[dict], version: str) -> dict:
-    """Fail closed on inconsistent inventory, even for a previously uploaded file."""
+def reviewed_files(manifest: dict, version: str) -> dict:
+    """Validate distribution names and hashes before using any download path."""
     expected = manifest["files"]
     if not expected:
         raise ValueError("Empty release manifest")
@@ -61,9 +62,14 @@ def missing_files(manifest: dict, published: list[dict], version: str) -> dict:
             raise ValueError(f"Unexpected distribution filename {name!r}")
         if not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) or entry["size"] <= 0:
             raise ValueError(f"Invalid manifest entry for {name}")
+    return expected.copy()
+
+
+def missing_files(manifest: dict, published: list[dict], version: str) -> dict:
+    """Fail closed on inconsistent inventory, even for a previously uploaded file."""
+    missing = reviewed_files(manifest, version)
     if not published:
         raise ValueError("Recovery requires an existing partial PyPI release")
-    missing = expected.copy()
     for record in published:
         name = record["filename"]
         if name not in missing:
@@ -72,6 +78,24 @@ def missing_files(manifest: dict, published: list[dict], version: str) -> dict:
         if (record["yanked"] or entry["sha256"] != record["digests"]["sha256"]
                 or entry["size"] != record["size"]):
             raise ValueError(f"Published file differs from the manifest or is yanked: {name}")
+    return missing
+
+
+def pending_files(manifest: dict, releases: dict, version: str) -> dict:
+    """Stage an initial upload only for a reviewed, explicitly opted-in release."""
+    try:
+        index = load_json(f"{PROJECT}/{version}/json")
+    except HTTPError as error:
+        if (error.code != 404 or version in releases
+                or manifest.get("allow_initial_upload") is not True):
+            raise
+        return reviewed_files(manifest, version)
+
+    if version not in releases or index["info"]["version"] != version:
+        raise ValueError("The two PyPI inventories disagree on the release version.")
+    missing = missing_files(manifest, index["urls"], version)
+    if missing != missing_files(manifest, releases[version], version):
+        raise ValueError("The two PyPI inventories disagree. Retry once the indexes agree.")
     return missing
 
 
@@ -116,12 +140,7 @@ def main() -> None:
     version = args.tag[1:]
     manifest = json.loads((MANIFESTS / f"{version}-python.json").read_bytes())
     verify_tag(manifest, args.tag, args.commit)
-    index = load_json(f"{PROJECT}/{version}/json")
-    if index["info"]["version"] != version:
-        raise ValueError("Wrong version in PyPI response")
-    missing = missing_files(manifest, index["urls"], version)
-    if missing != missing_files(manifest, releases[version], version):
-        raise ValueError("The two PyPI inventories disagree. Retry once the indexes agree.")
+    missing = pending_files(manifest, releases, version)
     if not missing:
         print("All distributions already match. Nothing to upload.")
         return
