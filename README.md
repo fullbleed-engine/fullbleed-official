@@ -197,6 +197,10 @@ lets you open your own HTML, CSS and assets and download a runnable project.
 The [Rust guide](https://docs.fullbleed.dev/getting-started/rust/) walks through
 `FullBleed::builder()` and writing the PDF with `render_to_file`.
 
+[Print the Northstar invoice in Rust](examples/rust-offline/) with Cargo offline.
+The project includes the renderer source and fonts. Edit the HTML and CSS,
+then compare the new PDF and PNG preview with your first copy.
+
 Printing logos or scans? [Try the Rust comparison](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.61/fullbleed-2.5.61-png-comparison.zip)
 with `cargo run --release -- --png logo.png scan.png` from the extracted folder.
 It prints the file size and render time for each PDF with PNG reuse on and off.
