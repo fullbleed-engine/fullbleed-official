@@ -53,6 +53,23 @@ pub(crate) fn subset_truetype(
     source: &[u8],
     requested_glyphs: &BTreeSet<u16>,
 ) -> Option<TrueTypeSubset> {
+    subset_for_pdf(source, requested_glyphs, false)
+}
+
+/// The PDF writer already emitted a complete form for each color glyph.
+/// Only the original IDs, advances and search text remain in this font.
+pub(crate) fn subset_painted_color(
+    source: &[u8],
+    glyphs: &BTreeSet<u16>,
+) -> Option<TrueTypeSubset> {
+    subset_for_pdf(source, glyphs, true)
+}
+
+fn subset_for_pdf(
+    source: &[u8],
+    requested_glyphs: &BTreeSet<u16>,
+    painted: bool,
+) -> Option<TrueTypeSubset> {
     let signature: [u8; 4] = source.get(0..4)?.try_into().ok()?;
     if signature != TRUE_TYPE_SIGNATURE {
         return None;
@@ -65,15 +82,15 @@ pub(crate) fn subset_truetype(
     {
         return None;
     }
-    // SVG, bitmap, and layered-color glyph programs need table-specific dependency closure.
-    // Preserve the existing full-font behavior until those subsetters exist.
+    // Keep color programs intact unless the writer independently painted
+    // the selected glyphs. Some fonts ship SVG copies of their COLR glyphs.
     const UNSUPPORTED_GLYPH_TABLES: [[u8; 4]; 8] = [
         *b"CFF2", *b"SVG ", *b"COLR", *b"CBDT", *b"CBLC", *b"sbix", *b"EBDT", *b"EBLC",
     ];
-    if records
-        .iter()
-        .any(|record| UNSUPPORTED_GLYPH_TABLES.contains(&record.tag))
-    {
+    if records.iter().any(|record| {
+        UNSUPPORTED_GLYPH_TABLES.contains(&record.tag)
+            && !(painted && matches!(&record.tag, b"COLR" | b"SVG "))
+    }) {
         return None;
     }
 

@@ -131,6 +131,8 @@ pdf = fullbleed.PdfEngine().render_pdf(html, css)
 Path("invoice.pdf").write_bytes(pdf)
 ```
 
+[Print an A5 packing list with color symbols](examples/color_glyphs/) from the current source build.
+
 [Add fonts and a preview](https://docs.fullbleed.dev/getting-started/quickstart/) or [run a notebook in Colab](https://colab.research.google.com/github/fullbleed-engine/fullbleed-official/blob/master/examples/notebooks/first_invoice.ipynb).
 
 [Print a folder of PNGs](https://docs.fullbleed.dev/guides/png-contact-sheet/) with file names and dimensions.
