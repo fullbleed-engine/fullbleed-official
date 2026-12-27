@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from tools import prepare_pypi_upload as upload
 
@@ -37,6 +38,50 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(sum(item["size"] for item in manifest["files"].values()), 129859871)
         self.assertIn(self.source, manifest["files"])
         self.assertIn(self.name, manifest["files"])
+
+    def test_reviewed_initial_upload_includes_supplemental_wheel(self):
+        release = json.loads((upload.MANIFESTS / "2.5.65-python.json").read_bytes())
+        self.assertIs(release["allow_initial_upload"], True)
+        self.assertEqual(release["tag"], "v2.5.65")
+        self.assertEqual(release["run_id"], 52102991786)
+        files = release["files"]
+        self.assertEqual(len(files), 17)
+        self.assertEqual(sum(f["size"] for f in files.values()), 138236019)
+        self.assertIn("fullbleed-2.5.65.tar.gz", files)
+        riscv = "fullbleed-2.5.65-cp310-abi3-manylinux_2_39_riscv64.whl"
+        self.assertEqual(files[riscv]["run_id"], 52172767822)
+        self.assertEqual(len({f["sha256"] for f in files.values()}), len(files))
+
+    @patch.object(upload, "load_json")
+    def test_first_upload_needs_review_and_absence_from_both_indexes(self, load):
+        reviewed = dict(self.manifest, allow_initial_upload=True)
+        load.side_effect = HTTPError("https://pypi.org", 404, "missing", {}, None)
+        self.assertEqual(upload.pending_files(reviewed, {}, "2.5.56"), reviewed["files"])
+        for flag in (False, None, "true", 1):
+            with self.subTest(flag=flag), self.assertRaises(HTTPError):
+                upload.pending_files(dict(reviewed, allow_initial_upload=flag), {}, "2.5.56")
+        with self.assertRaises(HTTPError):
+            upload.pending_files(reviewed, {"2.5.56": [self.record]}, "2.5.56")
+        for unsafe in ("../" + self.name, "other.tar.gz"):
+            with self.assertRaises(ValueError):
+                upload.pending_files(dict(reviewed, files={unsafe: self.entry}), {}, "2.5.56")
+        load.side_effect = HTTPError("https://pypi.org", 503, "unavailable", {}, None)
+        with self.assertRaises(HTTPError):
+            upload.pending_files(reviewed, {}, "2.5.56")
+
+    @patch.object(upload, "load_json")
+    def test_reviewed_initial_upload_still_checks_existing_files(self, load):
+        reviewed = dict(self.manifest, allow_initial_upload=True)
+        load.return_value = {"info": {"version": "2.5.56"}, "urls": [self.record]}
+        with self.assertRaises(ValueError):
+            upload.pending_files(reviewed, {}, "2.5.56")
+        with self.assertRaises(ValueError):
+            upload.pending_files(reviewed, {"2.5.56": [dict(self.record, yanked=True)]}, "2.5.56")
+        index = {"2.5.56": [self.record]}
+        self.assertEqual(upload.pending_files(reviewed, index, "2.5.56"), {self.source: self.entry})
+        load.return_value["urls"] = []
+        with self.assertRaises(ValueError):
+            upload.pending_files(reviewed, index, "2.5.56")
 
     def test_includes_yanked_files_at_capacity_boundary(self):
         releases = {"1.0": [{"size": 2**30 - 1, "yanked": True}]}

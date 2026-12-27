@@ -1,10 +1,29 @@
-# Recover a partial PyPI release
+# Publish reviewed GitHub release files to PyPI
 
 The [2.5.56 build](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50538445199)
 produced 15 wheels and a source archive. PyPI reached the 10 GiB project limit
 after accepting the 12 Linux and macOS wheels. The three Windows wheels and
 source archive are also available from the [tagged release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.56).
 The [storage request](https://github.com/pypi/support/issues/13657) tracks the limit.
+
+## Publish 2.5.65 after the storage check
+
+The [2.5.65 manifest](2.5.65-python.json) includes 15 wheels and the source
+archive from the [original build](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/52102991786)
+and the [supplemental RISC-V wheel](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/52172767822).
+Together they require 138,236,019 bytes. All 17 artifacts come from the
+same annotated tag. Use the release workflow on `master` with `resume_upload`
+to publish these exact bytes.
+
+```sh
+python tools/prepare_pypi_upload.py --tag v2.5.65 --commit b763d179005d9c89353cc848e2c562a0e7a9b2a3 --limit-gib 10 --dry-run --out verified-2.5.65
+```
+
+The reviewed manifest explicitly enables the first upload. The project
+inventory must omit the version and the version endpoint must return HTTP
+404. Once any file appears, both inventories must agree and every uploaded
+file must match. A preview reports the estimated space even when the upload
+would fail. Publishing always enforces the configured limit.
 
 ## Check a partial upload
 
@@ -41,4 +60,6 @@ release needs no upload. Never move a release tag to retry publication.
 
 For another partial version, add a reviewed manifest in the same directory
 from the original verified build before dispatching. Keep previous manifests
-unchanged. A release with no files on PyPI uses the normal release path.
+unchanged. For a new version, use the normal release path unless the
+reviewed manifest explicitly sets `allow_initial_upload` to `true`. Reserve
+that option for a complete, independently verified set of release assets.
