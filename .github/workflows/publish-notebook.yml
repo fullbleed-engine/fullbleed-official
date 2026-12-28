@@ -1,0 +1,96 @@
+name: Publish the notebook PDF exporter
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/publish-notebook.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified fullbleed-notebook 0.1.0 files to PyPI
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 3852a758e826541db300a0a67dd098590a62d438 # fullbleed-notebook-v0.1.0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - name: Build the tagged package outside the engine checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --only-binary=:all: hatchling==1.33.0 twine==7.0.0
+          mkdir "$RUNNER_TEMP/notebook"
+          git archive HEAD:packages/fullbleed-notebook | tar -x -C "$RUNNER_TEMP/notebook"
+          cd "$RUNNER_TEMP/notebook"
+          # Keep Hatchling from discovering ignore files above this package.
+          git init --quiet
+          python -m hatchling build -d "$GITHUB_WORKSPACE/dist"
+      - name: Check both distributions against the reviewed SHA-256 digests
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find . -mindepth 1 | wc -l)" -eq 2
+          # The wheel must also match the original GitHub release.
+          sha256sum --strict --check <<'EOF'
+          7d5b6a476ac9399e54d1f63f5eb9f543a17b0da26abf5985d6e3889d0e76efe6  fullbleed_notebook-0.1.0-py3-none-any.whl
+          5689cc6df46a92871e409fb203eba9d9a218921fd3b0aaeb1e7224d9c78d3405  fullbleed_notebook-0.1.0.tar.gz
+          EOF
+          python -m twine check --strict ./*.whl ./*.tar.gz
+      - name: Test the wheel, CLI and nbconvert integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/check"
+          source "$RUNNER_TEMP/check/bin/activate"
+          python -m pip install --only-binary=:all: \
+            "dist/fullbleed_notebook-0.1.0-py3-none-any.whl[jupyter,math]" \
+            fullbleed==2.5.65 pytest pypdf==6.19.0 pypdfium2==5.14.0
+          python -m pip check
+          cd "$RUNNER_TEMP/notebook"
+          python -I -m pytest tests -q
+          mkdir output
+          fullbleed-notebook examples/harbor.ipynb --strict --no-input -o output/harbor.pdf
+          fullbleed-notebook examples/harbor.ipynb --strict -o output/harbor-code.pdf
+          python -I tests/check_pages.py output
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: notebook-distributions
+          path: |
+            dist/fullbleed_notebook-0.1.0-py3-none-any.whl
+            dist/fullbleed_notebook-0.1.0.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.repository == 'fullbleed-engine/fullbleed-official' &&
+      github.ref == 'refs/heads/master'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: pypi-notebook
+      url: https://pypi.org/project/fullbleed-notebook/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: notebook-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
