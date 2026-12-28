@@ -19,13 +19,11 @@ const INDIC_GPOS_FEATURES: [Tag; 7] = [
     *b"kern", *b"dist", *b"abvm", *b"blwm", *b"mark", *b"mkmk", *b"curs",
 ];
 const INDIC_INITIAL_FEATURES: [Tag; 2] = [*b"locl", *b"ccmp"];
-const INDIC_BASIC_FEATURES: [Tag; 10] = [
+const INDIC_BASIC_FEATURES: [Tag; 11] = [
     *b"nukt", *b"akhn", *b"rphf", *b"rkrf", *b"pref", *b"blwf", *b"abvf", *b"half", *b"pstf",
-    *b"vatu",
+    *b"vatu", *b"cjct",
 ];
-const INDIC_FINAL_FEATURES: [Tag; 7] = [
-    *b"cjct", *b"init", *b"pres", *b"abvs", *b"blws", *b"psts", *b"haln",
-];
+const INDIC_FINAL_FEATURES: [Tag; 6] = [*b"init", *b"pres", *b"abvs", *b"blws", *b"psts", *b"haln"];
 const ARABIC_INITIAL_FEATURES: [Tag; 3] = [*b"stch", *b"ccmp", *b"locl"];
 const ARABIC_FORM_FEATURES: [Tag; 7] = [
     *b"isol", *b"fina", *b"fin2", *b"fin3", *b"medi", *b"med2", *b"init",
@@ -60,17 +58,26 @@ fn apply_configured_gsub_features(
     apply_gsub_features(table, gdef, script, &configured, glyphs)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IndicPosition {
+    Other,
+    Start,
+    Reph,
+    Joiner,
+}
+
 #[derive(Clone, Debug)]
 struct BufferGlyph {
     id: u16,
     cluster: u32,
+    source_offset: u32,
     codepoint: u32,
     x_advance: i32,
     y_advance: i32,
     x_offset: i32,
     y_offset: i32,
     arabic_action: u8,
-    indic_reph: bool,
+    indic_position: IndicPosition,
     cursive_parent: Option<usize>,
     mark_parent: Option<usize>,
     mark_x_delta: i32,
@@ -90,9 +97,59 @@ struct LookupFilter {
 
 pub(crate) fn shape(font_data: &[u8], text: &str, options: ShapeOptions) -> Option<ShapedText> {
     let face = Face::parse(font_data, 0).ok()?;
+    let script = script_tag(text);
+    // Labels such as "Name: …" can share a font and a layout run with
+    // Devanagari. Applying the first script's features to both loses either
+    // the Indic syllable processing or the Latin kerning and ligatures.
+    if !text.is_ascii()
+        && (script == *b"latn" || script == *b"dev2")
+        && text.chars().any(|ch| is_devanagari_script(ch as u32))
+    {
+        let mut current = script;
+        let mut start = 0;
+        let mut glyphs = Vec::new();
+        for (offset, ch) in text.char_indices() {
+            let next = match ch as u32 {
+                cp if is_devanagari_script(cp) => *b"dev2",
+                cp if is_latin_script(cp) => *b"latn",
+                _ => continue,
+            };
+            if next != current {
+                let run = shape_run(&face, &text[start..offset], options, current)?;
+                append_run(&mut glyphs, run, start);
+                start = offset;
+                current = next;
+            }
+        }
+        if start != 0 {
+            let run = shape_run(&face, &text[start..], options, current)?;
+            append_run(&mut glyphs, run, start);
+            return Some(ShapedText {
+                units_per_em: face.units_per_em(),
+                glyphs,
+            });
+        }
+    }
+    shape_run(&face, text, options, script)
+}
+
+fn append_run(glyphs: &mut Vec<ShapedGlyph>, run: ShapedText, start: usize) {
+    glyphs.extend(run.glyphs.into_iter().map(|mut glyph| {
+        glyph.cluster += start as u32;
+        glyph.source_offset += start as u32;
+        glyph
+    }));
+}
+
+fn shape_run(
+    face: &Face<'_>,
+    text: &str,
+    options: ShapeOptions,
+    script: Tag,
+) -> Option<ShapedText> {
     let right_to_left =
         crate::text_shape::detect_direction(text) == crate::text_shape::TextDirection::RightToLeft;
-    let mut glyphs = initial_glyphs(&face, text);
+    let mut glyphs = initial_glyphs(face, text);
     if glyphs.is_empty() {
         return Some(ShapedText {
             units_per_em: face.units_per_em(),
@@ -100,7 +157,6 @@ pub(crate) fn shape(font_data: &[u8], text: &str, options: ShapeOptions) -> Opti
         });
     }
     canonical_order(&mut glyphs);
-    let script = script_tag(text);
     if right_to_left {
         for glyph in &mut glyphs {
             if let Some(mirrored) = crate::unicode_data::bidi_mirror(glyph.codepoint) {
@@ -133,13 +189,14 @@ pub(crate) fn shape(font_data: &[u8], text: &str, options: ShapeOptions) -> Opti
         }
         if script == *b"dev2" {
             apply_gsub_features(gsub, gdef, script, &INDIC_INITIAL_FEATURES, &mut glyphs)?;
-            insert_devanagari_dotted_circles(&face, &mut glyphs);
-            initial_reorder_devanagari(&mut glyphs);
+            insert_devanagari_dotted_circles(face, &mut glyphs);
+            prepare_devanagari_syllables(&mut glyphs);
             for feature in INDIC_BASIC_FEATURES {
-                apply_gsub_features(gsub, gdef, script, &[feature], &mut glyphs)?;
+                apply_devanagari_feature(gsub, gdef, feature, &mut glyphs)?;
             }
-            final_reorder_devanagari(&mut glyphs);
+            final_reorder_devanagari(face, &mut glyphs);
             apply_gsub_features(gsub, gdef, script, &INDIC_FINAL_FEATURES, &mut glyphs)?;
+            attach_devanagari_marks(&mut glyphs);
         } else if script == *b"arab" {
             assign_arabic_actions(&mut glyphs);
             apply_gsub_features(gsub, gdef, script, &ARABIC_INITIAL_FEATURES, &mut glyphs)?;
@@ -215,11 +272,11 @@ pub(crate) fn shape(font_data: &[u8], text: &str, options: ShapeOptions) -> Opti
         let configured = configured_features(features, options);
         apply_gpos(gpos, gdef, script, &configured, &mut glyphs, right_to_left)?;
     } else if options.kerning {
-        apply_legacy_kerning(&face, &mut glyphs);
+        apply_legacy_kerning(face, &mut glyphs);
     }
     resolve_cursive_offsets(&mut glyphs);
     resolve_mark_offsets(&mut glyphs, right_to_left);
-    apply_space_fallbacks(&face, &mut glyphs);
+    apply_space_fallbacks(face, &mut glyphs);
     if right_to_left {
         glyphs.reverse();
     }
@@ -230,6 +287,7 @@ pub(crate) fn shape(font_data: &[u8], text: &str, options: ShapeOptions) -> Opti
             .map(|glyph| ShapedGlyph {
                 glyph_id: glyph.id,
                 cluster: glyph.cluster,
+                source_offset: glyph.source_offset,
                 codepoint: glyph.codepoint,
                 x_advance: glyph.x_advance,
                 y_advance: glyph.y_advance,
@@ -372,13 +430,14 @@ fn append_normalized(
             .map(|glyph| glyph.0)
             .unwrap_or(0),
         cluster,
+        source_offset: cluster,
         codepoint,
         x_advance: 0,
         y_advance: 0,
         x_offset: 0,
         y_offset: 0,
         arabic_action: 7,
-        indic_reph: false,
+        indic_position: IndicPosition::Other,
         cursive_parent: None,
         mark_parent: None,
         mark_x_delta: 0,
@@ -560,6 +619,14 @@ fn apply_space_fallbacks(face: &Face<'_>, glyphs: &mut [BufferGlyph]) {
     }
 }
 
+fn is_devanagari_script(cp: u32) -> bool {
+    matches!(cp, 0x0900..=0x097f | 0xa8e0..=0xa8ff)
+}
+
+fn is_latin_script(cp: u32) -> bool {
+    matches!(cp, 0x0041..=0x024f | 0x1e00..=0x1eff)
+}
+
 fn script_tag(text: &str) -> Tag {
     for character in text.chars() {
         match character as u32 {
@@ -568,7 +635,7 @@ fn script_tag(text: &str) -> Tag {
             0x0590..=0x05ff | 0xfb1d..=0xfb4f => return *b"hebr",
             0x0600..=0x08ff | 0xfb50..=0xfdff | 0xfe70..=0xfeff => return *b"arab",
             0x0e00..=0x0e7f => return *b"thai",
-            0x0900..=0x097f | 0xa8e0..=0xa8ff => return *b"dev2",
+            cp if is_devanagari_script(cp) => return *b"dev2",
             0x1100..=0x11ff | 0x3130..=0x318f | 0xa960..=0xa97f | 0xac00..=0xd7ff => {
                 return *b"hang";
             }
@@ -580,7 +647,7 @@ fn script_tag(text: &str) -> Tag {
             | 0x4e00..=0x9fff
             | 0xf900..=0xfaff
             | 0x20000..=0x323af => return *b"hani",
-            0x0041..=0x024f | 0x1e00..=0x1eff => return *b"latn",
+            cp if is_latin_script(cp) => return *b"latn",
             _ => {}
         }
     }
@@ -723,13 +790,14 @@ fn insert_devanagari_dotted_circles(face: &Face<'_>, glyphs: &mut Vec<BufferGlyp
             BufferGlyph {
                 id: dotted_circle,
                 cluster: template.cluster,
+                source_offset: template.source_offset,
                 codepoint: 0x25cc,
                 x_advance: 0,
                 y_advance: 0,
                 x_offset: 0,
                 y_offset: 0,
                 arabic_action: 7,
-                indic_reph: false,
+                indic_position: IndicPosition::Other,
                 cursive_parent: None,
                 mark_parent: None,
                 mark_x_delta: 0,
@@ -745,105 +813,161 @@ fn insert_devanagari_dotted_circles(face: &Face<'_>, glyphs: &mut Vec<BufferGlyp
     }
 }
 
-fn initial_reorder_devanagari(glyphs: &mut [BufferGlyph]) {
-    let mut start = 0usize;
+// A pre-base vowel may pass a chain of consonants joined by a virama,
+// but must never pass an independent syllable, digit or punctuation.
+fn devanagari_syllable_end(glyphs: &[BufferGlyph], start: usize) -> usize {
+    let mut end = start + 1;
+    let mut linked = false;
+    while let Some(glyph) = glyphs.get(end) {
+        match glyph.codepoint {
+            0x094d => linked = true,
+            0x200d => {}
+            0x200c => return end + 1,
+            cp if is_devanagari_dependent(cp)
+                || matches!(cp, 0x0951..=0x0954 | 0xa8e0..=0xa8f1) =>
+            {
+                linked = false;
+            }
+            cp if linked && is_devanagari_consonant(cp) => linked = false,
+            _ => break,
+        }
+        end += 1;
+    }
+    end
+}
+
+fn is_devanagari_consonant(cp: u32) -> bool {
+    matches!(cp, 0x0915..=0x0939 | 0x0958..=0x095f | 0x0978..=0x097f)
+}
+
+fn prepare_devanagari_syllables(glyphs: &mut [BufferGlyph]) {
+    let mut start = 0;
     while start < glyphs.len() {
-        if !is_devanagari_item(glyphs[start].codepoint) {
+        if !is_devanagari_base(glyphs[start].codepoint) {
+            glyphs[start].indic_position = IndicPosition::Start;
             start += 1;
             continue;
         }
-        let mut end = start + 1;
-        while end < glyphs.len() && is_devanagari_item(glyphs[end].codepoint) {
-            end += 1;
-        }
-        if start + 2 < end
-            && glyphs[start].codepoint == 0x0930
-            && glyphs[start + 1].codepoint == 0x094d
-            && is_devanagari_base(glyphs[start + 2].codepoint)
-        {
-            glyphs[start].indic_reph = true;
-        }
-        let mut local_base_cluster = None;
-        for glyph in &mut glyphs[start..end] {
+        let end = devanagari_syllable_end(glyphs, start);
+        let syllable = &mut glyphs[start..end];
+        let reph = syllable.len() >= 3
+            && syllable[0].codepoint == 0x0930
+            && syllable[1].codepoint == 0x094d
+            && is_devanagari_consonant(syllable[2].codepoint);
+
+        syllable[0].indic_position = if reph {
+            IndicPosition::Reph
+        } else {
+            IndicPosition::Start
+        };
+        let mut cluster = syllable[0].cluster;
+        for glyph in syllable.iter_mut() {
             if is_devanagari_base(glyph.codepoint) {
-                local_base_cluster = Some(glyph.cluster);
-            } else if is_devanagari_dependent(glyph.codepoint)
-                || matches!(glyph.codepoint, 0x200c | 0x200d | 0xa8e0..=0xa8ff)
-            {
-                if let Some(cluster) = local_base_cluster {
-                    glyph.cluster = cluster;
-                }
+                cluster = glyph.cluster;
+            } else if glyph.codepoint != 0x200c {
+                glyph.cluster = cluster;
             }
         }
-        let base = (start..end)
-            .rev()
-            .find(|index| is_devanagari_base(glyphs[*index].codepoint))
-            .unwrap_or(start);
-        let base_cluster = glyphs[base].cluster;
-        glyphs[start..end].sort_by_key(|glyph| {
-            let original = glyph.cluster;
-            let position = if matches!(glyph.codepoint, 0x093f | 0x094e) {
-                2u8
-            } else if is_devanagari_base(glyph.codepoint) {
-                if original < base_cluster { 3 } else { 4 }
-            } else if original < base_cluster {
-                3
-            } else if matches!(glyph.codepoint, 0x0900..=0x0903 | 0x0951..=0x0957) {
-                14
-            } else {
-                5
-            };
-            (position, original)
-        });
         start = end;
     }
 }
 
-fn final_reorder_devanagari(glyphs: &mut [BufferGlyph]) {
-    let mut start = 0usize;
-    while start < glyphs.len() {
-        if !is_devanagari_item(glyphs[start].codepoint) {
-            start += 1;
+fn apply_devanagari_feature(
+    table: &[u8],
+    gdef: Option<&[u8]>,
+    feature: Tag,
+    glyphs: &mut Vec<BufferGlyph>,
+) -> Option<()> {
+    if feature != *b"rphf" && feature != *b"half" {
+        return apply_gsub_features(table, gdef, *b"dev2", &[feature], glyphs);
+    }
+    for lookup in feature_lookups(table, *b"dev2", &[feature])? {
+        let mut i = 0;
+        while i < glyphs.len() {
+            let enabled = if feature == *b"rphf" {
+                glyphs[i].indic_position == IndicPosition::Reph
+            } else {
+                glyphs.get(i + 1).is_some_and(|g| g.codepoint == 0x094d)
+                    && glyphs.get(i + 2).is_some_and(|g| {
+                        is_devanagari_consonant(g.codepoint) || g.codepoint == 0x200d
+                    })
+            };
+            if enabled {
+                apply_gsub_lookup_at(table, gdef, lookup, glyphs, i, 0)?;
+            }
+            i += 1;
+        }
+    }
+    Some(())
+}
+
+fn final_reorder_devanagari(face: &Face<'_>, glyphs: &mut [BufferGlyph]) {
+    let virama = face.glyph_index(0x094d);
+
+    for syllable in glyphs.chunk_by_mut(|_, b| b.indic_position == IndicPosition::Other) {
+        if syllable.len() < 2 {
             continue;
         }
-        let mut end = start + 1;
-        while end < glyphs.len() && is_devanagari_item(glyphs[end].codepoint) {
-            end += 1;
+        // After the requested half form is built, subsequent contextual
+        // lookups and kerning can see through the joiner. A visible virama
+        // must still block a later ligature from swallowing the joiner.
+        for i in 1..syllable.len() {
+            if syllable[i].codepoint == 0x200d && syllable[i - 1].ligature_components > 1 {
+                syllable[i].indic_position = IndicPosition::Joiner;
+            }
         }
-        if glyphs[start..end].iter().any(|glyph| glyph.indic_reph) {
-            let cluster = glyphs[start..end]
+        let reph = syllable[0].indic_position == IndicPosition::Reph
+            && syllable[0].ligature_components > 1;
+        if reph {
+            let end = syllable
                 .iter()
-                .map(|glyph| glyph.cluster)
-                .min()
-                .unwrap_or(glyphs[start].cluster);
-            for glyph in &mut glyphs[start..end] {
-                glyph.cluster = cluster;
+                .position(|g| matches!(g.codepoint, 0x0900..=0x0903 | 0x0951..=0x0954))
+                .unwrap_or(syllable.len());
+            let start_cluster = syllable[0].cluster;
+            syllable[..end].rotate_left(1);
+            for glyph in syllable.iter_mut() {
+                glyph.cluster = start_cluster;
             }
         }
-        glyphs[start..end].sort_by_key(|glyph| {
-            if matches!(glyph.codepoint, 0x093f | 0x094e) {
-                0u8
-            } else if glyph.indic_reph {
-                2u8
-            } else {
-                1u8
-            }
-        });
-        let reordered = &mut glyphs[start..end];
-        for index in 1..reordered.len() {
-            let cluster = reordered[index].cluster;
-            if reordered[index - 1].cluster <= cluster {
-                continue;
-            }
-            let mut merge_start = index;
-            while merge_start > 0 && reordered[merge_start - 1].cluster > cluster {
-                merge_start -= 1;
-            }
-            for glyph in &mut reordered[merge_start..=index] {
+        // A visible virama ends the half-form sequence. The vowel stays
+        // after that virama and before the consonant it belongs to.
+        if let Some(i) = syllable
+            .iter()
+            .position(|g| matches!(g.codepoint, 0x093f | 0x094e))
+        {
+            let first = syllable[..i]
+                .windows(2)
+                .rposition(|pair| {
+                    pair[0].codepoint == 0x094d
+                        && Some(GlyphId(pair[0].id)) == virama
+                        && pair[1].codepoint != 0x200d
+                })
+                .map_or(0, |k| k + 1);
+            let cluster = syllable[first].cluster;
+            for glyph in &mut syllable[first..] {
                 glyph.cluster = cluster;
             }
+            syllable[first..=i].rotate_right(1);
         }
-        start = end;
+    }
+}
+
+fn attach_devanagari_marks(glyphs: &mut [BufferGlyph]) {
+    // Ligature substitution can consume the consonant owning a trailing mark.
+    // Keep that mark in the resulting ligature's source cluster.
+    let mut base_cluster = None;
+    for glyph in glyphs.iter_mut() {
+        if is_devanagari_base(glyph.codepoint) {
+            base_cluster = Some(glyph.cluster);
+        } else if matches!(glyph.codepoint, 0x093f | 0x094e) {
+            base_cluster = None;
+        } else if is_devanagari_dependent(glyph.codepoint) {
+            if let Some(cluster) = base_cluster {
+                glyph.cluster = cluster;
+            }
+        } else {
+            base_cluster = None;
+        }
     }
 }
 
@@ -1017,7 +1141,7 @@ fn apply_gsub_lookup_at(
     }
     let lookup_type = read_u16(table, lookup_offset)?;
     let filter = lookup_filter(table, lookup_offset)?;
-    if ignored_glyph(gdef, glyphs[index].id, glyphs[index].codepoint, filter) {
+    if ignored_glyph(gdef, &glyphs[index], filter) {
         return Some(false);
     }
     let subtable_count = usize::from(read_u16(table, lookup_offset + 4)?);
@@ -1115,6 +1239,7 @@ fn apply_gsub_subtable(
                 glyphs[index].id = read_u16(table, sequence + 2)?;
                 for replacement in 1..glyph_count {
                     let mut inserted = template.clone();
+                    inserted.indic_position = IndicPosition::Other;
                     inserted.id = read_u16(table, sequence + 2 + replacement * 2)?;
                     glyphs.insert(index + replacement, inserted);
                 }
@@ -1822,7 +1947,7 @@ fn apply_gpos_lookup_at(
     }
     let lookup_type = read_u16(table, lookup_offset)?;
     let filter = lookup_filter(table, lookup_offset)?;
-    if ignored_glyph(gdef, glyphs[index].id, glyphs[index].codepoint, filter) {
+    if ignored_glyph(gdef, &glyphs[index], filter) {
         return Some(false);
     }
     let subtable_count = usize::from(read_u16(table, lookup_offset + 4)?);
@@ -2408,7 +2533,9 @@ fn apply_mark_to_base(
     };
     let base_coverage = subtable.checked_add(usize::from(read_u16(table, subtable + 4)?))?;
     let candidates = 0..mark_index;
-    let base_index = if combining_class(glyphs[mark_index].codepoint) == 0 {
+    let base_index = if combining_class(glyphs[mark_index].codepoint) == 0
+        && !is_devanagari_item(glyphs[mark_index].codepoint)
+    {
         candidates
             .clone()
             .find(|candidate| {
@@ -2734,8 +2861,7 @@ fn next_eligible(
     gdef: Option<&[u8]>,
     filter: LookupFilter,
 ) -> Option<usize> {
-    (start..glyphs.len())
-        .find(|index| !ignored_glyph(gdef, glyphs[*index].id, glyphs[*index].codepoint, filter))
+    (start..glyphs.len()).find(|index| !ignored_glyph(gdef, &glyphs[*index], filter))
 }
 
 fn eligible_positions(
@@ -2767,7 +2893,7 @@ fn previous_eligible(
 ) -> Option<usize> {
     (0..before)
         .rev()
-        .find(|index| !ignored_glyph(gdef, glyphs[*index].id, glyphs[*index].codepoint, filter))
+        .find(|index| !ignored_glyph(gdef, &glyphs[*index], filter))
 }
 
 fn backtrack_positions(
@@ -2804,7 +2930,12 @@ fn lookahead_positions(
     Some(positions)
 }
 
-fn ignored_glyph(gdef: Option<&[u8]>, glyph: u16, codepoint: u32, filter: LookupFilter) -> bool {
+fn ignored_glyph(gdef: Option<&[u8]>, item: &BufferGlyph, filter: LookupFilter) -> bool {
+    if item.indic_position == IndicPosition::Joiner {
+        return true;
+    }
+    let glyph = item.id;
+    let codepoint = item.codepoint;
     let class = match gdef_glyph_class(gdef, glyph) {
         0 => {
             if combining_class(codepoint) != 0 {

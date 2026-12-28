@@ -1,0 +1,129 @@
+"""Read the actual PDF so a correct preview cannot hide a broken text layer."""
+from importlib.resources import files
+from io import BytesIO
+
+from pypdf import PdfReader
+import pypdfium2 as pdfium
+import pytest
+
+import fullbleed
+
+
+CSS = """
+    @page { size: 390pt 120pt; margin: 0 }
+    * { margin: 0; padding: 0 }
+    body { font: 20pt/32pt Example }
+"""
+WORDS = ["कवि", "स्थिति", "कार्यालय", "कृषि", "निर्णय", "प्रदर्शनी", "कवि।कवि"]
+
+
+def _engine():
+    font = files("fullbleed_assets").joinpath("fonts/NotoSans-Regular.ttf")
+    bundle = fullbleed.AssetBundle()
+    bundle.add_file(str(font), fullbleed.AssetKind.Font, name="Example")
+    engine = fullbleed.PdfEngine(document_lang="hi-IN")
+    engine.register_bundle(bundle)
+    return engine
+
+
+def _extract(data):
+    doc = pdfium.PdfDocument(data)
+    try:
+        return [page.get_textpage().get_text_bounded().strip() for page in doc]
+    finally:
+        doc.close()
+
+
+def _painted_x(page):
+    """Follow the serialized text origins and widths, in points."""
+    font = page["/Resources"]["/Font"]["/F1"]["/DescendantFonts"][0].get_object()
+    entries = font["/W"]
+    widths = {int(entries[i]): float(entries[i + 1][0]) for i in range(0, len(entries), 2)}
+    origin = pen = spacing = 0
+    for args, op in page.get_contents().operations:
+        if op == b"Tf":
+            size = float(args[1])
+        elif op == b"Td":
+            origin += float(args[0])
+            pen = origin
+        elif op == b"Tc":
+            spacing = float(args[0])
+        elif op == b"Tj":
+            data = args[0]
+            gid = int.from_bytes(data if isinstance(data, bytes) else data.original_bytes, "big")
+            yield gid, pen, widths[gid]
+            pen += size * widths[gid] / 1000 + spacing
+        elif op == b"ET":
+            assert spacing == 0, "character spacing must not leak into the next run"
+
+
+@pytest.mark.parametrize("size", [12.5, 20])
+def test_marks_return_to_the_shaped_origin(size):
+    css = CSS + f"body {{ font-size: {size}pt }}"
+    pdf = bytes(_engine().render_pdf("<p>कृषि</p>", css))
+    [page] = PdfReader(BytesIO(pdf), strict=True).pages
+    assert page.extract_text().strip() == "कृषि"
+    marks = list(_painted_x(page))
+    # Independent HarfBuzz origins for the bundled font, listed in input
+    # order. The second glyph is a zero-width mark with x_offset = -221.
+    assert [gid for gid, _, _ in marks] == [3942, 3978, 3988, 4031]
+    assert marks[1][2] == 0
+    assert [x for _, x, _ in marks] == pytest.approx(
+        [x * size / 1000 for x in [0, 768 - 221, 768 + 259, 768]], abs=0.001
+    )
+
+
+def test_english_label_does_not_disable_indic_shaping():
+    pdf = bytes(_engine().render_pdf("<p>Hindi कवि</p>", CSS))
+    [page] = PdfReader(BytesIO(pdf), strict=True).pages
+    assert page.extract_text().strip() == "Hindi कवि"
+    assert _extract(pdf) == ["Hindi कवि"]
+    glyphs = list(_painted_x(page))[-3:]
+    assert [gid for gid, _, _ in glyphs] == [3942, 4004, 4030]
+    assert glyphs[2][1] < glyphs[1][1]  # short i appears to the left of va
+
+
+@pytest.mark.parametrize("mode", ["fixed", "reflow", "compact"])
+def test_compiled_text_retains_logical_order(mode):
+    template = _engine().compile_pdf("<p>{{word}}</p>", CSS)
+    bindings = {"word": WORDS}
+    if mode == "fixed":
+        pdf = template.render_pdf_bindings(bindings)
+    else:
+        pdf = template.render_pdf_reflow_bindings(
+            bindings, compression="compact" if mode == "compact" else "throughput"
+        )
+    data = bytes(pdf)
+    assert _extract(data) == WORDS
+    pages = PdfReader(BytesIO(data), strict=True).pages
+    assert [page.extract_text().strip() for page in pages] == WORDS
+
+
+@pytest.mark.parametrize("word", ["नई दिल्ली", "क्\u200cषि", "क्\u200dषि"])
+def test_actual_text_preserves_decomposition_and_joiners(word):
+    # A shared glyph ID cannot encode every source using ToUnicode alone.
+    pdf = bytes(_engine().render_pdf(f"<p>{word}</p>", CSS))
+    [page] = PdfReader(BytesIO(pdf), strict=True).pages
+    spans = [args[1]["/ActualText"] for args, op in page.get_contents().operations
+             if op == b"BDC" and "/ActualText" in args[1]]
+    assert spans == [word]
+    assert _extract(pdf) == [word]
+
+
+@pytest.mark.parametrize("order", [["मुंबई", "कार्यालय"], ["कार्यालय", "मुंबई"]])
+@pytest.mark.parametrize("mode", ["direct", "fixed", "reflow"])
+def test_decomposed_vowel_cannot_replace_reph_in_other_records(order, mode):
+    # In this font one of the parts of ई has the same ID as the reph in
+    # कार्यालय. ToUnicode should use the direct mapping in either page order.
+    engine = _engine()
+    if mode == "direct":
+        pdf = engine.render_pdf("".join(f"<p>{text}</p>" for text in order),
+                                CSS + "p + p { break-before: page }")
+    else:
+        template = engine.compile_pdf("<p>{{word}}</p>", CSS)
+        render = template.render_pdf_bindings if mode == "fixed" else template.render_pdf_reflow_bindings
+        pdf = render({"word": order})
+    data = bytes(pdf)
+    assert _extract(data) == order
+    pages = PdfReader(BytesIO(data), strict=True).pages
+    assert pages[order.index("कार्यालय")].extract_text().strip() == "कार्यालय"
