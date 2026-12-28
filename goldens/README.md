@@ -204,3 +204,17 @@ The pypdf text runs kept their start positions to 0.001 pt. PDFium extracted the
 same text. pypdf 6.19 added a line break before the statement date, with no change
 to the words. Only `bytes_written` changed in the two validation reports. All
 seven outputs match the [Windows build](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/52303541271/artifacts/18054961593).
+
+### Acme invoice date alignment
+
+The date and calendar icon use `inline-flex` inside a right-aligned header.
+The box now fits its contents. At 144 dpi, all 1,698 changed pixels fall
+inside `(819, 190, 1154, 207)`. PDFium measured the date's rightmost digit at
+576.840 pt and the invoice number's at 576.808 pt. The date's baseline stayed
+at 689.25 pt.
+
+Adding only `width: fit-content` to `.fb-date-line` on the parent build
+reproduced the new PDF and preview byte for byte. PDFium and pypdf extracted
+the same text before and after. Only `bytes_written` changed in the mount
+validation report. The bank statement and coastal menu PDFs and previews
+remained byte-identical.

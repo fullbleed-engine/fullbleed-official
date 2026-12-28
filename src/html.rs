@@ -14522,15 +14522,24 @@ fn compile_flex_layout(
         } else {
             child_items.iter().map(|it| it.order()).min().unwrap_or(0)
         };
-        let width_spec = child_items
-            .iter()
-            .filter_map(|it| it.width_spec())
-            .find(|spec| {
-                !matches!(
-                    spec,
-                    LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
-                )
-            });
+        // List children arrive precompiled, bypassing the usual flex item
+        // main-size override. Include their definite sizes when measuring
+        // the row, before shrink-to-fit decides how much space to assign.
+        let width_spec = if list.is_some() && !is_grid_like {
+            child_style
+                .as_ref()
+                .and_then(|child| flex_item_main_size(style, child))
+        } else {
+            child_items
+                .iter()
+                .filter_map(|it| it.width_spec())
+                .find(|spec| {
+                    !matches!(
+                        spec,
+                        LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
+                    )
+                })
+        };
 
         let flowables = layout_children_to_flowables(child_items, None);
         let mut boxed: Box<dyn Flowable> = if flowables.len() == 1 {
