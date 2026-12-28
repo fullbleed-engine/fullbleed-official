@@ -1,4 +1,4 @@
-"""Measure painted and embedded output for layout reports #300–302."""
+"""Measure layout, paint, and embedded resources in rendered PDFs."""
 from importlib.resources import files
 from io import BytesIO
 
@@ -130,3 +130,89 @@ def test_semibold_threshold_and_synthesis_opt_out(tmp_path):
     assert render(600, rule="font-synthesis:none") == normal
     assert render(600, available=600) == normal
     assert render(700, available=600) == normal
+
+
+@pytest.mark.parametrize(
+    "container, item, xs, rows",
+    [
+        ("", "", [32, 83, 133, 206], [0, 0, 0, 0]),
+        ("width:150px", "", [32, 83, 32, 105], [0, 0, 1, 1]),
+        ("", "width:60px", [32, 120, 208, 296], [0, 0, 0, 0]),
+        ("display:flex;width:400px", "flex:1", [32, 132, 232, 332], [0, 0, 0, 0]),
+        ("display:grid;width:400px;grid-template-columns:1fr 1fr", "",
+         [32, 232, 32, 232], [0, 0, 1, 1]),
+    ],
+)
+def test_inline_flex_outer_width_and_wrapping(container, item, xs, rows):
+    markup = (
+        '<button class="x">one</button> <button class="x">two</button>\n'
+        '<div class="x">div one</div> <div class="x">div two</div>'
+    )
+    if "display:" in container:
+        # The layout parent can differ from the immediate DOM parent.
+        markup = '<section style="display:contents">' + markup + '</section>'
+    css = CSS + f"""
+        body {{ font:14px sans-serif; margin:20px; {container} }}
+        .x {{ display:inline-flex; background:#3f51b5; color:#fff;
+              border:none; padding:8px 12px; {item} }}
+    """
+    pdf = bytes(fullbleed.PdfEngine().render_pdf(markup, css))
+    page = _page(pdf)
+    positions = {}
+
+    def collect(text, cm, tm, font, size):
+        if text.strip():
+            positions[text.strip()] = (tm[4] * 4 / 3, (float(page.mediabox.height) - tm[5]) * 4 / 3)
+
+    page.extract_text(visitor_text=collect)
+    labels = ("one", "two", "div one", "div two")
+    assert [positions[t][0] for t in labels] == pytest.approx(xs, abs=1)
+    assert [positions[t][1] for t in labels] == pytest.approx([40 + 33 * r for r in rows], abs=1)
+    if not container and not item:
+        # Text positions alone would miss a background that spans the line.
+        image = _image(pdf)
+        painted = [image.getpixel((x, 24))[:3] == (63, 81, 181) for x in range(image.width)]
+        spans = [x for x in range(1, len(painted)) if painted[x] != painted[x - 1]]
+        assert spans == pytest.approx([20, 68, 71, 117, 121, 191, 194, 262], abs=1)
+
+
+def test_transparent_override_reveals_the_surface_under_the_box():
+    css = CSS + """
+        :root { --c:#3f51b5 }
+        body { font:14px sans-serif; margin:20px }
+        section { background:#ffd278 }
+        .a { background-color:var(--c); color:#fff; padding:8px 12px }
+        .b { background-color:transparent; color:#000 }
+    """
+    markup = '<section><div class="a b">later rule says transparent</div></section>'
+    engine = fullbleed.PdfEngine()
+    pdf = bytes(engine.render_pdf(markup, css))
+    assert "later rule says transparent" in _page(pdf).extract_text()
+    image = _image(pdf)
+    assert image.getpixel((24, 24))[:3] == (255, 210, 120)
+    literal = bytes(engine.render_pdf(markup, css.replace("var(--c)", "#3f51b5")))
+    assert image.tobytes() == _image(literal).tobytes()
+
+
+@pytest.mark.parametrize("first, second", [
+    ("color:var(--c)", "color:green"),
+    ("background:var(--c)", "background-color:#ffdc01"),
+    ("background:linear-gradient(90deg,var(--c),red)", "background-color:transparent"),
+    ("background-image:linear-gradient(90deg,var(--c),red)", "background-image:none"),
+    ("background-color:var(--c);background-image:linear-gradient(90deg,var(--c),transparent)",
+     "background-color:#ffdc01"),
+    ("border:4px solid; border-color:var(--c)", "border-left-color:rgba(255,0,0,.5)"),
+])
+def test_color_substitution_respects_other_longhands(first, second):
+    css = CSS + f"""
+        :root {{ --c:#3f51b5 }}
+        .base {{ padding:12px; {first} }}
+        .variant {{ {second} }}
+    """
+    markup = '<div class="base variant">Label</div>'
+    engine = fullbleed.PdfEngine()
+
+    def pixels(sheet):
+        return _image(bytes(engine.render_pdf(markup, sheet))).tobytes()
+
+    assert pixels(css) == pixels(css.replace("var(--c)", "#3f51b5"))
