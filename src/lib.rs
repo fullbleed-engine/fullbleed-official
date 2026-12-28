@@ -388,7 +388,7 @@ struct CompiledFlowRecordProgram {
 struct CompiledFlowBoundRecord {
     program: Arc<CompiledFlowRecordProgram>,
     page_overrides: Vec<Vec<pdf::CompiledFlowTextOverride>>,
-    font_glyphs: Vec<(Arc<str>, BTreeMap<u16, String>)>,
+    font_glyphs: Vec<(Arc<str>, pdf::GlyphSources)>,
     encoded_pages: Option<Vec<pdf::EncodedCompiledFlowPage>>,
 }
 
@@ -885,7 +885,7 @@ impl CompiledFlowRecordProgram {
             .iter()
             .map(|count| Vec::with_capacity(*count))
             .collect::<Vec<_>>();
-        let mut font_glyphs = BTreeMap::<Arc<str>, BTreeMap<u16, String>>::new();
+        let mut font_glyphs = BTreeMap::<Arc<str>, pdf::GlyphSources>::new();
         for (patch, (new_text, constrained_width)) in self.patches.iter().zip(updates) {
             let command = self
                 .document
@@ -941,6 +941,12 @@ impl CompiledFlowRecordProgram {
                 let seen = worker_glyphs
                     .entry(patch.font_name.clone())
                     .or_insert_with(|| Box::new([0; 1024]));
+                if let Some(components) = shaped.components() {
+                    font_glyphs
+                        .entry(patch.font_name.clone())
+                        .or_default()
+                        .add_components(components);
+                }
                 shaped.for_each_glyph_source(new_text.as_ref(), |gid, value| {
                     let word = usize::from(gid) >> 6;
                     let mask = 1_u64 << (u32::from(gid) & 63);
@@ -948,6 +954,7 @@ impl CompiledFlowRecordProgram {
                         font_glyphs
                             .entry(patch.font_name.clone())
                             .or_default()
+                            .direct
                             .entry(gid)
                             .or_insert_with(|| value.to_string());
                         seen[word] |= mask;
