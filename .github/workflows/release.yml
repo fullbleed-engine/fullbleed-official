@@ -738,6 +738,12 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+  riscv64-wheel:
+    needs: validate
+    uses: ./.github/workflows/riscv64-wheel.yml
+    with:
+      source_sha: ${{ needs.validate.outputs.source_sha }}
+
   build-sdist:
     name: Build source distribution
     needs: validate
@@ -876,6 +882,11 @@ jobs:
             python: "3.14"
             image: python:3.14-slim
             platform: linux/amd64
+          - artifact: manylinux-x86_64
+            label: manylinux-x86_64
+            python: "3.15"
+            image: python:3.15-slim
+            platform: linux/amd64
           - artifact: manylinux-x86
             label: manylinux-x86
             python: "3.10"
@@ -970,6 +981,7 @@ jobs:
       - build-sdist
       - test-native-wheels
       - test-linux-wheels
+      - riscv64-wheel
     runs-on: ubuntu-latest
     steps:
       - name: Checkout description verifier
@@ -1007,10 +1019,6 @@ jobs:
           from pathlib import Path
 
           wheels = sorted(Path("dist").glob("*.whl"))
-          assert len(wheels) == 15, (
-              f"expected 15 platform wheels, observed {len(wheels)}: "
-              f"{[wheel.name for wheel in wheels]}"
-          )
           invalid = [wheel.name for wheel in wheels if "-cp310-abi3-" not in wheel.name]
           assert not invalid, f"non-abi3 wheel tags: {invalid}"
           required_platforms = {
@@ -1030,6 +1038,13 @@ jobs:
               "macOS x86-64": ("-macosx_", "_x86_64.whl"),
               "macOS ARM64": ("-macosx_", "_arm64.whl"),
           }
+          # An older release checkout still has its original 15-wheel manifest.
+          if Path(".github/workflows/riscv64-wheel.yml").is_file():
+              required_platforms["manylinux RISC-V"] = ("-manylinux_2_39_riscv64.whl",)
+          assert len(wheels) == len(required_platforms), (
+              f"expected {len(required_platforms)} platform wheels, observed {len(wheels)}: "
+              f"{[wheel.name for wheel in wheels]}"
+          )
           missing = [
               label
               for label, fragments in required_platforms.items()
@@ -1056,6 +1071,32 @@ jobs:
           name: release-dists
           path: dist/*
           if-no-files-found: error
+
+      - name: Preview storage for a new release without uploading
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish_pypi && inputs.release_commit == ''
+        # Inventory availability must not block a build-only rehearsal.
+        continue-on-error: true
+        env:
+          LIMIT_GIB: ${{ vars.PYPI_PROJECT_LIMIT_GIB || '10' }}
+        run: |
+          python tools/prepare_pypi_upload.py --limit-gib "$LIMIT_GIB" --dist dist --dry-run | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+      - name: Check out the workflow's storage check for rebuilds of older tags
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi && inputs.release_commit != ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: publication-check
+          sparse-checkout: tools/prepare_pypi_upload.py
+          sparse-checkout-cone-mode: false
+
+      - name: Check project storage before a new upload
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi
+        env:
+          LIMIT_GIB: ${{ vars.PYPI_PROJECT_LIMIT_GIB || '10' }}
+          CHECK_ROOT: ${{ inputs.release_commit && 'publication-check' || '.' }}
+        run: python "$CHECK_ROOT/tools/prepare_pypi_upload.py" --limit-gib "$LIMIT_GIB" --dist dist
 
   publish-pypi:
     name: Publish PyPI distributions

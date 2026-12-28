@@ -63,6 +63,25 @@ python goldens/run_golden_suite.py --cases acme_invoice,bank_statement verify
 
 ## Reviewed baseline changes
 
+### Inline flex boxes and missing semibold faces in 2.5.66
+
+The three example sources and input data are unchanged. Comparing the
+installed 2.5.65 Windows wheel with the patch using the same data, PDFium
+extracts the same text on all four pages. The only difference in each
+example's validation JSON is `bytes_written`.
+
+- The Acme date and contact rows use flex layout. The date moves down
+  0.60pt. The email and site move 6pt right, and the item rows and totals
+  move up 1.65pt. The 1224 × 1584 preview changes at 65,900 pixels.
+- The statement period gains the requested weight on page one (1,608
+  pixels). The second page preview is byte-identical.
+- The menu drink names gain weight. Their baselines move down 0.725pt.
+  The 2,448 × 1,224 preview changes at 4,598 pixels.
+
+Reproduce with `python goldens/run_golden_suite.py --python python verify`.
+The [layout tests](../tests/test_fullbleed_reported_layout.py) also check
+the synthesis opt-out, button paint, wrapping and table column coordinates.
+
 The 2.5.30 inline line-height correction moves only Acme's large heading up
 0.75 points. Its 54px Inter, weight 800, `line-height: 1` baseline is now 72pt,
 matching a Chrome 155 saved PDF using the same bundled font. At the golden's

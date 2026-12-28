@@ -61,6 +61,9 @@ pub(crate) enum TextDirection {
 pub(crate) struct ShapedGlyph {
     pub(crate) glyph_id: u16,
     pub(crate) cluster: u32,
+    // Keep the input byte offset when the shaper merges or reorders a
+    // syllable. The PDF writer needs logical order as well as visual order.
+    pub(crate) source_offset: u32,
     // The normalized scalar retained by the shaper, including after glyph
     // substitution. PDF Unicode maps need to distinguish a cluster's marks
     // from its base glyph and must not expose internal direction controls.
@@ -162,6 +165,7 @@ mod tests {
                      glyph_id,
                      cluster,
                      codepoint: _,
+                     source_offset: _,
                      x_advance,
                      y_advance,
                      x_offset,
@@ -211,6 +215,110 @@ mod tests {
                 .iter()
                 .map(|glyph| glyph.x_advance)
                 .sum::<i32>()
+        );
+    }
+
+    // HarfBuzz 15.0.0, UTF-8 byte clusters, default features and the
+    // bundled Noto Sans. Keep the earlier frozen sweep unchanged.
+    #[test]
+    fn devanagari_syllables_keep_their_own_marks() {
+        assert_shape(
+            "vowel on second consonant",
+            NOTO,
+            "कवि",
+            1000,
+            &[
+                (3942, 0, 768, 0, 0, 0),
+                (4030, 3, 259, 0, 0, 0),
+                (4004, 3, 556, 0, 0, 0),
+            ],
+        );
+        assert_shape(
+            "two pre-base vowels",
+            NOTO,
+            "स्थिति",
+            1000,
+            &[
+                (4040, 0, 259, 0, 0, 0),
+                (4248, 0, 369, 0, 0, 0),
+                (3990, 0, 639, 0, 0, 0),
+                (4030, 12, 259, 0, 0, 0),
+                (3989, 12, 570, 0, 0, 0),
+            ],
+        );
+        assert_shape(
+            "medial reph",
+            NOTO,
+            "कार्यालय",
+            1000,
+            &[
+                (3942, 0, 768, 0, 0, 0),
+                (3888, 0, 259, 0, 0, 0),
+                (4006, 6, 580, 0, 0, 0),
+                (3888, 6, 259, 0, 0, 0),
+                (4156, 6, 0, 0, 0, 0),
+                (3947, 18, 678, 0, 0, 0),
+                (4006, 21, 580, 0, 0, 0),
+            ],
+        );
+        assert_shape(
+            "terminal virama",
+            NOTO,
+            "र्",
+            1000,
+            &[(3979, 0, 409, 0, 0, 0), (3932, 0, 0, 0, 0, 0)],
+        );
+        assert_shape(
+            "mark offset",
+            NOTO,
+            "कृषि",
+            1000,
+            &[
+                (3942, 0, 768, 0, 0, 0),
+                (3978, 0, 0, 0, -221, 0),
+                (4031, 6, 259, 0, 0, 0),
+                (3988, 6, 578, 0, 0, 0),
+            ],
+        );
+        assert_shape(
+            "explicit non-joiner",
+            NOTO,
+            "क्\u{200c}षि",
+            1000,
+            &[
+                (3942, 0, 768, 0, 0, 0),
+                (3932, 0, 0, 0, -221, 0),
+                (3, 6, 0, 0, 0, 0),
+                (4031, 9, 259, 0, 0, 0),
+                (3988, 9, 578, 0, 0, 0),
+            ],
+        );
+        assert_shape(
+            "explicit joiner",
+            NOTO,
+            "क्\u{200d}षि",
+            1000,
+            &[
+                (4040, 0, 259, 0, 0, 0),
+                (4224, 0, 550, 0, 0, 0),
+                (3, 0, 0, 0, 0, 0),
+                (3988, 0, 578, 0, 0, 0),
+            ],
+        );
+        assert_shape(
+            "danda boundary",
+            NOTO,
+            "कवि।कवि",
+            1000,
+            &[
+                (3942, 0, 768, 0, 0, 0),
+                (4030, 3, 259, 0, 0, 0),
+                (4004, 3, 556, 0, 0, 0),
+                (3907, 9, 379, 0, 0, 0),
+                (3942, 12, 768, 0, 0, 0),
+                (4030, 15, 259, 0, 0, 0),
+                (4004, 15, 556, 0, 0, 0),
+            ],
         );
     }
 

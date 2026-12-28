@@ -18872,11 +18872,17 @@ impl TableFlowableData {
                 let extra = padding.left + padding.right + horizontal_border;
                 let min_text = cell.min_word_width(span_width);
                 let max_text = if let Some(content) = cell.content.as_ref() {
-                    let intrinsic = content.intrinsic_width().unwrap_or(Pt::ZERO);
-                    let wrapped = content
-                        .wrap(span_width.max(Pt::from_f32(1.0)), huge_pt())
-                        .width;
-                    wrapped.max(intrinsic).max(min_text)
+                    // A block fills the width it is offered. A provisional
+                    // equal column share is not a max-content measurement.
+                    let intrinsic = content.intrinsic_width();
+                    let maximum = intrinsic
+                        .or_else(|| content.flex_max_content_width(span_width))
+                        .unwrap_or_else(|| {
+                            content
+                                .wrap(span_width.max(Pt::from_f32(1.0)), huge_pt())
+                                .width
+                        });
+                    maximum.max(min_text)
                 } else {
                     cell.max_line_width()
                 };
@@ -23071,6 +23077,23 @@ impl FlexFlowable {
         }
     }
 
+    fn auto_row_item_width(&self, item: &FlexItem, avail_width: Pt, avail_height: Pt) -> Pt {
+        // Some wrappers can measure max-content with a containing width,
+        // but have no context-free intrinsic width. Wrapping them against
+        // the full row first would give that whole width to a single item.
+        let child = &item.child;
+        child
+            .intrinsic_width()
+            .or_else(|| {
+                if self.line_item_limit.is_none() {
+                    child.flex_max_content_width(avail_width)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| child.wrap(avail_width, avail_height).width)
+    }
+
     fn intrinsic_container_width(&self, avail_width: Pt, maximum: bool) -> Option<Pt> {
         let mut contributions = Vec::with_capacity(self.items.len());
         for (item_index, item) in self.items.iter().enumerate() {
@@ -23808,9 +23831,8 @@ impl FlexFlowable {
                                 fixed_total = fixed_total + occupied_width;
                                 continue;
                             } else {
-                                let intrinsic = item.child.intrinsic_width().unwrap_or_else(|| {
-                                    item.child.wrap(avail_width, avail_height).width
-                                });
+                                let intrinsic =
+                                    self.auto_row_item_width(item, avail_width, avail_height);
                                 let child_avail = intrinsic.min(avail_width).max(Pt::ZERO);
                                 let size = item.child.wrap(child_avail, avail_height);
                                 widths[idx] = child_avail;
@@ -23825,9 +23847,7 @@ impl FlexFlowable {
                         } else if self.line_item_limit.is_some() {
                             Pt::ZERO
                         } else {
-                            item.child
-                                .intrinsic_width()
-                                .unwrap_or_else(|| item.child.wrap(avail_width, avail_height).width)
+                            self.auto_row_item_width(item, avail_width, avail_height)
                         }
                         .max(Pt::ZERO);
                         fixed_total = fixed_total + occupied_basis;
@@ -24819,10 +24839,7 @@ impl FlexFlowable {
             let min_w = if let Some(basis) = basis {
                 basis
             } else if item.grow <= 0.0 {
-                let intrinsic = item
-                    .child
-                    .intrinsic_width()
-                    .unwrap_or_else(|| item.child.wrap(avail_width, avail_height).width);
+                let intrinsic = self.auto_row_item_width(item, avail_width, avail_height);
                 intrinsic.min(avail_width)
             } else {
                 Pt::ZERO
@@ -25022,10 +25039,7 @@ impl FlexFlowable {
                     sizes[pos] = Some(size);
                     fixed_total = fixed_total + occupied_width;
                 } else {
-                    let intrinsic = item
-                        .child
-                        .intrinsic_width()
-                        .unwrap_or_else(|| item.child.wrap(avail_width, avail_height).width);
+                    let intrinsic = self.auto_row_item_width(item, avail_width, avail_height);
                     let child_avail = intrinsic.min(avail_width).max(Pt::ZERO);
                     let size = item.child.wrap(child_avail, avail_height);
                     widths[pos] = child_avail;
@@ -25040,9 +25054,7 @@ impl FlexFlowable {
             } else if self.line_item_limit.is_some() {
                 Pt::ZERO
             } else {
-                item.child
-                    .intrinsic_width()
-                    .unwrap_or_else(|| item.child.wrap(avail_width, avail_height).width)
+                self.auto_row_item_width(item, avail_width, avail_height)
             }
             .max(Pt::ZERO);
             if let Some(columns) = self.line_item_limit {

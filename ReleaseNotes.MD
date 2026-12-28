@@ -1,3 +1,35 @@
+# Fullbleed Release Notes - 2.5.66
+
+## Keep the button, the column width and the text
+
+- A button styled with `display: inline-flex` can paint its background,
+  text and inline icon together. Auto-width inline flex boxes fit their
+  contents and wrap in normal flow. Flex and grid children can still
+  stretch to their assigned width. See #300 and #306.
+- A paragraph inside an auto-sized table cell no longer requests the
+  entire row width just because it is a block. See #302.
+- A later color declaration can override an earlier `var()`. In particular,
+  `background-color: transparent` reveals the surface underneath. See #305.
+- When the selected font is lighter than 600, requesting weight 600 now
+  allows synthetic bold. To keep the lighter face, use
+  `font-synthesis-weight: none`. For an exact weight, register the font
+  with that weight. See #301.
+- Devanagari marks retain their placement in the shaped run. The PDF text
+  layer preserves logical order when glyphs move, including in records
+  that share a font. The Hindi regression cases use a bundled Noto font.
+  See #303.
+
+[Open the Hindi and English programme](examples/hindi_programme/programme.pdf)
+or [edit the schedule and illustration](examples/hindi_programme/README.md).
+Some text readers ignore `ActualText` and may return a different Unicode
+sequence for a decomposed letter.
+
+For a compact regression check, render the [layout cases](tests/test_fullbleed_reported_layout.py)
+and [Devanagari examples](tests/test_fullbleed_devanagari.py).
+The [release checklist](docs/release/2.5.66-runbook.md) covers the package
+matrix and storage check. The Python wheel build targets a smaller native
+library and includes a Linux RISC-V build. Python dependencies are unchanged.
+
 # Fullbleed Release Notes - 2.5.65
 
 ## Supply assets in memory and limit image reads

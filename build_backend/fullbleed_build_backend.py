@@ -326,6 +326,7 @@ def _resolve_target(target: str, compatibility: str) -> str:
             "x86_64": "x86_64-unknown-linux-musl",
             "i686": "i686-unknown-linux-musl",
             "aarch64": "aarch64-unknown-linux-musl",
+            "riscv64": "riscv64gc-unknown-linux-musl",
             "armv7": "armv7-unknown-linux-musleabihf",
         }
     else:
@@ -333,6 +334,7 @@ def _resolve_target(target: str, compatibility: str) -> str:
             "x86_64": "x86_64-unknown-linux-gnu",
             "i686": "i686-unknown-linux-gnu",
             "aarch64": "aarch64-unknown-linux-gnu",
+            "riscv64": "riscv64gc-unknown-linux-gnu",
             "armv7": "armv7-unknown-linux-gnueabihf",
             "s390x": "s390x-unknown-linux-gnu",
             "ppc64le": "powerpc64le-unknown-linux-gnu",
@@ -353,6 +355,9 @@ def _target_arch(target: str) -> str:
         return "aarch64"
     if normalized.startswith(("armv7", "armv7l")):
         return "armv7l"
+    # Only the hosted GC targets map to the standard Linux RISC-V wheel ABI.
+    if normalized in {"riscv64gc-unknown-linux-gnu", "riscv64gc-unknown-linux-musl"}:
+        return "riscv64"
     if normalized.startswith("s390x"):
         return "s390x"
     if normalized.startswith(("powerpc64le", "ppc64le")):
@@ -385,8 +390,16 @@ def _platform_tag(options: dict) -> str:
         mac_arch = "arm64" if arch == "aarch64" else arch
         return f"macosx_{deployment.replace('.', '_')}_{mac_arch}"
     if compatibility in {"2014", "manylinux2014", "manylinux_2_17"}:
+        if arch == "riscv64":
+            raise BuildBackendError("RISC-V is not a manylinux2014 platform")
         return f"manylinux_2_17_{arch}.manylinux2014_{arch}"
+    if compatibility == "manylinux_2_39":
+        if "-linux-gnu" not in lowered:
+            raise BuildBackendError("manylinux_2_39 requires a Linux glibc target")
+        return f"manylinux_2_39_{arch}"
     if compatibility.startswith("musllinux_"):
+        if arch == "riscv64" and not lowered.endswith("-musl"):
+            raise BuildBackendError("musllinux on RISC-V requires a Linux musl target")
         version = compatibility[len("musllinux_") :]
         if not re.fullmatch(r"\d+_\d+", version):
             raise BuildBackendError(f"invalid musllinux compatibility: {compatibility}")
@@ -703,7 +716,12 @@ def _python_entries() -> dict[str, bytes]:
 def _build_extension(options: dict) -> Path:
     command = [
         _cargo_command(),
-        "build",
+        # The wheel needs only a shared library. Requesting the manifest's
+        # rlib as well prevents Cargo from enabling cross-crate LTO here.
+        "rustc",
+        "--lib",
+        "--crate-type",
+        "cdylib",
         "--manifest-path",
         str(_ROOT / "Cargo.toml"),
         "--message-format=json-render-diagnostics",
@@ -729,6 +747,10 @@ def _build_extension(options: dict) -> Path:
         # builds byte-reproducible and gives release builds full-crate
         # optimization scope.
         environment.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
+        # Optimize the Python extension for download size. Keep the Cargo
+        # workspace defaults and any explicit builder overrides intact.
+        environment.setdefault("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
+        environment.setdefault("CARGO_PROFILE_RELEASE_LTO", "fat")
     if options["release"] and options["strip"]:
         environment.setdefault("CARGO_PROFILE_RELEASE_STRIP", "symbols")
     target = options.get("target") or ""
@@ -843,16 +865,16 @@ def _write_wheel(destination: Path, entries: dict[str, bytes]) -> None:
     entries = dict(entries)
     entries[f"{_dist_info_name()}/RECORD"] = _record(entries)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(
-        destination, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
-    ) as archive:
+    with zipfile.ZipFile(destination, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(entries):
             info = zipfile.ZipInfo(name, _zip_timestamp())
             info.create_system = 3
             info.compress_type = zipfile.ZIP_DEFLATED
             executable = name.endswith((".pyd", ".so", ".dylib"))
             info.external_attr = (0o100755 if executable else 0o100644) << 16
-            archive.writestr(info, entries[name])
+            # An explicit ZipInfo carries its own level on supported Python
+            # versions. Pass the level here so it applies to every member.
+            archive.writestr(info, entries[name], compresslevel=9)
 
 
 def _wheel_filename(tag: str) -> str:
