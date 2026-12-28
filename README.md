@@ -10,13 +10,13 @@ print a batch of invoices without starting a browser.
 
 [Python](#python) · [Node.js](#nodejs) · [Rust](#rust) · [Go](#go) · [Browser](#browser-javascript) · [PHP](#php-and-laravel) · [C#](#c-and-net) · [CLI](#print-from-a-terminal) · [Docs](https://docs.fullbleed.dev/)
 
+<a href="examples/quickstart/workshop.pdf"><img src="examples/quickstart/workshop.png" alt="Workshop ticket for Paper &amp; Ink, Saturday at 10:30 in Studio 4, seat 08" width="336"></a>
+
 ## Your first PDF
 
 [Edit this ticket in your browser](https://docs.fullbleed.dev/playground/#code-v1-eNpNj8FOwzAQRH9llUqciGInbZXaUcQRxKEVOXCgHOzaTSwSr-UYIUD8O3YDiD1Zs7Pzxk9ZI9vH_cN9d7s_NIVsm4G2B-G0hysxOQ539qUpotaJAJSwikABXXhVBmGdnjrqpM6usxsneg2fMJsPzWBtLJTGcpiE741lQODraCWq92j50zg4oZSxPYOSuMBBolfa5wEdg50LMONoFKx0vTlVW360sMwZbWBAy-QQds5n7c2ZwwlH9AxWtK7oencBRtqvKnRVlxGZjvM3bfohZkgcVTIO9F-vTcwl8bep0YK62Kpt4i2on6ISQ8ApVokbJeZBx7Ds-RsuCWpA) and choose **Render PDF**.
 Change `Seat 08` in the HTML or the stripe color (`#e85c36`) in the CSS,
 then render again.
-
-<a href="examples/quickstart/workshop.pdf"><img src="examples/quickstart/workshop.png" alt="Workshop ticket for Paper &amp; Ink, Saturday at 10:30 in Studio 4, seat 08" width="336"></a>
 
 [Open the PDF](examples/quickstart/workshop.pdf). The `@page` rule sets the paper
 size to 4 × 2 inches. Pick one language below and start in a new folder.
@@ -45,10 +45,6 @@ h1 { margin: 5pt 0 10pt; font: bold 36pt serif; border-bottom: 1pt dashed }"""
 pdf = fullbleed.PdfEngine().render_pdf(html, css)
 Path("ticket.pdf").write_bytes(pdf)
 ```
-
-The wheel includes the engine, fonts and CLI. You can also
-[make an invoice in Colab](https://colab.research.google.com/github/fullbleed-engine/fullbleed-official/blob/master/examples/notebooks/first_invoice.ipynb)
-or [add a PNG preview](https://docs.fullbleed.dev/getting-started/quickstart/).
 
 ### Node.js
 
@@ -111,6 +107,10 @@ h1 { margin: 5pt 0 10pt; font: bold 36pt serif; border-bottom: 1pt dashed }";
 | Rust | `cargo add fullbleed` | [Quickstart](https://docs.fullbleed.dev/getting-started/rust/) · [crates.io](https://crates.io/crates/fullbleed) |
 | PHP and Laravel | [Composer setup](#php-and-laravel) | [Repair ticket](https://docs.fullbleed.dev/guides/php-pdf/) · [PHP package](https://github.com/fullbleed-engine/fullbleed-php) |
 | C# and .NET | `dotnet add package FullBleed.DotNet` | [Quickstart](https://docs.fullbleed.dev/getting-started/dotnet/) · [NuGet](https://www.nuget.org/packages/FullBleed.DotNet) |
+
+The Python wheel includes the engine, fonts and CLI. You can also
+[make an invoice in Colab](https://colab.research.google.com/github/fullbleed-engine/fullbleed-official/blob/master/examples/notebooks/first_invoice.ipynb)
+or [add a PNG preview](https://docs.fullbleed.dev/getting-started/quickstart/).
 
 [Find a guide by framework or task](https://docs.fullbleed.dev/guides/) or
 [see how other projects print receipts and document datasets](https://docs.fullbleed.dev/guides/community-projects/).
