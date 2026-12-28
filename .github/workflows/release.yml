@@ -138,7 +138,7 @@ jobs:
         run: python tools/check_release_worktree.py --json
 
       - name: Install Python test tools
-        run: python -m pip install pytest jsonschema pypdf==6.19.0 pypdfium2==5.14.0 pillow==12.3.0
+        run: "python -m pip install --only-binary=:all: -r requirements-test.txt"
 
       - name: Build and install extension from release source
         shell: bash
@@ -1147,6 +1147,16 @@ jobs:
           name: release-dists
           path: dist/*
           if-no-files-found: error
+
+      - name: Preview storage for a new release without uploading
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish_pypi && inputs.release_commit == ''
+        # Inventory availability must not block a build-only rehearsal.
+        continue-on-error: true
+        env:
+          LIMIT_GIB: ${{ vars.PYPI_PROJECT_LIMIT_GIB || '10' }}
+        run: |
+          python tools/prepare_pypi_upload.py --limit-gib "$LIMIT_GIB" --dist dist --dry-run | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
 
       - name: Check out the workflow's storage check for rebuilds of older tags
         if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi && inputs.release_commit != ''

@@ -29,11 +29,18 @@ def check_space(releases: dict, pending: int, limit_gib: int, *, enforce: bool) 
     print(f"PyPI lists {used:,} bytes. Pending upload adds {pending:,} bytes.")
     if limit_gib <= 0:
         raise ValueError("Expected a positive project limit in GiB")
-    if used + pending > limit_gib * 2**30:
-        message = f"Estimated storage exceeds the configured {limit_gib} GiB project limit"
+    remaining = limit_gib * 2**30 - used - pending
+    if remaining < 0:
+        message = (
+            f"Estimated storage exceeds the configured {limit_gib} GiB project limit "
+            f"by {-remaining:,} {'byte' if remaining == -1 else 'bytes'}"
+        )
         if enforce:
             raise ValueError(message)
         print(f"Dry run only. {message}.")
+    else:
+        unit = "byte" if remaining == 1 else "bytes"
+        print(f"Estimated space left after upload is {remaining:,} {unit} with a {limit_gib} GiB limit.")
 
 
 def verify_tag(manifest: dict, tag: str, commit: str) -> None:
@@ -123,16 +130,19 @@ def main() -> None:
     parser.add_argument("--tag")
     parser.add_argument("--commit")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Report capacity even when the files would exceed the project limit",
+    )
     args = parser.parse_args()
     releases = load_json(f"{PROJECT}/json")["releases"]
     if args.dist:
-        if args.tag or args.commit or args.out or args.dry_run:
+        if args.tag or args.commit or args.out:
             parser.error("Do not combine --dist with recovery arguments")
         pending = sum(f.stat().st_size for f in args.dist.iterdir() if f.is_file())
         if not pending:
             raise ValueError("Empty distribution directory")
-        check_space(releases, pending, args.limit_gib, enforce=True)
+        check_space(releases, pending, args.limit_gib, enforce=not args.dry_run)
         return
 
     if not re.fullmatch(r"v\d+\.\d+\.\d+", args.tag or "") or not args.commit or not args.out:

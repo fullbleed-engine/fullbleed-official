@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Offline tests for the release checks. Run with python -m unittest tools.pypi_upload_tests."""
 
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
@@ -89,6 +90,24 @@ class UploadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             upload.check_space(releases, 2, 1, enforce=True)
         upload.check_space(releases, 2, 1, enforce=False)
+
+    @patch.object(upload, "load_json")
+    def test_distribution_preview_reports_shortfall_and_real_upload_still_stops(self, load):
+        load.return_value = {"releases": {"old": [{"size": 2**30 - 10, "yanked": True}]}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / self.name).write_bytes(b"x" * 9)
+            args = ["check", "--dist", directory, "--limit-gib", "1"]
+            with patch("sys.argv", args), redirect_stdout(io.StringIO()) as output:
+                upload.main()
+            self.assertIn("1 byte with", output.getvalue())
+            (path / self.source).write_bytes(b"y" * 24)
+            with patch("sys.argv", args + ["--dry-run"]), redirect_stdout(io.StringIO()) as output:
+                upload.main()
+            self.assertIn("by 23 bytes", output.getvalue())
+            with patch("sys.argv", args), self.assertRaisesRegex(ValueError, "by 23 bytes"):
+                upload.main()
+            self.assertEqual({p.name for p in path.iterdir()}, {self.name, self.source})
 
     def test_exact_difference_and_idempotence(self):
         pending = upload.missing_files(self.manifest, [self.record], "2.5.56")
