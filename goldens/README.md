@@ -182,3 +182,25 @@ The 2,297 changed pixels in the 2448 × 1224 preview are confined to
 `(1707, 522, 2353, 664)`. The text and word positions are unchanged.
 The Acme and bank documents match their previous hashes. All seven local
 PDF and PNG outputs match the [Windows CI artifact](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/50627552325/artifacts/17367731846).
+
+### Semibold text in the bank statement and menu
+
+The statement period and three beverage names request weight 600. Both examples
+load Inter with two variable axes. Fullbleed currently instantiates weights for
+single-axis TrueType fonts, so these examples use the regular face with
+synthesized weight.
+
+| Page | Changed pixels | Bounds in the 144 dpi preview | PDF size before and after |
+| --- | ---: | --- | ---: |
+| Bank statement 1 | 1,608 | `(864, 414, 1148, 432)` | 19,385 to 38,652 bytes |
+| Coastal menu 1 | 4,598 | `(1709, 762, 1950, 964)` | 15,819 to 48,521 bytes |
+
+The Acme files and the second statement preview are byte-identical.
+In a separate control, adding `font-synthesis-weight: none` to the six 600
+declarations reproduced all three previous PDFs and all four previous PNGs
+byte for byte. The examples keep the authored 600 rules.
+
+The pypdf text runs kept their start positions to 0.001 pt. PDFium extracted the
+same text. pypdf 6.19 added a line break before the statement date, with no change
+to the words. Only `bytes_written` changed in the two validation reports. All
+seven outputs match the [Windows build](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/52303541271/artifacts/18054961593).

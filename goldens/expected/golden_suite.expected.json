@@ -1,6 +1,6 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-12-20T13:21:24.019204+00:00",
+  "generated_at_utc": "2026-12-28T13:44:29.226201+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
@@ -36,8 +36,8 @@
       "report": "examples/bank_statement/report.py",
       "pdf": {
         "path": "examples/bank_statement/output/bank_statement.pdf",
-        "bytes": 19385,
-        "sha256": "b0c92e0fd20af13b27082a287f444542d8759f8fa54e700aa6c953e10757d012"
+        "bytes": 38652,
+        "sha256": "17a48f7e9cc41a5a242bf027681d805acb8e1bb8fdc2cb36abdde9050c5ee396"
       },
       "png": {
         "count": 2,
@@ -45,8 +45,8 @@
           {
             "name": "bank_statement_page1.png",
             "path": "examples/bank_statement/output/bank_statement_page1.png",
-            "bytes": 198504,
-            "sha256": "a734fa5ac217ac6f5f011a506df910102d33fff3a1f4c9f265999a6d2d7a1c6a"
+            "bytes": 200403,
+            "sha256": "fa185e1cf661ffc6fdd83ef9e2e75a73fe6dbdf505c6f40685f7768f3075d36b"
           },
           {
             "name": "bank_statement_page2.png",
@@ -59,7 +59,7 @@
       "validation": {
         "path": "examples/bank_statement/output/bank_statement_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "82e505988ecdcad9c6f04f3fbf84512d71986d9068f7139448bbead74906bc15"
+        "sha256": "4c2029151061c472300bf8c98e3b58ab6948ba83ba71a7e9453f503ca0a39ddc"
       },
       "css_layers": {
         "path": "examples/bank_statement/output/bank_statement_css_layers.json",
@@ -71,8 +71,8 @@
       "report": "examples/coastal_menu/report.py",
       "pdf": {
         "path": "examples/coastal_menu/output/coastal_menu.pdf",
-        "bytes": 15819,
-        "sha256": "e5f05d564bf51baca0bb0a8381db30622a22d2bc67929d8996801dc9a790e186"
+        "bytes": 48521,
+        "sha256": "be285dce0f9e7be55ef11abce2155b34312f02c87fba6320e2793a55f1c9d88f"
       },
       "png": {
         "count": 1,
@@ -80,15 +80,15 @@
           {
             "name": "coastal_menu_page1.png",
             "path": "examples/coastal_menu/output/coastal_menu_page1.png",
-            "bytes": 245136,
-            "sha256": "6c10a063122c873321732afd435f6f08aea193f3ad7c608a2868eff6f5cb6f73"
+            "bytes": 250630,
+            "sha256": "4768a1ced9053c45ffa1a2f59af641d9d6e0ec1d448fccfa1024bd5034da2bc1"
           }
         ]
       },
       "validation": {
         "path": "examples/coastal_menu/output/coastal_menu_validation.json",
         "kind": "coastal_validation",
-        "sha256": "40a404a9f13e5fbe0fc6d6af5c8a6a380daebac72f08424f0fa6b952e284fd6d"
+        "sha256": "0c859f3e5e44d21d21a84ecac3bd9b60abacf949bc6ca07b5e2c14069edcc52a"
       },
       "css_layers": null
     }
