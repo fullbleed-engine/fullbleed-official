@@ -959,10 +959,12 @@ impl FontRegistry {
     }
 
     pub(crate) fn requires_synthetic_bold(&self, name: &str, requested_weight: u16) -> bool {
-        requested_weight >= 700
+        // Synthesize a missing semibold or bold face only when the
+        // selected face is lighter than the semibold threshold.
+        requested_weight >= 600
             && self
                 .resolve(name)
-                .is_some_and(|font| font.metrics.weight_class < 700)
+                .is_some_and(|font| font.metrics.weight_class < 600)
     }
 
     pub(crate) fn requires_synthetic_italic(&self, name: &str) -> bool {
