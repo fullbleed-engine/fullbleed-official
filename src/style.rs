@@ -2020,6 +2020,7 @@ struct StyleDelta {
     color_var: Option<String>,
     webkit_clear_text_fill: Option<bool>,
     background_color_var: Option<String>,
+    background_image_var: Option<String>,
     border_color_var: Option<String>,
     border_top_color_var: Option<String>,
     border_right_color_var: Option<String>,
@@ -2704,6 +2705,7 @@ pub struct ComputedStyleData {
     pub mask: MaskSpec,
     pending_color_var: Option<String>,
     pending_background_color_var: Option<String>,
+    pending_background_image_var: Option<String>,
     pending_border_color_var: Option<String>,
     pending_border_top_color_var: Option<String>,
     pending_border_right_color_var: Option<String>,
@@ -5578,6 +5580,7 @@ impl StyleResolver {
             mask: MaskSpec::default(),
             pending_color_var: None,
             pending_background_color_var: None,
+            pending_background_image_var: None,
             pending_border_color_var: None,
             pending_border_top_color_var: None,
             pending_border_right_color_var: None,
@@ -6022,6 +6025,7 @@ impl StyleResolver {
             mask: MaskSpec::default(),
             pending_color_var: None,
             pending_background_color_var: None,
+            pending_background_image_var: None,
             pending_border_color_var: None,
             pending_border_top_color_var: None,
             pending_border_right_color_var: None,
@@ -6713,9 +6717,12 @@ impl StyleResolver {
             }
         }
         if let Some(name) = computed.pending_background_color_var.clone() {
-            if resolve_custom_color(&computed, &name).is_none()
-                && parse_background_paint_with_style(&computed, &name).is_none()
-            {
+            if resolve_custom_color(&computed, &name).is_none() {
+                unresolved.push(name);
+            }
+        }
+        if let Some(name) = computed.pending_background_image_var.clone() {
+            if parse_background_paint_with_style(&computed, &name).is_none() {
                 unresolved.push(name);
             }
         }
@@ -6917,6 +6924,7 @@ impl StyleResolver {
             mask: MaskSpec::default(),
             pending_color_var: None,
             pending_background_color_var: None,
+            pending_background_image_var: None,
             pending_border_color_var: None,
             pending_border_top_color_var: None,
             pending_border_right_color_var: None,
@@ -9679,6 +9687,7 @@ fn apply_native_background_shorthand_keyword(delta: &mut StyleDelta, raw: &str) 
 
 fn reset_native_background_shorthand(delta: &mut StyleDelta, keyword: CascadeWideKeyword) {
     delta.background_reset = Some(keyword);
+    delta.background_image_var = None;
     delta.background_color = None;
     delta.background_color_var = None;
     delta.background_paint = None;
@@ -16914,6 +16923,7 @@ fn apply_delta(
         computed.webkit_clear_text_fill = clear;
     }
     if let Some(color) = &delta.color {
+        computed.pending_color_var = None;
         computed.transparent_text = match color {
             ColorSpec::AlphaValue(_, alpha) => *alpha <= 0.0,
             ColorSpec::Inherit => parent.transparent_text,
@@ -16949,6 +16959,7 @@ fn apply_delta(
                 computed.background_origins = parent.background_origins.clone();
                 computed.background_clips = parent.background_clips.clone();
                 computed.pending_background_color_var = parent.pending_background_color_var.clone();
+                computed.pending_background_image_var = parent.pending_background_image_var.clone();
             }
             CascadeWideKeyword::Initial | CascadeWideKeyword::Unset => {
                 computed.background_color = None;
@@ -16964,10 +16975,14 @@ fn apply_delta(
                 computed.background_origins.clear();
                 computed.background_clips.clear();
                 computed.pending_background_color_var = None;
+                computed.pending_background_image_var = None;
             }
         }
     }
     if let Some(color) = &delta.background_color {
+        // Only the winning longhand may resolve a variable after the cascade.
+        // A background color must not discard a pending gradient.
+        computed.pending_background_color_var = None;
         let (flattened, source, alpha) = match color {
             BackgroundSpec::Value(value, alpha) => (
                 Some(blend_over_white(*value, *alpha)),
@@ -16980,7 +16995,11 @@ fn apply_delta(
                 parent.background_source_color,
                 parent.background_alpha,
             ),
-            BackgroundSpec::CurrentColor => (Some(computed.color), Some(computed.color), 1.0),
+            BackgroundSpec::CurrentColor => {
+                // The foreground itself can still change during the cascade.
+                computed.pending_background_color_var = Some("currentcolor".into());
+                (Some(computed.color), Some(computed.color), 1.0)
+            }
             BackgroundSpec::Initial => (None, None, 1.0),
         };
         computed.background_color = flattened;
@@ -16992,6 +17011,7 @@ fn apply_delta(
         computed.background_paints = vec![paint.clone()];
     }
     if let Some(paints) = &delta.background_paints {
+        computed.pending_background_image_var = None;
         computed.background_paint = paints.first().cloned();
         computed.background_paints = paints.clone();
     }
@@ -17080,6 +17100,9 @@ fn apply_delta(
     }
     if let Some(var) = &delta.background_color_var {
         computed.pending_background_color_var = Some(var.clone());
+    }
+    if let Some(var) = &delta.background_image_var {
+        computed.pending_background_image_var = Some(var.clone());
     }
     if let Some(font_name) = &delta.font_name {
         // A winning concrete declaration must discard a lower-priority var()
@@ -17782,6 +17805,7 @@ fn apply_delta(
         computed.data.direction,
     );
     if let Some(color) = &delta.border_color {
+        computed.pending_border_color_var = None;
         let (resolved, alpha) = match color {
             ColorSpec::Value(value) => (*value, 1.0),
             ColorSpec::AlphaValue(value, alpha) => (*value, alpha.clamp(0.0, 1.0)),
@@ -19177,34 +19201,25 @@ fn copy_revert_layer_border_color(
         PhysicalSide::Left => {
             computed.border_left_color = Some(colors.left);
             computed.border_left_alpha = opacities.left;
-            computed.pending_border_left_color_var = layer_base
-                .pending_border_left_color_var
-                .clone()
-                .or_else(|| layer_base.pending_border_color_var.clone());
+            computed.pending_border_left_color_var =
+                layer_base.pending_border_left_color_var.clone();
         }
         PhysicalSide::Top => {
             computed.border_top_color = Some(colors.top);
             computed.border_top_alpha = opacities.top;
-            computed.pending_border_top_color_var = layer_base
-                .pending_border_top_color_var
-                .clone()
-                .or_else(|| layer_base.pending_border_color_var.clone());
+            computed.pending_border_top_color_var = layer_base.pending_border_top_color_var.clone();
         }
         PhysicalSide::Right => {
             computed.border_right_color = Some(colors.right);
             computed.border_right_alpha = opacities.right;
-            computed.pending_border_right_color_var = layer_base
-                .pending_border_right_color_var
-                .clone()
-                .or_else(|| layer_base.pending_border_color_var.clone());
+            computed.pending_border_right_color_var =
+                layer_base.pending_border_right_color_var.clone();
         }
         PhysicalSide::Bottom => {
             computed.border_bottom_color = Some(colors.bottom);
             computed.border_bottom_alpha = opacities.bottom;
-            computed.pending_border_bottom_color_var = layer_base
-                .pending_border_bottom_color_var
-                .clone()
-                .or_else(|| layer_base.pending_border_color_var.clone());
+            computed.pending_border_bottom_color_var =
+                layer_base.pending_border_bottom_color_var.clone();
         }
     }
 }
@@ -21792,29 +21807,25 @@ fn resolve_pending_vars(style: &mut ComputedStyle) {
     }
     sync_text_decoration_current_color(style);
     sync_text_emphasis_current_color(style);
-    if let Some(name) = style.pending_background_color_var.take() {
+    if let Some(name) = style.pending_background_image_var.take() {
         let paints = parse_background_paints_with_style(style, &name);
         if !paints.is_empty() {
             style.background_paint = paints.first().cloned();
             style.background_paints = paints;
-        } else if let Some((color, alpha)) = resolve_custom_color_expr_with_alpha(style, &name) {
+        }
+    }
+    if let Some(name) = style.pending_background_color_var.take() {
+        if let Some((color, alpha)) = resolve_custom_color_expr_with_alpha(style, &name) {
             style.background_color = (alpha > 0.0).then(|| blend_over_white(color, alpha));
             style.background_source_color = (alpha > 0.0).then_some(color);
             style.background_alpha = alpha.clamp(0.0, 1.0);
         }
     }
     if let Some(name) = style.pending_border_color_var.take() {
-        if let Some((color, alpha)) = resolve_custom_color_expr_with_alpha(style, &name) {
-            let alpha = alpha.clamp(0.0, 1.0);
+        if let Some((color, _)) = resolve_custom_color_expr_with_alpha(style, &name) {
+            // Each edge has its own pending value below. A later longhand
+            // may have already replaced one or more of those edges.
             style.border_color = Some(color);
-            style.border_top_color = Some(color);
-            style.border_right_color = Some(color);
-            style.border_bottom_color = Some(color);
-            style.border_left_color = Some(color);
-            style.border_top_alpha = alpha;
-            style.border_right_alpha = alpha;
-            style.border_bottom_alpha = alpha;
-            style.border_left_alpha = alpha;
         }
     }
     if let Some(name) = style.pending_border_top_color_var.take() {
@@ -25178,9 +25189,11 @@ fn apply_background_from_string(raw: &str, delta: &mut StyleDelta) {
         delta.background_clips = Some(clips);
     }
     if has_dynamic_gradient_expression(raw) {
-        // Preserve unresolved gradients so custom properties and currentColor are substituted
-        // against the eventual computed style rather than discarded during specified-value parse.
-        set_delta_background_color_var(delta, raw.trim().to_ascii_lowercase());
+        if raw.to_ascii_lowercase().contains("gradient(") {
+            delta.background_image_var = Some(raw.trim().to_owned());
+        } else {
+            set_delta_background_color_var(delta, raw.trim().to_ascii_lowercase());
+        }
     } else if let Some(var) = var_name_from_string(raw) {
         set_delta_background_color_var(delta, var);
     }
@@ -25191,8 +25204,10 @@ fn apply_background_image_from_string(raw: &str, delta: &mut StyleDelta) {
     if !paints.is_empty() {
         delta.background_paint = paints.first().cloned();
         delta.background_paints = Some(paints);
-    } else if has_dynamic_gradient_expression(raw) {
-        set_delta_background_color_var(delta, raw.trim().to_ascii_lowercase());
+        delta.background_image_var = None;
+    }
+    if has_dynamic_gradient_expression(raw) {
+        delta.background_image_var = Some(raw.trim().to_owned());
     }
 }
 
@@ -34503,6 +34518,7 @@ impl StyleDelta {
             && self.background_color.is_none()
             && self.color_var.is_none()
             && self.background_color_var.is_none()
+            && self.background_image_var.is_none()
             && self.border_color_var.is_none()
             && self.border_top_color_var.is_none()
             && self.border_right_color_var.is_none()
@@ -44613,6 +44629,56 @@ mod tests {
         let info = element("div", None, &["x"]);
         let style = resolver.compute_style(&info, &root, None, &[]);
         assert_eq!(style.row_gap, LengthSpec::Absolute(Pt::from_f32(3.75)));
+    }
+
+    #[test]
+    fn color_variables_follow_priority_and_the_winning_foreground() {
+        let resolver = StyleResolver::new(
+            r#"
+            .card { --ink: #3f51b5; background-color: var(--ink); color: var(--ink) }
+            .clear { background-color: transparent; color: #090807 }
+            .keep { background-color: var(--ink) !important }
+            .match { background-color: currentColor }
+        "#,
+        );
+        let root = resolver.default_style();
+        let style = |classes: &[&str]| {
+            resolver.compute_style(&element("div", None, classes), &root, None, &[])
+        };
+        let clear = style(&["card", "clear"]);
+        assert_eq!(clear.background_color, None);
+        assert_eq!(clear.background_alpha, 0.0);
+        assert_eq!(clear.color, rgb8(9, 8, 7));
+        let blue = Some(rgb8(63, 81, 181));
+        assert_eq!(style(&["card", "keep", "clear"]).background_color, blue);
+        assert_eq!(style(&["card", "match"]).background_color, blue);
+        assert_eq!(
+            style(&["card", "clear", "match"]).background_color,
+            Some(clear.color)
+        );
+    }
+
+    #[test]
+    fn revert_layer_restores_border_colors_per_edge() {
+        let resolver = StyleResolver::new(
+            r#"
+            @layer base {
+                .card { --ink: #3f51b5; border: 4px solid; border-color: var(--ink) }
+                .accent { border-left-color: rgba(255, 0, 0, 0.5) }
+            }
+            @layer theme {
+                .card { border-color: #090807 }
+                .accent { border-left-color: revert-layer; border-right-color: revert-layer }
+            }
+        "#,
+        );
+        let root = resolver.default_style();
+        let info = element("div", None, &["card", "accent"]);
+        let style = resolver.compute_style(&info, &root, None, &[]);
+        assert_eq!(style.border_top_color, Some(rgb8(9, 8, 7)));
+        assert_eq!(style.border_right_color, Some(rgb8(63, 81, 181)));
+        assert_eq!(style.border_left_color, Some(rgb8(255, 0, 0)));
+        assert_eq!(style.border_left_alpha, 0.5);
     }
 
     #[test]

@@ -3223,13 +3223,7 @@ fn node_to_flowables_in_scope(
             );
             let suppress_unused_multicol_rule =
                 parent_is_grid || style.word_spacing != parent_style.word_spacing;
-            let parent_is_flex = matches!(
-                layout_parent_style.display,
-                DisplayMode::Flex
-                    | DisplayMode::InlineFlex
-                    | DisplayMode::Grid
-                    | DisplayMode::InlineGrid
-            );
+            let parent_is_flex = is_flex_or_grid(layout_parent_style.display);
             let flex_item_basis_override = if parent_is_flex {
                 flex_item_main_size(layout_parent_style, &style)
             } else {
@@ -3714,6 +3708,7 @@ fn node_to_flowables_in_scope(
                                 node,
                                 resolver,
                                 &style,
+                                layout_parent_style.display,
                                 ancestors,
                                 counters,
                                 font_registry.clone(),
@@ -4648,6 +4643,7 @@ fn node_to_flowables_in_scope(
                                 node,
                                 resolver,
                                 &style,
+                                layout_parent_style.display,
                                 ancestors,
                                 counters,
                                 font_registry.clone(),
@@ -4796,6 +4792,7 @@ fn node_to_flowables_in_scope(
                                 node,
                                 resolver,
                                 &style,
+                                layout_parent_style.display,
                                 ancestors,
                                 counters,
                                 font_registry.clone(),
@@ -5048,6 +5045,7 @@ fn node_to_flowables_in_scope(
                                 node,
                                 resolver,
                                 &style,
+                                layout_parent_style.display,
                                 ancestors,
                                 counters,
                                 font_registry.clone(),
@@ -5251,11 +5249,7 @@ fn node_to_flowables_in_scope(
             // inline-block/table/flex/grid, but converting the completed outer
             // wrapper back into a LayoutItem::Inline would hide out-of-flow and
             // z-index traits inside an anonymous line box.
-            let blockified_outer_display =
-                matches!(style.position, PositionMode::Absolute | PositionMode::Fixed)
-                    || !matches!(style.float_mode, FloatMode::None)
-                    || parent_is_flex;
-            if !blockified_outer_display
+            if !blockifies_outer_display(&style, layout_parent_style.display)
                 && matches!(
                     style.display,
                     DisplayMode::InlineBlock
@@ -11318,6 +11312,7 @@ fn compile_list_items(
                     &child,
                     resolver,
                     &style,
+                    parent_style.display,
                     &mut li_ancestors,
                     counters,
                     font_registry.clone(),
@@ -13087,6 +13082,19 @@ fn forced_inline_line_height(children: &[LayoutItem], style: &ComputedStyle) -> 
     }
 }
 
+fn is_flex_or_grid(display: DisplayMode) -> bool {
+    matches!(
+        display,
+        DisplayMode::Flex | DisplayMode::InlineFlex | DisplayMode::Grid | DisplayMode::InlineGrid
+    )
+}
+
+fn blockifies_outer_display(style: &ComputedStyle, parent_display: DisplayMode) -> bool {
+    matches!(style.position, PositionMode::Absolute | PositionMode::Fixed)
+        || !matches!(style.float_mode, FloatMode::None)
+        || is_flex_or_grid(parent_display)
+}
+
 fn normal_flow_container_width(style: &ComputedStyle) -> LengthSpec {
     if matches!(style.display, DisplayMode::InlineBlock)
         && matches!(
@@ -14092,6 +14100,7 @@ fn compile_flex_layout(
     node: &NodeRef,
     resolver: &StyleResolver,
     style: &ComputedStyle,
+    parent_display: DisplayMode,
     ancestors: &mut Vec<ElementInfo>,
     counters: &mut CounterState,
     font_registry: Option<Arc<FontRegistry>>,
@@ -14513,15 +14522,24 @@ fn compile_flex_layout(
         } else {
             child_items.iter().map(|it| it.order()).min().unwrap_or(0)
         };
-        let width_spec = child_items
-            .iter()
-            .filter_map(|it| it.width_spec())
-            .find(|spec| {
-                !matches!(
-                    spec,
-                    LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
-                )
-            });
+        // List children arrive precompiled, bypassing the usual flex item
+        // main-size override. Include their definite sizes when measuring
+        // the row, before shrink-to-fit decides how much space to assign.
+        let width_spec = if list.is_some() && !is_grid_like {
+            child_style
+                .as_ref()
+                .and_then(|child| flex_item_main_size(style, child))
+        } else {
+            child_items
+                .iter()
+                .filter_map(|it| it.width_spec())
+                .find(|spec| {
+                    !matches!(
+                        spec,
+                        LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
+                    )
+                })
+        };
 
         let flowables = layout_children_to_flowables(child_items, None);
         let mut boxed: Box<dyn Flowable> = if flowables.len() == 1 {
@@ -14976,11 +14994,20 @@ fn compile_flex_layout(
         flex
     };
 
+    let auto_width = matches!(
+        style.width,
+        LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
+    );
+    // The outer inline box shrinks to fit. Keep the inner flex layout and
+    // leave blockified items free to stretch to their assigned width.
+    if auto_width
+        && matches!(style.display, DisplayMode::InlineFlex)
+        && !blockifies_outer_display(style, parent_display)
+    {
+        return (flex, LengthSpec::FitContent);
+    }
     let inline_grid_width = if matches!(style.display, DisplayMode::InlineGrid)
-        && matches!(
-            style.width,
-            LengthSpec::Auto | LengthSpec::Inherit | LengthSpec::Initial
-        )
+        && auto_width
         && !effective_grid_column_tracks.is_empty()
     {
         let fixed_tracks = effective_grid_column_tracks
@@ -15008,6 +15035,7 @@ fn flex_container_flowables(
     node: &NodeRef,
     resolver: &StyleResolver,
     style: &ComputedStyle,
+    parent_display: DisplayMode,
     ancestors: &mut Vec<ElementInfo>,
     counters: &mut CounterState,
     font_registry: Option<Arc<FontRegistry>>,
@@ -15025,6 +15053,7 @@ fn flex_container_flowables(
         node,
         resolver,
         style,
+        parent_display,
         ancestors,
         counters,
         font_registry,
