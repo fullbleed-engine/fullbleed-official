@@ -22,6 +22,23 @@ files already on PyPI. Use the recovery command below for a partial upload.
 If the inventory is unavailable, check again before publishing. Publishing
 always repeats the capacity check and stops if there is insufficient space.
 
+### Rebuild a wheel locally
+
+The Python backend builds the shared library alone. For release wheels it
+defaults to Cargo optimization level `s` and link-time optimization across
+crates. The Rust package keeps its own build settings. To compare another
+profile, set `CARGO_PROFILE_RELEASE_OPT_LEVEL` and `CARGO_PROFILE_RELEASE_LTO`
+in your build environment. For example, on Linux or macOS, run
+
+```sh
+python build_backend/fullbleed_build_backend.py wheel --out target/compact
+CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_PROFILE_RELEASE_LTO=off \
+  python build_backend/fullbleed_build_backend.py wheel --out target/comparison
+```
+
+Compare sizes, rendering times and output on the same host and inputs.
+A different build profile can change speed as well as package size.
+
 ## Verify the 2.5.65 upload
 
 The [2.5.65 manifest](2.5.65-python.json) includes 15 wheels and the source

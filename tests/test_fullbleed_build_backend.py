@@ -434,6 +434,7 @@ def test_msvc_build_uses_reproducible_linker_and_source_epoch(
 
     monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
     monkeypatch.delenv("CARGO_PROFILE_RELEASE_LTO", raising=False)
+    monkeypatch.delenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", raising=False)
     monkeypatch.setattr(backend.subprocess, "Popen", fake_popen)
     options = {
         "locked": True,
@@ -457,14 +458,18 @@ def test_msvc_build_uses_reproducible_linker_and_source_epoch(
     assert "--message-format=json-render-diagnostics" in observed["command"]
     assert "--locked" in observed["command"] and "--release" in observed["command"]
     assert environment["CARGO_PROFILE_RELEASE_LTO"] == "fat"
+    assert environment["CARGO_PROFILE_RELEASE_OPT_LEVEL"] == "s"
 
     backend._build_extension({**options, "release": False})
     assert "CARGO_PROFILE_RELEASE_LTO" not in observed["environment"]
+    assert "CARGO_PROFILE_RELEASE_OPT_LEVEL" not in observed["environment"]
     assert "--release" not in observed["command"]
 
     monkeypatch.setenv("CARGO_PROFILE_RELEASE_LTO", "off")
+    monkeypatch.setenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", "3")
     backend._build_extension(options)
     assert observed["environment"]["CARGO_PROFILE_RELEASE_LTO"] == "off"
+    assert observed["environment"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"] == "3"
 
 
 def test_sdist_archive_is_reproducible_and_pep517_complete(

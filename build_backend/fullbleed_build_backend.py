@@ -747,6 +747,9 @@ def _build_extension(options: dict) -> Path:
         # builds byte-reproducible and gives release builds full-crate
         # optimization scope.
         environment.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
+        # Optimize the Python extension for download size. Keep the Cargo
+        # workspace defaults and any explicit builder overrides intact.
+        environment.setdefault("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s")
         environment.setdefault("CARGO_PROFILE_RELEASE_LTO", "fat")
     if options["release"] and options["strip"]:
         environment.setdefault("CARGO_PROFILE_RELEASE_STRIP", "symbols")
