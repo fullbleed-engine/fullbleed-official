@@ -64,6 +64,16 @@ def test_pyproject_selects_in_tree_backend_with_no_python_requirements(backend) 
     assert "maturin" not in configuration.get("tool", {})
 
 
+@pytest.mark.parametrize("version", ["2.6.0a1", "2.6.0b2", "2.6.0rc12"])
+def test_prerelease_wheel_and_metadata_use_the_same_canonical_python_version(backend, monkeypatch, version):
+    configuration = backend._project()
+    configuration["project"]["version"] = version
+    monkeypatch.setattr(backend, "_project", lambda: configuration)
+    assert backend._dist_info_name() == f"fullbleed-{version}.dist-info"
+    assert backend._wheel_filename("cp310-abi3-win_amd64") == f"fullbleed-{version}-cp310-abi3-win_amd64.whl"
+    assert f"\nVersion: {version}\n" in backend._metadata_bytes().decode("utf-8")
+
+
 def test_python_310_toml_fallback_reads_complete_project_configuration(backend) -> None:
     source = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     parsed = backend._fallback_toml_loads(source)
@@ -129,6 +139,50 @@ def test_platform_tags_cover_release_matrix(
     )
 
 
+@pytest.mark.parametrize(
+    ("target", "compatibility", "resolved", "platform_tag"),
+    [
+        ("riscv64", "manylinux_2_39", "riscv64gc-unknown-linux-gnu", "manylinux_2_39_riscv64"),
+        ("riscv64gc-unknown-linux-gnu", "off", "riscv64gc-unknown-linux-gnu", "linux_riscv64"),
+        ("riscv64gc-unknown-linux-gnu", "manylinux_2_39", "riscv64gc-unknown-linux-gnu", "manylinux_2_39_riscv64"),
+        ("riscv64", "musllinux_1_2", "riscv64gc-unknown-linux-musl", "musllinux_1_2_riscv64"),
+    ],
+)
+def test_linux_riscv_wheel_tags(backend, monkeypatch, target, compatibility, resolved, platform_tag):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("FULLBLEED_WHEEL_PLATFORM_TAG", raising=False)
+    options = backend._build_options({"target": target, "compatibility": compatibility})
+    assert options["target"] == resolved
+    assert backend._wheel_tag(options) == f"cp310-abi3-{platform_tag}"
+    assert backend._extension_wheel_path(options) == "fullbleed/_fullbleed.abi3.so"
+
+
+@pytest.mark.parametrize(
+    ("target", "compatibility"),
+    [
+        ("riscv64gc-unknown-linux-gnu", "manylinux2014"),
+        ("riscv64gc-unknown-linux-gnu", "2014"),
+        ("riscv64gc-unknown-linux-gnu", "manylinux_2_17"),
+        ("riscv64gc-unknown-linux-gnu", "musllinux_1_2"),
+        ("riscv64gc-unknown-linux-musl", "manylinux_2_39"),
+        ("riscv64gc-unknown-none-elf", "off"),
+        ("riscv64imac-unknown-none-elf", "off"),
+        ("riscv32gc-unknown-linux-gnu", "off"),
+    ],
+)
+def test_riscv_rejects_incompatible_wheel_policies(backend, target, compatibility):
+    with pytest.raises(backend.BuildBackendError):
+        backend._wheel_tag({"target": target, "compatibility": compatibility})
+
+
+def test_riscv_downstream_platform_override_is_preserved(backend):
+    options = backend._build_options({
+        "target": "riscv64gc-unknown-linux-gnu",
+        "plat-name": "manylinux_2_39_riscv64",
+    })
+    assert backend._wheel_tag(options) == "cp310-abi3-manylinux_2_39_riscv64"
+
+
 def test_macos_platform_tags_use_supported_deployment_floors(
     backend, monkeypatch
 ) -> None:
@@ -167,7 +221,16 @@ def test_wheel_writer_is_sorted_reproducible_and_record_is_valid(
     }
     first = tmp_path / "first.whl"
     second = tmp_path / "second.whl"
+    levels = []
+    original = zipfile.ZipFile.writestr
+
+    def observe(archive, info, data, **kwargs):
+        levels.append(kwargs.get("compresslevel"))
+        return original(archive, info, data, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", observe)
     backend._write_wheel(first, entries)
+    assert levels == [9] * (len(entries) + 1)
     backend._write_wheel(second, entries)
     assert first.read_bytes() == second.read_bytes()
 
@@ -347,20 +410,18 @@ def test_msvc_build_uses_reproducible_linker_and_source_epoch(
     observed = {}
 
     class FakeProcess:
-        stdout = iter(
-            [
-                json.dumps(
-                    {
-                        "reason": "compiler-artifact",
-                        "target": {
-                            "name": "fullbleed",
-                            "crate_types": ["rlib", "cdylib"],
-                        },
-                        "filenames": [str(artifact)],
-                    }
-                )
-            ]
-        )
+        stdout = [
+            json.dumps(
+                {
+                    "reason": "compiler-artifact",
+                    "target": {
+                        "name": "fullbleed",
+                        "crate_types": ["cdylib"],
+                    },
+                    "filenames": [str(artifact)],
+                }
+            )
+        ]
 
         @staticmethod
         def wait():
@@ -372,17 +433,18 @@ def test_msvc_build_uses_reproducible_linker_and_source_epoch(
         return FakeProcess()
 
     monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    monkeypatch.delenv("CARGO_PROFILE_RELEASE_LTO", raising=False)
+    monkeypatch.delenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", raising=False)
     monkeypatch.setattr(backend.subprocess, "Popen", fake_popen)
-    result = backend._build_extension(
-        {
-            "locked": True,
-            "release": True,
-            "strip": True,
-            "features": ["python", "svg_raster"],
-            "target": "x86_64-pc-windows-msvc",
-            "cargo_extra_args": None,
-        }
-    )
+    options = {
+        "locked": True,
+        "release": True,
+        "strip": True,
+        "features": ["python", "svg_raster"],
+        "target": "x86_64-pc-windows-msvc",
+        "cargo_extra_args": None,
+    }
+    result = backend._build_extension(options)
     assert result == artifact
     environment = observed["environment"]
     assert environment["SOURCE_DATE_EPOCH"] == "315532800"
@@ -392,7 +454,22 @@ def test_msvc_build_uses_reproducible_linker_and_source_epoch(
         in environment["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"]
     )
     assert environment["CARGO_PROFILE_RELEASE_STRIP"] == "symbols"
+    assert observed["command"][1:5] == ["rustc", "--lib", "--crate-type", "cdylib"]
     assert "--message-format=json-render-diagnostics" in observed["command"]
+    assert "--locked" in observed["command"] and "--release" in observed["command"]
+    assert environment["CARGO_PROFILE_RELEASE_LTO"] == "fat"
+    assert environment["CARGO_PROFILE_RELEASE_OPT_LEVEL"] == "s"
+
+    backend._build_extension({**options, "release": False})
+    assert "CARGO_PROFILE_RELEASE_LTO" not in observed["environment"]
+    assert "CARGO_PROFILE_RELEASE_OPT_LEVEL" not in observed["environment"]
+    assert "--release" not in observed["command"]
+
+    monkeypatch.setenv("CARGO_PROFILE_RELEASE_LTO", "off")
+    monkeypatch.setenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", "3")
+    backend._build_extension(options)
+    assert observed["environment"]["CARGO_PROFILE_RELEASE_LTO"] == "off"
+    assert observed["environment"]["CARGO_PROFILE_RELEASE_OPT_LEVEL"] == "3"
 
 
 def test_sdist_archive_is_reproducible_and_pep517_complete(

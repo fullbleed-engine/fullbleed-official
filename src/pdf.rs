@@ -565,9 +565,20 @@ const PDF_FILTER_RASTER_DPI: u32 = 300;
 // Keep the page tree shallow but avoid huge /Kids arrays for large outputs.
 const PDF_PAGE_NODE_MAX_KIDS: usize = 256;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ShapedCommands {
+    Array(Arc<str>),
+    Devanagari {
+        actual_text: Arc<str>,
+        // (visual glyph index, x in font units), in source order.
+        positions: Arc<[(usize, i64)]>,
+        components: Arc<BTreeMap<u16, String>>,
+    },
+}
+
 #[derive(Clone)]
 pub(crate) struct ShapedText {
-    tj: Arc<str>,
+    commands: ShapedCommands,
     glyph_map: Arc<BTreeMap<u16, String>>,
     glyph_map_is_direct_ascii: bool,
     units_per_em: u16,
@@ -576,6 +587,64 @@ pub(crate) struct ShapedText {
 }
 
 impl ShapedText {
+    fn append_commands(&self, out: &mut String, font_size: Pt) {
+        use std::fmt::Write as _;
+        let (actual_text, positions) = match &self.commands {
+            ShapedCommands::Array(tj) => return out.push_str(tj),
+            ShapedCommands::Devanagari {
+                actual_text,
+                positions,
+                ..
+            } => (actual_text, positions),
+        };
+
+        // ActualText preserves authored joiners and one-to-many substitutions.
+        // Readers using only ToUnicode also benefit from logical glyph order.
+        // Place each glyph at its shaped x, using character spacing to advance
+        // to the next origin without introducing synthetic word spaces.
+        let points = |units: i64| {
+            let em = i128::from(self.units_per_em);
+            let scaled = i128::from(units) * i128::from(font_size.to_milli_i64()) * 1000;
+            let rounded = (scaled + scaled.signum() * (em / 2)) / em;
+            format_fixed(rounded.clamp(i64::MIN as i128, i64::MAX as i128) as i64, 6)
+        };
+        let _ = writeln!(out, "/Span <</ActualText {actual_text}>> BDC");
+        let x = positions[0].1;
+        if x != 0 {
+            let _ = writeln!(out, "{} 0 Td", points(x));
+        }
+        let mut spacing = 0;
+        let mut rise = 0;
+        for (i, &(index, x)) in positions.iter().enumerate() {
+            let glyph = &self.glyphs[index];
+            let next = positions.get(i + 1).map_or(0, |&(_, next_x)| {
+                next_x - x - i64::from(self.default_advances[index])
+            });
+            if next != spacing {
+                let _ = write!(out, "{} Tc ", points(next));
+                spacing = next;
+            }
+            if glyph.y_offset != rise {
+                let _ = write!(out, "{} Ts ", points(i64::from(glyph.y_offset)));
+                rise = glyph.y_offset;
+            }
+            let _ = writeln!(out, "<{:04X}> Tj", glyph.glyph_id);
+        }
+        if rise != 0 {
+            out.push_str("0 Ts\n");
+        }
+        out.push_str("EMC\n");
+    }
+
+    pub(crate) fn components(&self) -> Option<&BTreeMap<u16, String>> {
+        match &self.commands {
+            ShapedCommands::Devanagari { components, .. } if !components.is_empty() => {
+                Some(components)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn for_each_glyph_source(&self, text: &str, mut visit: impl FnMut(u16, &str)) {
         if self.glyph_map_is_direct_ascii {
             debug_assert!(text.is_ascii());
@@ -677,13 +746,56 @@ pub(crate) fn uses_win_ansi(registry: &FontRegistry, options: &PdfOptions, name:
     )
 }
 
+// One glyph can represent a complete character in one run and part of a
+// decomposed character in another. Preserve both for subsetting, preferring
+// the direct source in ToUnicode regardless of page or worker order.
+#[derive(Clone, Default)]
+pub(crate) struct GlyphSources {
+    pub(crate) direct: BTreeMap<u16, String>,
+    components: BTreeMap<u16, String>,
+}
+
+impl GlyphSources {
+    pub(crate) fn add_components(&mut self, components: &BTreeMap<u16, String>) {
+        for (&gid, text) in components {
+            self.components.entry(gid).or_insert_with(|| text.clone());
+        }
+    }
+
+    fn include(&mut self, shaped: &ShapedText) {
+        for (&gid, text) in shaped.glyph_map.iter() {
+            self.direct.entry(gid).or_insert_with(|| text.clone());
+        }
+        if let Some(components) = shaped.components() {
+            self.add_components(components);
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.direct.len()
+            + self
+                .components
+                .keys()
+                .filter(|id| !self.direct.contains_key(*id))
+                .count()
+    }
+
+    fn resolved(&self) -> BTreeMap<u16, String> {
+        let mut sources = self.direct.clone();
+        for (&gid, text) in &self.components {
+            sources.entry(gid).or_insert_with(|| text.clone());
+        }
+        sources
+    }
+}
+
 struct StreamFont<'a> {
     logical_name: String,
     resource: String,
     encoding: FontEncoding,
     start_id: usize,
     kind: StreamFontKind,
-    glyph_map: BTreeMap<u16, String>,
+    glyph_map: GlyphSources,
     font_data: Option<&'a [u8]>,
     color: Option<Box<color::Forms<'a>>>,
 }
@@ -1560,7 +1672,7 @@ pub(crate) struct CompiledFlowPdfProgramCache {
 
 struct CompiledFlowFontSeed {
     logical_name: Arc<str>,
-    glyph_map: Arc<BTreeMap<u16, String>>,
+    glyph_map: Arc<GlyphSources>,
 }
 
 impl CompiledFlowPdfProgramCache {
@@ -1675,7 +1787,7 @@ fn instantiate_parallel_compiled_flow_page_program(
         match slot.encoding {
             FontEncoding::IdentityH => {
                 if let Some(shaped) = bound.shaped.as_ref() {
-                    raw.push_str(shaped.tj.as_ref());
+                    shaped.append_commands(&mut raw, slot.paint.font_size);
                 } else {
                     debug_assert!(bound.text.is_empty());
                     raw.push_str("<> Tj\n");
@@ -2006,7 +2118,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         doc_id: usize,
         document: &Document,
         page_overrides: Vec<Vec<CompiledFlowTextOverride>>,
-        font_glyphs: Vec<(Arc<str>, BTreeMap<u16, String>)>,
+        font_glyphs: Vec<(Arc<str>, GlyphSources)>,
         encoded_pages: Option<Vec<EncodedCompiledFlowPage>>,
     ) -> io::Result<()> {
         if page_overrides.len() != document.pages.len() {
@@ -2710,7 +2822,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                         let to_unicode_id = font_state.start_id + 3;
                         let type0_font_id = font_state.start_id + 4;
 
-                        let mut glyph_map = font_state.glyph_map.clone();
+                        let mut glyph_map = font_state.glyph_map.resolved();
                         if glyph_map.is_empty() {
                             let gid = registry.map_glyph_id_for_char(&font.name, ' ');
                             if gid != 0 {
@@ -2801,13 +2913,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
 
                         let mut w_entries: Vec<String> = Vec::new();
                         for gid in &used_gids {
-                            let width = registry
-                                .glyph_advance_units(&font.name, *gid)
-                                .filter(|(advance, _)| *advance > 0)
-                                .map(|(advance, units_per_em)| {
-                                    format_font_units(i64::from(advance), units_per_em)
-                                })
-                                .unwrap_or_else(|| font.metrics.missing_width.to_string());
+                            let width = format_fixed(cid_glyph_width(registry, font, *gid), 5);
                             let cid = cff_subset
                                 .as_ref()
                                 .and_then(|subset| subset.old_to_new.get(gid))
@@ -2882,7 +2988,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             for type3_font in type3_fonts.values() {
                 let glyph_map = fonts
                     .get(&normalize_font_key(&type3_font.logical_name))
-                    .map(|font| &font.glyph_map);
+                    .map(|font| &font.glyph_map.direct);
                 self.write_type3_font(type3_font, registry, glyph_map)?;
             }
         }
@@ -3644,18 +3750,11 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             FontEncoding::IdentityH => {
                 if let Some(shaped) = pre_shaped {
                     if let Some(font_state) = self.fonts.get_mut(&font_key) {
-                        for (gid, value) in shaped.glyph_map.iter() {
-                            font_state
-                                .glyph_map
-                                .entry(*gid)
-                                .or_insert_with(|| value.clone());
-                        }
+                        font_state.glyph_map.include(shaped);
                     }
-                    out.push_str(shaped.tj.as_ref());
-                } else if let Some(tj) =
-                    self.shape_text_to_tj(&font_key, font_name, font_size, text)
-                {
-                    out.push_str(tj);
+                    shaped.append_commands(out, font_size);
+                } else if let Some(shaped) = self.cached_text_shape(&font_key, font_size, text) {
+                    shaped.append_commands(out, font_size);
                 } else {
                     let hex = self.encode_cid_hex_fallback(&font_key, font_name, text);
                     out.push_str(&format!("{} Tj\n", hex));
@@ -3849,7 +3948,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
 
     fn merge_compiled_flow_document_glyphs(
         &mut self,
-        font_glyphs: Vec<(Arc<str>, BTreeMap<u16, String>)>,
+        font_glyphs: Vec<(Arc<str>, GlyphSources)>,
     ) -> io::Result<()> {
         for (font_name, glyphs) in font_glyphs {
             let font_key = self.font_key(font_name.as_ref());
@@ -3863,11 +3962,12 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                 .compiled_flow_seen_glyphs
                 .entry(font_key)
                 .or_insert_with(|| Box::new([0; 1024]));
-            for (gid, value) in glyphs {
+            font_state.glyph_map.add_components(&glyphs.components);
+            for (gid, value) in glyphs.direct {
                 let word = usize::from(gid) >> 6;
                 let mask = 1_u64 << (u32::from(gid) & 63);
                 if seen[word] & mask == 0 {
-                    font_state.glyph_map.entry(gid).or_insert(value);
+                    font_state.glyph_map.direct.entry(gid).or_insert(value);
                     seen[word] |= mask;
                 }
             }
@@ -3915,16 +4015,11 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                             "compiled flow text slot font could not be linked",
                         ));
                     };
-                    for (gid, value) in shaped.glyph_map.iter() {
-                        font_state
-                            .glyph_map
-                            .entry(*gid)
-                            .or_insert_with(|| value.clone());
-                    }
+                    font_state.glyph_map.include(shaped);
                     raw.push_str(slot.prefix.as_ref());
                     raw.push_str(bound.x_pdf.as_ref());
                     raw.push_str(slot.after_x.as_ref());
-                    raw.push_str(shaped.tj.as_ref());
+                    shaped.append_commands(&mut raw, slot.paint.font_size);
                     raw.push_str("ET\n");
                     continue;
                 }
@@ -5652,6 +5747,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         for (&gid, &code) in glyph_ids.iter().zip(codes.iter()) {
             source
                 .glyph_map
+                .direct
                 .entry(gid)
                 .or_insert_with(|| ligatures.source(code));
         }
@@ -6618,13 +6714,12 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         Ok(Some((name, alpha_gs)))
     }
 
-    fn shape_text_to_tj(
+    fn cached_text_shape(
         &mut self,
         font_key: &str,
-        _font_name: &str,
         font_size: Pt,
         text: &str,
-    ) -> Option<&str> {
+    ) -> Option<&ShapedText> {
         if !self.options.shape_text {
             return None;
         }
@@ -6634,17 +6729,12 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                 let font_state = self.fonts.get_mut(font_key)?;
                 let font_data = font_state.font_data?;
                 let shaped = shape_text_native(font_data, text)?;
-                for (gid, s) in shaped.glyph_map.iter() {
-                    font_state
-                        .glyph_map
-                        .entry(*gid)
-                        .or_insert_with(|| s.clone());
-                }
+                font_state.glyph_map.include(&shaped);
                 shaped
             };
             self.shaped_cache.insert(key.clone(), shaped);
         }
-        self.shaped_cache.get(&key).map(|s| s.tj.as_ref())
+        self.shaped_cache.get(&key)
     }
 
     fn encode_cid_hex_fallback(&mut self, font_key: &str, font_name: &str, text: &str) -> String {
@@ -6658,6 +6748,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     if let Some(font_state) = self.fonts.get_mut(font_key) {
                         font_state
                             .glyph_map
+                            .direct
                             .entry(gid)
                             .or_insert_with(|| ch.to_string());
                     }
@@ -6713,6 +6804,7 @@ fn is_pdf_direction_wrapper(codepoint: u32) -> bool {
 fn shaped_glyph_unicode_map(
     text: &str,
     glyphs: &[crate::text_shape::ShapedGlyph],
+    components: &mut BTreeMap<u16, String>,
 ) -> BTreeMap<u16, String> {
     let mut clusters: BTreeMap<usize, Vec<&crate::text_shape::ShapedGlyph>> = BTreeMap::new();
     for glyph in glyphs {
@@ -6725,7 +6817,7 @@ fn shaped_glyph_unicode_map(
     }
     let boundaries: Vec<usize> = clusters.keys().copied().chain([text.len()]).collect();
     let mut map = BTreeMap::new();
-    for (index, (start, cluster)) in clusters.iter().enumerate() {
+    for (index, (start, cluster)) in clusters.iter_mut().enumerate() {
         let Some(source) = text.get(*start..boundaries[index + 1]) else {
             continue;
         };
@@ -6735,12 +6827,48 @@ fn shaped_glyph_unicode_map(
             // authored joiners and variation selectors in their source cluster.
             .filter(|ch| !is_pdf_direction_wrapper(*ch as u32))
             .collect();
+        if cluster.len() > 1
+            && remaining
+                .iter()
+                .any(|ch| matches!(*ch as u32, 0x0900..=0x097f))
+        {
+            // Use source offsets rather than combining classes. A pre-base
+            // vowel can have class zero and a ligature can consume multiple
+            // scalars. Its source ends at the next surviving input offset.
+            cluster.sort_by_key(|g| g.source_offset);
+            let mut end = boundaries[index + 1];
+            for (i, glyph) in cluster.iter().enumerate().rev() {
+                if glyph.glyph_id == 0 {
+                    continue;
+                }
+                let offset = glyph.source_offset as usize;
+                // One-to-many substitutions have a shared input offset.
+                // Do not claim any of their parts as a direct mapping.
+                if offset == end || (i > 0 && cluster[i - 1].source_offset == glyph.source_offset) {
+                    components.entry(glyph.glyph_id).or_insert_with(|| {
+                        char::from_u32(glyph.codepoint)
+                            .unwrap_or('\u{fffd}')
+                            .to_string()
+                    });
+                } else if let Some(value) = text.get(offset..end) {
+                    map.entry(glyph.glyph_id).or_insert_with(|| {
+                        value
+                            .chars()
+                            .filter(|ch| !is_pdf_direction_wrapper(*ch as u32))
+                            .collect()
+                    });
+                }
+                end = offset;
+            }
+            continue;
+        }
+
         // Marks share the base's cluster for shaping and positioning. Mapping
         // every mark to that entire cluster duplicates the base on copy/paste.
         // Reserve matching mark scalars for their own glyph before assigning
         // the remaining source to the base or ligature.
         let mut mark_sources = BTreeMap::new();
-        for glyph in cluster {
+        for glyph in cluster.iter() {
             if crate::unicode_data::combining_class(glyph.codepoint) == 0 {
                 continue;
             }
@@ -6752,7 +6880,7 @@ fn shaped_glyph_unicode_map(
             }
         }
         let base_source: String = remaining.into_iter().collect();
-        for glyph in cluster {
+        for glyph in cluster.iter() {
             if glyph.glyph_id == 0 {
                 continue;
             }
@@ -6787,7 +6915,7 @@ fn visit_shaped_tj(
             )));
         }
         visit(TextPaintOp::Glyph(glyph.glyph_id));
-        let adjust = i64::from(*advance) - i64::from(glyph.x_advance);
+        let adjust = i64::from(*advance) + i64::from(glyph.x_offset) - i64::from(glyph.x_advance);
         if adjust != 0 {
             visit(TextPaintOp::Adjust(font_units_fixed(adjust, units_per_em)));
         }
@@ -6797,7 +6925,6 @@ fn visit_shaped_tj(
 fn cid_glyph_width(registry: &FontRegistry, font: &crate::font::RegisteredFont, gid: u16) -> i64 {
     registry
         .glyph_advance_units(&font.name, gid)
-        .filter(|(advance, _)| *advance > 0)
         .map(|(advance, units_per_em)| font_units_fixed(i64::from(advance), units_per_em))
         .unwrap_or_else(|| i64::from(font.metrics.missing_width) * 100_000)
 }
@@ -6877,9 +7004,17 @@ fn shape_text_native(font_data: &[u8], text: &str) -> Option<ShapedText> {
     let (_, clean_text) = crate::text_shape::decode_shape_options(text);
     let face = SfntFace::parse(font_data, 0).ok()?;
     let mut shaped = crate::text_shape::shape(font_data, text)?;
-    shaped
+    let devanagari = shaped
         .glyphs
-        .retain(|glyph| !is_pdf_direction_wrapper(glyph.codepoint));
+        .iter()
+        .any(|g| matches!(g.codepoint, 0x0900..=0x097f | 0xa8e0..=0xa8ff));
+    // Default ignorables are zero-advance space glyphs in the shaper.
+    // Painting them would assign a joiner to the ordinary space CID.
+    // ActualText retains them even when they have no ink.
+    shaped.glyphs.retain(|g| {
+        !is_pdf_direction_wrapper(g.codepoint)
+            && !(devanagari && matches!(g.codepoint, 0x200c | 0x200d) && g.x_advance == 0)
+    });
     let units_per_em = shaped.units_per_em.max(1);
     if shaped.glyphs.is_empty() {
         return None;
@@ -6892,23 +7027,52 @@ fn shape_text_native(font_data: &[u8], text: &str) -> Option<ShapedText> {
         .collect::<Vec<_>>()
         .into();
 
-    let glyph_map = shaped_glyph_unicode_map(clean_text, &shaped.glyphs);
+    let mut components = BTreeMap::new();
+    let glyph_map = shaped_glyph_unicode_map(clean_text, &shaped.glyphs, &mut components);
 
-    // Build a TJ array.
-    let mut parts: Vec<String> = Vec::new();
-    visit_shaped_tj(&source_glyphs, &default_advances, units_per_em, |op| {
-        parts.push(match op {
-            TextPaintOp::Glyph(gid) => format!("<{gid:04X}>"),
-            TextPaintOp::Adjust(value) => format_fixed(value, 5),
+    let commands = if devanagari {
+        let logical: String = clean_text
+            .chars()
+            .filter(|ch| !is_pdf_direction_wrapper(*ch as u32))
+            .collect();
+        let mut pen = 0_i64;
+        let mut positions = Vec::with_capacity(source_glyphs.len());
+        for (index, glyph) in source_glyphs.iter().enumerate() {
+            if glyph.glyph_id != 0 {
+                positions.push((index, pen + i64::from(glyph.x_offset)));
+                pen += i64::from(glyph.x_advance);
+            }
+        }
+        if positions.is_empty() {
+            return None;
+        }
+        // Reorder only within a cluster. In particular, preserve the visual
+        // order of unrelated text if this is a mixed-direction run.
+        for cluster in
+            positions.chunk_by_mut(|a, b| source_glyphs[a.0].cluster == source_glyphs[b.0].cluster)
+        {
+            cluster.sort_by_key(|&(index, _)| source_glyphs[index].source_offset);
+        }
+        ShapedCommands::Devanagari {
+            actual_text: Arc::from(pdf_text_string(&logical)),
+            positions: positions.into(),
+            components: Arc::new(components),
+        }
+    } else {
+        let mut parts: Vec<String> = Vec::new();
+        visit_shaped_tj(&source_glyphs, &default_advances, units_per_em, |op| {
+            parts.push(match op {
+                TextPaintOp::Glyph(gid) => format!("<{gid:04X}>"),
+                TextPaintOp::Adjust(value) => format_fixed(value, 5),
+            });
         });
-    });
-
-    if parts.is_empty() {
-        return None;
-    }
-
+        if parts.is_empty() {
+            return None;
+        }
+        ShapedCommands::Array(Arc::from(format!("[{}] TJ\n", parts.join(" "))))
+    };
     Some(ShapedText {
-        tj: Arc::from(format!("[{}] TJ\n", parts.join(" "))),
+        commands,
         glyph_map: Arc::new(glyph_map),
         glyph_map_is_direct_ascii: false,
         units_per_em,
@@ -7102,7 +7266,7 @@ impl CompiledNumericFontShader {
         }
         tj.push_str("] TJ\n");
         Some(ShapedText {
-            tj: Arc::from(tj),
+            commands: ShapedCommands::Array(Arc::from(tj)),
             glyph_map: Arc::new(BTreeMap::new()),
             glyph_map_is_direct_ascii: true,
             units_per_em: self.units_per_em,
@@ -7222,7 +7386,7 @@ pub(crate) fn shape_compiled_flow_cid_fallback(
     }
     tj.push_str("> Tj\n");
     ShapedText {
-        tj: Arc::from(tj),
+        commands: ShapedCommands::Array(Arc::from(tj)),
         glyph_map: Arc::new(glyph_map),
         glyph_map_is_direct_ascii: false,
         units_per_em: 1,
@@ -10305,53 +10469,24 @@ fn encode_cid_hex(text: &str, glyph_map: Option<&BTreeMap<u16, String>>) -> Stri
 
 #[allow(dead_code)]
 fn shape_text_to_glyph_map(font_data: &[u8], text: &str) -> Option<BTreeMap<u16, String>> {
-    let (_, clean_text) = crate::text_shape::decode_shape_options(text);
-    let shaped = crate::text_shape::shape(font_data, text)?;
-    if shaped.glyphs.is_empty() {
-        return None;
-    }
-    Some(shaped_glyph_unicode_map(clean_text, &shaped.glyphs))
+    let shaped = shape_text_native(font_data, text)?;
+    let mut sources = GlyphSources::default();
+    sources.include(&shaped);
+    Some(sources.resolved())
 }
 
 #[allow(dead_code)]
 fn shape_text_to_tj(
     registry: &FontRegistry,
     font_name: &str,
-    _font_size: Pt,
+    font_size: Pt,
     text: &str,
 ) -> Option<String> {
     let font = registry.resolve(font_name)?;
-    let shaped = crate::text_shape::shape(&font.data, text)?;
-    let units_per_em = shaped.units_per_em.max(1);
-    if shaped.glyphs.is_empty() {
-        return None;
-    }
-
-    let mut parts: Vec<String> = Vec::new();
-    for glyph in &shaped.glyphs {
-        let gid = glyph.glyph_id;
-        if gid == 0 || is_pdf_direction_wrapper(glyph.codepoint) {
-            continue;
-        }
-        if glyph.x_offset != 0 {
-            parts.push(format_font_units(-i64::from(glyph.x_offset), units_per_em));
-        }
-        parts.push(format!("<{:04X}>", gid));
-
-        let adv_default = registry
-            .glyph_advance_units(font_name, gid)
-            .map(|(advance, _)| i64::from(advance))
-            .unwrap_or(0);
-        let adjust = adv_default - i64::from(glyph.x_advance);
-        if adjust != 0 {
-            parts.push(format_font_units(adjust, units_per_em));
-        }
-    }
-
-    if parts.is_empty() {
-        return None;
-    }
-    Some(format!("[{}] TJ\n", parts.join(" ")))
+    let shaped = shape_text_native(&font.data, text)?;
+    let mut out = String::new();
+    shaped.append_commands(&mut out, font_size);
+    Some(out)
 }
 
 fn synthetic_bold_ratio_millionths(stroke_width: Pt, font_size: Pt) -> u32 {
@@ -10929,7 +11064,7 @@ mod tests {
                 .shape_variant(prototype_text, &prototype, text)
                 .unwrap_or_else(|| panic!("shader-compatible text: {prototype_text} -> {text}"));
             let native = shape_text_native(font, text).expect("native shape");
-            assert_eq!(compiled.tj, native.tj, "TJ parity for {text}");
+            assert_eq!(compiled.commands, native.commands, "TJ parity for {text}");
             let mut compiled_glyph_map = BTreeMap::new();
             compiled.for_each_glyph_source(text, |glyph_id, value| {
                 compiled_glyph_map
