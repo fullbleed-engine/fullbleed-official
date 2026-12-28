@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Publish the tested MkDocs plugin to PyPI from its release tag"
+        description: "Publish the verified mkdocs-fullbleed 0.1.0 files to PyPI"
         required: true
         type: boolean
         default: false
@@ -22,16 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # A manual dry run and upload use the same mkdocs-fullbleed-v0.1.0 commit.
+          ref: ${{ github.event_name == 'workflow_dispatch' && '1b427b41c7bd4c252ee5b073a2f4de4fd60e5bed' || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.11'
       - name: Build and check the separate plugin distribution
         working-directory: packages/mkdocs-fullbleed
         run: |
-          python -m pip install --only-binary=:all: hatchling==1.33.0 twine
+          python -m pip install --only-binary=:all: hatchling==1.33.0 twine==7.0.0
           python -m hatchling build
           python -m twine check --strict dist/*
           python - <<'PY'
@@ -45,7 +47,17 @@ jobs:
               f"mkdocs_fullbleed-{version}-py3-none-any.whl", f"mkdocs_fullbleed-{version}.tar.gz"
           }
           PY
-      - uses: actions/upload-artifact@v7
+      - name: Match both archives to the GitHub release
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: packages/mkdocs-fullbleed/dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --strict --check <<'EOF'
+          52e79a19ff0e5ad2a5a678c3536bc10dc9fb6b52bb1e29d4c2e37e985ee96cf4  mkdocs_fullbleed-0.1.0-py3-none-any.whl
+          a19020423a7854477371ae6d7626e27d46977bdfc4b9411d0ff55d1f05f39f9d  mkdocs_fullbleed-0.1.0.tar.gz
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mkdocs-plugin-dist
           path: packages/mkdocs-fullbleed/dist/
@@ -76,13 +88,15 @@ jobs:
       run:
         working-directory: packages/mkdocs-fullbleed
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # A manual dry run and upload use the same mkdocs-fullbleed-v0.1.0 commit.
+          ref: ${{ github.event_name == 'workflow_dispatch' && '1b427b41c7bd4c252ee5b073a2f4de4fd60e5bed' || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mkdocs-plugin-dist
           path: packages/mkdocs-fullbleed/dist/
@@ -95,7 +109,7 @@ jobs:
         run: |
           python -I -X utf8 -m mkdocs build --strict -f example/mkdocs.yml
           python -I -X utf8 tests/check_sample.py example/site/handbook.pdf
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: handbook-${{ runner.os }}-${{ matrix.python }}
           path: |
@@ -108,16 +122,18 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.publish &&
       github.repository == 'fullbleed-engine/fullbleed-official' &&
-      github.ref == 'refs/tags/mkdocs-fullbleed-v0.1.0'
+      github.ref == 'refs/heads/master'
     needs: [package, test]
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    environment: pypi-mkdocs
+    environment:
+      name: pypi-mkdocs
+      url: https://pypi.org/project/mkdocs-fullbleed/
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mkdocs-plugin-dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
