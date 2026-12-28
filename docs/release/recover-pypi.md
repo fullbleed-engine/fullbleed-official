@@ -6,6 +6,22 @@ after accepting the 12 Linux and macOS wheels. The three Windows wheels and
 source archive are also available from the [tagged release](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.56).
 The [storage request](https://github.com/pypi/support/issues/13657) tracks the limit.
 
+## Estimate space for a new version
+
+Run the **Release** workflow on a branch with both publishing and recovery
+off and the tag and commit fields blank. The summary compares the assembled
+distribution set with the public PyPI inventory. To repeat the estimate,
+extract the `release-dists` artifact into a new, empty `dist` directory and run
+
+```sh
+python tools/prepare_pypi_upload.py --limit-gib 10 --dist dist --dry-run
+```
+
+The estimate counts every local file as a new upload and includes yanked
+files already on PyPI. Use the recovery command below for a partial upload.
+If the inventory is unavailable, check again before publishing. Publishing
+always repeats the capacity check and stops if there is insufficient space.
+
 ## Verify the 2.5.65 upload
 
 The [2.5.65 manifest](2.5.65-python.json) includes 15 wheels and the source

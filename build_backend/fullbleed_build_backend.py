@@ -716,7 +716,12 @@ def _python_entries() -> dict[str, bytes]:
 def _build_extension(options: dict) -> Path:
     command = [
         _cargo_command(),
-        "build",
+        # The wheel needs only a shared library. Requesting the manifest's
+        # rlib as well prevents Cargo from enabling cross-crate LTO here.
+        "rustc",
+        "--lib",
+        "--crate-type",
+        "cdylib",
         "--manifest-path",
         str(_ROOT / "Cargo.toml"),
         "--message-format=json-render-diagnostics",
@@ -742,6 +747,7 @@ def _build_extension(options: dict) -> Path:
         # builds byte-reproducible and gives release builds full-crate
         # optimization scope.
         environment.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
+        environment.setdefault("CARGO_PROFILE_RELEASE_LTO", "fat")
     if options["release"] and options["strip"]:
         environment.setdefault("CARGO_PROFILE_RELEASE_STRIP", "symbols")
     target = options.get("target") or ""
@@ -856,16 +862,16 @@ def _write_wheel(destination: Path, entries: dict[str, bytes]) -> None:
     entries = dict(entries)
     entries[f"{_dist_info_name()}/RECORD"] = _record(entries)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(
-        destination, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
-    ) as archive:
+    with zipfile.ZipFile(destination, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in sorted(entries):
             info = zipfile.ZipInfo(name, _zip_timestamp())
             info.create_system = 3
             info.compress_type = zipfile.ZIP_DEFLATED
             executable = name.endswith((".pyd", ".so", ".dylib"))
             info.external_attr = (0o100755 if executable else 0o100644) << 16
-            archive.writestr(info, entries[name])
+            # An explicit ZipInfo carries its own level on supported Python
+            # versions. Pass the level here so it applies to every member.
+            archive.writestr(info, entries[name], compresslevel=9)
 
 
 def _wheel_filename(tag: str) -> str:

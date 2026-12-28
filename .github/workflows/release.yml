@@ -1148,6 +1148,16 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+      - name: Preview storage for a new release without uploading
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish_pypi && inputs.release_commit == ''
+        # Inventory availability must not block a build-only rehearsal.
+        continue-on-error: true
+        env:
+          LIMIT_GIB: ${{ vars.PYPI_PROJECT_LIMIT_GIB || '10' }}
+        run: |
+          python tools/prepare_pypi_upload.py --limit-gib "$LIMIT_GIB" --dist dist --dry-run | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
       - name: Check out the workflow's storage check for rebuilds of older tags
         if: github.event_name == 'workflow_dispatch' && inputs.publish_pypi && inputs.release_commit != ''
         uses: actions/checkout@v7
