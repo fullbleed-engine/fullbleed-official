@@ -40,6 +40,18 @@ class UploadTests(unittest.TestCase):
         self.assertIn(self.source, manifest["files"])
         self.assertIn(self.name, manifest["files"])
 
+    def test_stable_patch_keeps_the_full_python_platform_set(self):
+        previous = json.loads((upload.MANIFESTS / "2.5.65-python.json").read_bytes())
+        release = json.loads((upload.MANIFESTS / "2.5.66-python.json").read_bytes())
+        self.assertIs(release["allow_initial_upload"], True)
+        self.assertEqual(release["tag"], "v2.5.66")
+        self.assertEqual(release["run_id"], 52405098829)
+        files = upload.reviewed_files(release, "2.5.66")
+        self.assertEqual(set(files), {
+            name.replace("2.5.65", "2.5.66") for name in previous["files"]
+        })
+        self.assertEqual(sum(item["size"] for item in files.values()), 120217354)
+
     def test_reviewed_initial_upload_includes_supplemental_wheel(self):
         release = json.loads((upload.MANIFESTS / "2.5.65-python.json").read_bytes())
         self.assertIs(release["allow_initial_upload"], True)

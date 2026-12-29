@@ -11,13 +11,12 @@ can change the palette and the schedule in one Python file.
 
 ## Make your own
 
-Use a build from this checkout for the Devanagari changes. From the
-repository root, with Rust and Python available in a fresh virtual environment,
-run the following commands.
+[Download the editable project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.66/fullbleed-2.5.66-hindi-programme.zip) for the stable
+release. Unzip it into a new folder, then run
 
 ```sh
-python -m pip install .
-python examples/hindi_programme/programme.py
+python -m pip install fullbleed==2.5.66
+python programme.py
 ```
 
 Open `programme.pdf` and `programme.png` in your working directory.
