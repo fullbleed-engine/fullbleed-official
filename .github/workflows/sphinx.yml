@@ -1,0 +1,71 @@
+name: Sphinx PDF builder
+
+on:
+  pull_request:
+    paths: ['packages/sphinx-fullbleed/**', '.github/workflows/sphinx.yml']
+  push:
+    branches: [master, main]
+    paths: ['packages/sphinx-fullbleed/**', '.github/workflows/sphinx.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  handbook:
+    name: Sphinx ${{ matrix.sphinx }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+            sphinx: "8.2.3"
+          - os: windows-latest
+            python: "3.11"
+            sphinx: "8.2.3"
+          - os: ubuntu-latest
+            python: "3.13"
+            sphinx: "9.2.0"
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build both distributions from the package tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --only-binary=:all: hatchling==1.33.0 twine==7.0.0
+          mkdir package
+          git archive HEAD:packages/sphinx-fullbleed | tar -x -C package
+          cd package
+          git init --quiet
+          python -m hatchling build -d ../proof
+          python -m twine check --strict ../proof/*.whl ../proof/*.tar.gz
+      - name: Test the installed builder and print the example
+        shell: bash
+        env:
+          SPHINX_VERSION: ${{ matrix.sphinx }}
+        run: |
+          set -euo pipefail
+          python -m pip install --only-binary=:all: proof/*.whl "sphinx==$SPHINX_VERSION" \
+            fullbleed==2.5.66 pypdf==6.19.0 pypdfium2==5.14.0 Pillow==12.3.0 \
+            myst-parser==5.2.1 pytest
+          python -m pip check
+          cd package
+          python -I -m pytest tests -q
+          sphinx-build -W -b fullbleed example ../printed
+          cp ../printed/handbook.pdf ../proof/soundwalk.pdf
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sphinx-${{ runner.os }}-${{ matrix.sphinx }}
+          path: proof/
+          if-no-files-found: error
+          retention-days: 7

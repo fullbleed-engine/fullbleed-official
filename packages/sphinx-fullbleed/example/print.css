@@ -1,0 +1,4 @@
+.edition { border-top-color: #ff744e; padding-bottom: 108pt; }
+.cover { font-size: 50pt; }
+.subtitle { background: #f4f2fb; padding-bottom: 0; }
+@page { @bottom-left { content: "SOUNDWALK    /    FIELD NOTES"; } }
