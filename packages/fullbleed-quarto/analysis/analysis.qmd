@@ -1,0 +1,68 @@
+---
+title: Evening temperatures
+series: "Juniper Field Lab   /   Analysis"
+subtitle: Comparing the plaza and the park over six hours
+jupyter: python3
+execute:
+  echo: false
+  daemon: false
+  cache: false
+---
+
+```{python}
+import csv
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+
+with Path("readings.csv").open(encoding="utf-8", newline="") as data:
+    rows = list(csv.DictReader(data))
+
+times = [datetime.strptime(row["hour"], "%H:%M").strftime("%H:%M") for row in rows]
+plaza = [Decimal(row["plaza"]) for row in rows]
+park = [Decimal(row["park"]) for row in rows]
+gaps = [p - g for p, g in zip(plaza, park)]
+largest = max(gaps, key=abs)
+```
+
+```{python}
+#| label: fig-readings
+#| fig-cap: "Air temperature at each station, in degrees Celsius."
+#| fig-alt: "Hourly readings at both sites. The table gives the exact values."
+import matplotlib.pyplot as plt
+
+plt.rcParams.update({"font.size": 12, "figure.dpi": 170})
+fig, ax = plt.subplots(figsize=(7.6, 3.3), layout="constrained")
+for label, readings, ink, shape in [
+    ("Plaza", plaza, "#ae490e", "o"),
+    ("Park", park, "#4932ae", "s"),
+]:
+    ax.plot(times, [float(x) for x in readings], color=ink, marker=shape,
+            linewidth=2.5, markersize=7, label=label)
+
+ax.set_ylabel("Temperature (°C)")
+ax.spines[["right", "top", "left"]].set_visible(False)
+ax.grid(axis="y", color="#d5d3ea")
+ax.set_axisbelow(True)
+ax.legend(ncols=2, frameon=False)
+plt.show()
+```
+
+::: {.finding}
+The largest gap in @fig-readings was **`{python} float(largest)` °C**.
+The final gap was **`{python} float(gaps[-1])` °C**.
+:::
+
+::: {.compact}
+```{python}
+#| output: asis
+print("| Time | Plaza (°C) | Park (°C) | Gap (°C) |")
+print("|:-----|-----------:|----------:|---------:|")
+for label, a, b, gap in zip(times, plaza, park, gaps):
+    print(f"| {label} | {a:.1f} | {b:.1f} | {gap:.1f} |")
+```
+:::
+
+::: {.source}
+Each gap is the plaza reading minus the park reading. These observations are fictional. Edit `readings.csv` and render again to update the report.
+:::

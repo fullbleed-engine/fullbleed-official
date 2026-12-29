@@ -1,0 +1,20 @@
+title: Fullbleed reports
+author: Fullbleed
+version: 0.1.0
+quarto-required: ">=1.11.0"
+contributes:
+  formats:
+    html:
+      theme: none
+      minimal: true
+      standalone: true
+      template: report.html
+      css: style.css
+      embed-resources: true
+      highlight-style: none
+      toc: false
+      html-math-method: plain
+      fig-format: png
+      fig-align: left
+      tbl-cap-location: top
+      fig-cap-location: bottom
