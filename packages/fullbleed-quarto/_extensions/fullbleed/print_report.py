@@ -73,7 +73,7 @@ def render(source, report):
         import fullbleed
     except ModuleNotFoundError as exc:
         raise ValueError(
-            f"install Fullbleed in the Python environment used by Quarto ({sys.executable}). "
+            f"install Fullbleed in the active Python environment ({sys.executable}). "
             "Run python -m pip install fullbleed==2.5.66 in that environment."
         ) from exc
 

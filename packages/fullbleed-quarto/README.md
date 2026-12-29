@@ -39,7 +39,12 @@ for a figure that updates from a CSV.
 
 Extract the [Python project ZIP](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-quarto-v0.1.0/fullbleed-quarto-python.zip)
 into a different folder. Run the same two commands there. Its requirements
-include a Jupyter kernel and Matplotlib. [analysis.qmd](analysis/analysis.qmd)
+include a Jupyter kernel and Matplotlib. If several Python versions are present,
+point Quarto at the active environment before rendering. In PowerShell use
+`$env:QUARTO_PYTHON = (Get-Command python).Source`. In bash or zsh, use
+`export QUARTO_PYTHON="$(command -v python)"`.
+
+[analysis.qmd](analysis/analysis.qmd)
 reads [readings.csv](analysis/readings.csv) and computes the chart, differences
 and summary each time.
 
@@ -66,7 +71,7 @@ project:
   type: default
   output-dir: _output
   post-render:
-    - _extensions/fullbleed/print_report.py
+    - python _extensions/fullbleed/print_report.py
 format: fullbleed-html
 ```
 
@@ -110,9 +115,9 @@ the HTML format alone gives you the HTML output. The project hook adds the PDF.
 - Check your figures, glyphs and page breaks. Fullbleed 2.5.66 renders the
   supported print CSS and static content. Browser interactions and clickable
   cross-references remain in the HTML. Equations use Pandoc's plain math mode.
-- If the script reports a missing module, use `quarto check jupyter` to
-  check the selected Python. Activate the environment you installed into
-  or set `QUARTO_PYTHON` to its Python executable.
+- The post-render step uses `python` from your PATH. Run
+  `python -m pip show fullbleed` in the same terminal to check your environment.
+  For code cells, `quarto check jupyter` shows which Python Quarto selected.
 - If the render fails, a previous PDF may still be present. Check the command
   exit status before distributing a file.
 

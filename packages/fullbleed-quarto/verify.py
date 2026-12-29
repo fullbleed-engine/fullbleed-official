@@ -110,7 +110,12 @@ def existing_project(dest, folder):
     (folder / "team").mkdir()
     (folder / "team/notes.qmd").write_text(
         "---\ntitle: 'Field notes'\n---\n\nA nested document.\n", encoding="utf-8")
-    quarto(folder, "render", "team/notes.qmd")
+    # Quarto's default Python can differ from the one on PATH on Windows.
+    empty = folder.parent / "without fullbleed"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(empty)], check=True)
+    other_python = empty / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    subprocess.run(["quarto", "render", "team/notes.qmd"], check=True, cwd=folder,
+                   env={**os.environ, "QUARTO_PYTHON": str(other_python)}, timeout=400)
     pdf = folder / "_output/team/notes.pdf"
     assert "A nested document." in inspect(pdf, "Field notes", 1)[0]
 
