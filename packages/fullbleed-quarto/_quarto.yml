@@ -1,0 +1,7 @@
+project:
+  type: default
+  output-dir: _output
+  render: ["**/*.qmd"]
+  post-render: python _extensions/fullbleed/print_report.py
+
+format: fullbleed-html

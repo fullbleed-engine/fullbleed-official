@@ -1,0 +1,78 @@
+name: Quarto reports
+
+on:
+  pull_request:
+    paths: ['packages/fullbleed-quarto/**', '.github/workflows/quarto.yml']
+  push:
+    branches: [master, main]
+    paths: ['packages/fullbleed-quarto/**', '.github/workflows/quarto.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reports:
+    name: Render reports (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            file: quarto-1.11.10-linux-amd64.tar.gz
+            digest: 23e95cb200c729f2b3b73269da21cc6e01e8c267c072bb5a19c1977b87bf591c
+          - os: windows-latest
+            file: quarto-1.11.10-win.zip
+            digest: 05675463bafefb53e0b7f8f1bf2ea52afe3231d77d966b5dc67bf9754ac4a1d8
+    defaults:
+      run:
+        working-directory: packages/fullbleed-quarto
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Install Quarto 1.11.10 from its release archive
+        env:
+          NAME: ${{ matrix.file }}
+          DIGEST: ${{ matrix.digest }}
+        shell: python
+        run: |
+          import hashlib, os, shutil, subprocess
+          from pathlib import Path
+
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          archive = tmp / os.environ["NAME"]
+          url = f"https://github.com/quarto-dev/quarto-cli/releases/download/v1.11.10/{archive.name}"
+          subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(archive), url], check=True)
+          with archive.open("rb") as stream:
+              assert hashlib.file_digest(stream, "sha256").hexdigest() == os.environ["DIGEST"]
+          folder = tmp / "report-tools"
+          shutil.unpack_archive(archive, folder)
+          name = "quarto.exe" if os.name == "nt" else "quarto"
+          matches = [path.parent for path in folder.rglob(name) if path.parent.name == "bin"]
+          assert len(matches) == 1
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as paths:
+              print(matches[0], file=paths)
+      - name: Exercise the plain starter with only Fullbleed installed
+        run: |
+          quarto --version
+          python -m pip install --only-binary=:all: -r requirements.txt
+          python -m unittest -v test_reports
+          quarto render report.qmd
+      - name: Check both published layouts and change the analysis input
+        run: |
+          python -m pip install --only-binary=:all: -r analysis/requirements.txt pypdf==6.19.0
+          python verify.py proof
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: reports-${{ runner.os }}
+          path: packages/fullbleed-quarto/proof
+          if-no-files-found: error
+          retention-days: 30

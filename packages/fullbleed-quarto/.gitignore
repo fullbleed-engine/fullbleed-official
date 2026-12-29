@@ -1,0 +1,8 @@
+_output/
+/.quarto/
+*_files/
+**/*.quarto_ipynb
+.venv/
+__pycache__/
+proof/
+dist/

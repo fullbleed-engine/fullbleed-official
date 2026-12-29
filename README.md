@@ -139,6 +139,7 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | Export a notebook | [Select cells and print in the browser](https://docs.fullbleed.dev/guides/jupyter-notebook-to-pdf/) · [Python and nbconvert](https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-notebook) |
 | Print a report | [pandas](https://docs.fullbleed.dev/guides/pandas-to-pdf/) · [Page numbers and headers](https://docs.fullbleed.dev/guides/numbered-reports/) |
 | Add bookmarks to a PDF | [Open a four-page guide](https://raw.githubusercontent.com/fullbleed-engine/fullbleed-official/master/examples/bookmarks/proof-sheet.pdf) · [Rebuild it with Rust or Python from source](examples/bookmarks/) |
+| Render a Quarto report as HTML and PDF | [Quarto format and Python analysis](packages/fullbleed-quarto/README.md) |
 | Publish a documentation site as one PDF | [MkDocs plugin](packages/mkdocs-fullbleed/README.md) · [Offline Python handbook](https://github.com/fullbleed-engine/fullbleed-official/releases/download/mkdocs-fullbleed-v0.1.0/python-guide.pdf) |
 | Batch and verify output | [Compiled templates](https://docs.fullbleed.dev/guides/compiled-batches/) · [Regression tests](https://docs.fullbleed.dev/guides/pdf-regression-ci/) |
 | Prepare print and tagged documents | [Print profiles](https://docs.fullbleed.dev/guides/print-output/) · [Accessible showcase](https://docs.fullbleed.dev/guides/accessible-showcase/) |

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="316" viewBox="0 0 720 316">
+  <title>Evening air temperature in two locations</title>
+  <rect width="720" height="316" fill="#242344"/>
+  <text x="25" y="32" fill="#e4e2ff" font-family="Inter, sans-serif" font-size="13">AIR TEMPERATURE   /   °C</text>
+  <circle cx="475" cy="27" r="5" fill="#ffbc71"/>
+  <text x="488" y="32" fill="#ffbc71" font-family="Inter, sans-serif" font-size="15">Plaza</text>
+  <rect x="573" y="22" width="10" height="10" fill="#7be3d4"/>
+  <text x="593" y="32" fill="#7be3d4" font-family="Inter, sans-serif" font-size="15">Park</text>
+  <text x="26" y="67" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">32</text>
+  <path d="M68 62 L688 62" fill="none" stroke="#474665" stroke-width="1"/>
+  <text x="26" y="115" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">29</text>
+  <path d="M68 110 L688 110" fill="none" stroke="#474665" stroke-width="1"/>
+  <text x="26" y="163" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">26</text>
+  <path d="M68 158 L688 158" fill="none" stroke="#474665" stroke-width="1"/>
+  <text x="26" y="211" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">23</text>
+  <path d="M68 206 L688 206" fill="none" stroke="#474665" stroke-width="1"/>
+  <text x="26" y="259" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">20</text>
+  <path d="M68 254 L688 254" fill="none" stroke="#474665" stroke-width="1"/>
+  <text x="52" y="285" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">18:00</text>
+  <text x="141" y="285" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">19:00</text>
+  <text x="230" y="285" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">20:00</text>
+  <text x="319" y="285" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">21:00</text>
+  <text x="408" y="285" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">22:00</text>
+  <text x="497" y="285" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">23:00</text>
+  <text x="586" y="285" fill="#d6d6ef" font-family="Inter, sans-serif" font-size="14">00:00</text>
+  <polyline fill="none" stroke="#ffbc71" stroke-width="3.8" stroke-linejoin="round" points="70,78 159,90.8 248,97.2 337,110 426,129.2 515,143.6 604,158"/>
+  <circle cx="70" cy="78" r="6" fill="#ffbc71"/>
+  <circle cx="159" cy="90.8" r="6" fill="#ffbc71"/>
+  <circle cx="248" cy="97.2" r="6" fill="#ffbc71"/>
+  <circle cx="337" cy="110" r="6" fill="#ffbc71"/>
+  <circle cx="426" cy="129.2" r="6" fill="#ffbc71"/>
+  <circle cx="515" cy="143.6" r="6" fill="#ffbc71"/>
+  <circle cx="604" cy="158" r="6" fill="#ffbc71"/>
+  <text x="622" y="164" fill="#ffbc71" font-family="Inter, sans-serif" font-size="19">26.0°</text>
+  <polyline fill="none" stroke="#7be3d4" stroke-width="3.8" stroke-linejoin="round" points="70,78 159,106.8 248,135.6 337,169.2 426,188.4 515,199.6 604,215.6"/>
+  <rect x="65" y="73" width="10" height="10" fill="#7be3d4"/>
+  <rect x="154" y="101.8" width="10" height="10" fill="#7be3d4"/>
+  <rect x="243" y="130.6" width="10" height="10" fill="#7be3d4"/>
+  <rect x="332" y="164.2" width="10" height="10" fill="#7be3d4"/>
+  <rect x="421" y="183.4" width="10" height="10" fill="#7be3d4"/>
+  <rect x="510" y="194.6" width="10" height="10" fill="#7be3d4"/>
+  <rect x="599" y="210.6" width="10" height="10" fill="#7be3d4"/>
+  <text x="622" y="221.6" fill="#7be3d4" font-family="Inter, sans-serif" font-size="19">22.4°</text>
+</svg>
