@@ -4546,6 +4546,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let mut pending_destinations: Vec<Option<(usize, String)>> = form_context
             .map(|context| context.destinations.into_iter().map(Some).collect())
             .unwrap_or_default();
+        let mut untagged_formula = UntaggedFormula::default();
         let mut next_form_mcid = 0u32;
         let mut suppressed_tag_depth = 0usize;
         let mut marked_content_stack: Vec<bool> = Vec::new();
@@ -4591,6 +4592,9 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                         "compiled flow override does not target its expected text command",
                     ));
                 }
+            }
+            if !tag_enabled {
+                untagged_formula.observe(cmd, &mut out);
             }
             let semantic_form =
                 if tag_enabled && explicit_artifact_depth == 0 && suppressed_tag_depth == 0 {
@@ -9400,6 +9404,40 @@ fn sanitize_font_name(name: &str) -> String {
     }
 }
 
+// A fraction has no slash glyph. Keep the linear expression available to
+// readers even in ordinary PDFs, without creating a structure tree or MCID.
+// Nested paint tags in a formula must not close the outer replacement early.
+#[derive(Default)]
+struct UntaggedFormula {
+    depth: usize,
+}
+
+impl UntaggedFormula {
+    fn observe(&mut self, command: &Command, out: &mut String) {
+        match command {
+            Command::BeginTagActualText {
+                role, actual_text, ..
+            } if self.depth == 0 && role == "Formula" => {
+                out.push_str(&format!(
+                    "/Span <</ActualText {}>> BDC\n",
+                    pdf_text_string(actual_text)
+                ));
+                self.depth = 1;
+            }
+            Command::BeginTag { .. } | Command::BeginTagActualText { .. } if self.depth > 0 => {
+                self.depth += 1;
+            }
+            Command::EndTag if self.depth > 0 => {
+                self.depth -= 1;
+                if self.depth == 0 {
+                    out.push_str("EMC\n");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[allow(dead_code)]
 fn render_page(
     page: &Page,
@@ -9426,7 +9464,11 @@ fn render_page(
     let mut explicit_artifact_depth = 0usize;
     let mut marked_content_stack = Vec::new();
 
+    let mut untagged_formula = UntaggedFormula::default();
     for cmd in &page.commands {
+        if !options.pdf_profile.emits_tagged_structure() {
+            untagged_formula.observe(cmd, &mut out);
+        }
         match cmd {
             Command::SaveState => {
                 graphics_state_stack.push((

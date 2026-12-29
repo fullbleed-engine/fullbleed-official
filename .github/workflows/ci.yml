@@ -286,6 +286,9 @@ jobs:
       - name: Smoke-test installed wheel
         run: python tools/smoke_installed_package.py --expected-version "${{ env.FULLBLEED_CI_VERSION }}" --json
 
+      - name: Inspect printed equations and extracted MathML from the installed wheel
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_mathml.py -q -ra --basetemp target/mathml
+
       - name: Verify concurrent use of one installed Python engine
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_concurrent_rendering.py -q -ra --basetemp target/shared-engine --junitxml target/shared-engine/results.xml
 

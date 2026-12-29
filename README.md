@@ -133,6 +133,7 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | --- | --- |
 | Start from a complete project | [Editable invoices, orders and tickets](examples/quickstart/) · [Templates and assets](https://docs.fullbleed.dev/examples/) |
 | Set Hindi and English together | [Festival programme with a bundled font](examples/hindi_programme/) · [PDF](examples/hindi_programme/programme.pdf) |
+| Print fractions and square roots | [MathML worksheet and KaTeX guide](examples/mathml/) · [PDF](examples/mathml/pendulum.pdf) · Development branch |
 | Print a file | [HTML](#print-from-a-terminal) · [Markdown](https://docs.fullbleed.dev/guides/markdown-pdf/) · [CSV](https://docs.fullbleed.dev/guides/csv-to-pdf/) |
 | Generate invoices from data | [JSON](https://docs.fullbleed.dev/guides/invoices/) · [Bulk CSV invoices](https://docs.fullbleed.dev/bulk-invoice-generator/) |
 | Return a PDF from an application | [FastAPI, Flask or Django](https://docs.fullbleed.dev/guides/web-frameworks/) · [Next.js](https://docs.fullbleed.dev/guides/nextjs-pdf/) · [ASP.NET](https://docs.fullbleed.dev/guides/aspnet-pdf/) |
