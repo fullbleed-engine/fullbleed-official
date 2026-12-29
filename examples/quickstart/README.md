@@ -14,7 +14,7 @@ the published packages. Run each demo in a fresh directory.
 With [uv](https://docs.astral.sh/uv/), generate an editable invoice in one command.
 
 ```sh
-uvx fullbleed@2.5.65 demo
+uvx fullbleed@2.5.66 demo
 ```
 
 Open `fullbleed-demo/output/invoice.pdf` and its PNG preview in `output/preview/`.
@@ -22,13 +22,13 @@ Change the customer in `data.json` or the total color in `templates/invoice.css`
 Run it again with the same wheel.
 
 ```sh
-uv run --no-project --with fullbleed==2.5.65 fullbleed-demo/report.py
+uv run --no-project --with fullbleed==2.5.66 fullbleed-demo/report.py
 ```
 
 Using pip? In a new virtual environment, run
 
 ```sh
-python -m pip install fullbleed==2.5.65
+python -m pip install fullbleed==2.5.66
 python -m fullbleed demo
 ```
 
@@ -41,7 +41,7 @@ check the result for page overflow and missing glyphs.
 
 ### Installation options
 
-[PyPI](https://pypi.org/project/fullbleed/2.5.65/) and the
+[PyPI](https://pypi.org/project/fullbleed/2.5.66/) and the
 [Fullbleed wheel index](https://docs.fullbleed.dev/simple/fullbleed/) offer the
 same 16 wheels. For a repeatable build, [pin the wheel hashes in CI](https://docs.fullbleed.dev/getting-started/installation/#pin-a-release-for-ci).
 

@@ -39,6 +39,25 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL=3 CARGO_PROFILE_RELEASE_LTO=off \
 Compare sizes, rendering times and output on the same host and inputs.
 A different build profile can change speed as well as package size.
 
+## Verify the 2.5.66 release
+
+All 16 wheels and the source distribution came from [one tagged
+build](https://github.com/fullbleed-engine/fullbleed-official/actions/runs/52405098829). The
+[manifest](2.5.66-python.json) records the annotated tag, its commit
+and the SHA-256 hashes for 120,217,354 bytes of distributions. This is
+18,018,665 bytes smaller than the 2.5.65 set with the same platforms.
+
+Compare the manifest with both PyPI indexes and check project storage.
+
+```sh
+python tools/prepare_pypi_upload.py --tag v2.5.66 --commit 343dbbda11750c00ed37ca659724e3338bca86c5 --limit-gib 10 --dry-run --out verified-2.5.66
+```
+
+The initial upload flag allows a new version only when it is absent from
+the project inventory and the version endpoint returns 404. Once files
+exist, the check verifies every published digest before it stages missing
+files. A complete release needs no further upload.
+
 ## Verify the 2.5.65 upload
 
 The [2.5.65 manifest](2.5.65-python.json) includes 15 wheels and the source

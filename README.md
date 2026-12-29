@@ -24,10 +24,10 @@ Each run replaces `ticket.pdf` in the current folder.
 
 ### Python
 
-Install Fullbleed in a Python 3.10+ environment.
+Install Fullbleed in a Python 3.10+ environment. [Wheel downloads](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.66) are available for offline installs.
 
 ```sh
-python -m pip install fullbleed==2.5.65
+python -m pip install fullbleed==2.5.66
 ```
 
 Save this as `workshop.py` and run `python workshop.py`.
@@ -100,7 +100,7 @@ h1 { margin: 5pt 0 10pt; font: bold 36pt serif; border-bottom: 1pt dashed }";
 
 | Language | Install | Start here |
 | --- | --- | --- |
-| Python | `python -m pip install fullbleed==2.5.65` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
+| Python | `python -m pip install fullbleed==2.5.66` | [Quickstart](https://docs.fullbleed.dev/getting-started/quickstart/) · [PyPI](https://pypi.org/project/fullbleed/) |
 | Node.js and TypeScript | `npm install fullbleed` | [Invoice project](https://docs.fullbleed.dev/getting-started/node/) · [npm](https://www.npmjs.com/package/fullbleed) |
 | Browser JavaScript | `npm install fullbleed` | [Live editor](https://docs.fullbleed.dev/assets/browser-demo/) · [React](https://docs.fullbleed.dev/guides/react-pdf/) · [Vue](https://docs.fullbleed.dev/guides/vue-pdf/) |
 | Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
