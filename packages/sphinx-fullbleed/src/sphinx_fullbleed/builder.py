@@ -128,6 +128,7 @@ def render(config, confdir, srcdir, chapters, anchors):
 class FullbleedBuilder(Builder):
     name = "fullbleed"
     format = "pdf"
+    allow_parallel = False  # One paginated book with shared destinations.
     epilog = "Fullbleed wrote the PDF in %(outdir)s."
     supported_image_types: ClassVar[list[str]] = ["image/png", "image/jpeg"]
     # Keep Sphinx's download and conversion transforms off this path.

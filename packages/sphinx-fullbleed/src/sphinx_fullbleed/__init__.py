@@ -16,5 +16,6 @@ def setup(app):
     return {
         "version": version("sphinx-fullbleed"),
         "parallel_read_safe": True,
-        "parallel_write_safe": False,
+        # Registering this builder does not change any other builder's writes.
+        "parallel_write_safe": True,
     }
