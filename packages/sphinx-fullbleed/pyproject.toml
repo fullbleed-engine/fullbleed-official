@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sphinx-fullbleed"
+version = "0.1.0"
+description = "Build a single bookmarked PDF handbook from a Sphinx toctree without LaTeX."
+keywords = ["sphinx", "sphinx-extension", "pdf", "documentation", "restructuredtext", "fullbleed"]
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = ["Framework :: Sphinx :: Extension"]
+dependencies = [
+    "fullbleed>=2.5.66,<3",
+    "Sphinx>=8.2,<10",
+    "pypdf>=6.19,<7",
+    "Pillow>=10",
+]
+
+[project.entry-points."sphinx.builders"]
+fullbleed = "sphinx_fullbleed:FullbleedBuilder"
+
+[project.urls]
+Source = "https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/sphinx-fullbleed"
+Issues = "https://github.com/fullbleed-engine/fullbleed-official/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sphinx_fullbleed"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/example", "/tests/*.py"]
+exclude = ["/example/_build"]
+
+[tool.ruff]
+line-length = 100

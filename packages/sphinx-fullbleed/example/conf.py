@@ -1,0 +1,5 @@
+project = "Soundwalk"
+author = "Field Notes"
+release = "No. 04"
+fullbleed_cover_image = "field/levels.png"
+fullbleed_css = "print.css"
