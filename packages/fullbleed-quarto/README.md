@@ -19,10 +19,14 @@ projects, the template runs local code. Review the [project settings](_quarto.ym
 and [print script](_extensions/fullbleed/print_report.py) before accepting.
 
 ```sh
-quarto use template https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-quarto-v0.1.0/fullbleed-quarto.tar.gz
+quarto use template https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-quarto-v0.1.0/fullbleed-quarto.zip
 ```
 
 Or extract the [report ZIP](https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-quarto-v0.1.0/fullbleed-quarto.zip).
+Use the ZIP URL for `quarto use template` and `quarto add`. Quarto
+1.11.10 unpacks direct URL downloads as ZIPs. To use the tarball,
+download it first and pass its local path to Quarto.
+
 In the directory with `_quarto.yml`, run
 
 ```sh
@@ -57,7 +61,7 @@ now read **5.6 °C**. The observations are synthetic.
 In the project root, install the extension and Python binding.
 
 ```sh
-quarto add https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-quarto-v0.1.0/fullbleed-quarto.tar.gz
+quarto add https://github.com/fullbleed-engine/fullbleed-official/releases/download/fullbleed-quarto-v0.1.0/fullbleed-quarto.zip
 python -m pip install fullbleed==2.5.66
 ```
 
@@ -133,7 +137,7 @@ python verify.py proof
 ```
 
 Use a fresh output folder for `proof`. The check installs the archives with
-Quarto, reads the PDFs with pypdf, renders page previews, tests an existing
+Quarto from a local archive and a loopback server, reads the PDFs with pypdf, renders page previews, tests an existing
 project and changes an input in each example.
 
 [MIT license](LICENSE)

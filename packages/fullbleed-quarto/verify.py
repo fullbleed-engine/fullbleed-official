@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Build, install and render the Quarto projects. Run with the test tools from CI."""
 
+from contextlib import contextmanager
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.metadata import version
 import json
 import os
@@ -10,6 +12,8 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import fullbleed
@@ -23,8 +27,44 @@ def sha(path):
 
 
 def quarto(folder, *args):
-    subprocess.run(["quarto", *args], check=True, cwd=folder, timeout=400,
+    subprocess.run(["quarto", *args], check=True, cwd=folder, timeout=480,
                    env={**os.environ, "QUARTO_PYTHON": sys.executable})
+
+
+@contextmanager
+def install_url(dest):
+    """Exercise Quarto's URL resolver with the exact archive in both README commands."""
+    guide = (bundle.ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    commands = ("quarto use template ", "quarto add ")
+    urls = []
+    for command in commands:
+        url, = [line.removeprefix(command) for line in guide if line.startswith(command)]
+        urls.append(url)
+    assert urls[0] == urls[1]
+    path = urlsplit(urls[0]).path
+    # Generic remote sources are saved as extension.zip even for a .tar.gz URL.
+    assert path.endswith("/fullbleed-quarto.zip")
+    data = (dest / "fullbleed-quarto.zip").read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != path:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}{path}"
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 def inspect(pdf, title, count):
@@ -40,11 +80,11 @@ def inspect(pdf, title, count):
     return text
 
 
-def project(dest, folder, analysis):
+def project(dest, folder, analysis, source):
     name = "fullbleed-quarto" + ("-python" if analysis else "")
     stem = "analysis" if analysis else "report"
     folder.mkdir()
-    quarto(folder, "use", "template", str(dest / (name + ".tar.gz")), "--no-prompt")
+    quarto(folder, "use", "template", source, "--no-prompt")
     with ZipFile(dest / (name + ".zip")) as archive:
         sources = dict(bundle.files(analysis))
         assert sorted(archive.namelist()) == sorted(sources)
@@ -103,9 +143,9 @@ def project(dest, folder, analysis):
     return {"pdf": original, "edited": sha(pdf), "pages": len(pages)}
 
 
-def existing_project(dest, folder):
+def existing_project(source, folder):
     folder.mkdir()
-    quarto(folder, "add", str(dest / "fullbleed-quarto.tar.gz"), "--no-prompt")
+    quarto(folder, "add", source, "--no-prompt")
     shutil.copyfile(bundle.ROOT / "_quarto.yml", folder / "_quarto.yml")
     (folder / "team").mkdir()
     (folder / "team/notes.qmd").write_text(
@@ -125,9 +165,11 @@ def main(dest):
     bundle.build(dest)
     with TemporaryDirectory(prefix="print proof ") as temp:
         work = Path(temp)
-        plain = project(dest, work / "field notes", False)
-        analysis = project(dest, work / "from data", True)
-        existing_project(dest, work / "existing")
+        with install_url(dest) as url:
+            plain = project(dest, work / "field notes", False, url)
+            existing_project(url, work / "existing")
+        archive = dest / "fullbleed-quarto-python.tar.gz"
+        analysis = project(dest, work / "from data", True, str(archive))
     result = {
         "quarto": subprocess.check_output(["quarto", "--version"], text=True).strip(),
         "fullbleed": version("fullbleed"), "python": sys.version.split()[0],
