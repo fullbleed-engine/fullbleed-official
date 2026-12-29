@@ -23,6 +23,10 @@ Actual Fullbleed output. Open either preview for its PDF, or [explore the design
 
 [Make a bilingual event programme](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.66/examples/hindi_programme) with searchable Hindi and English text, an inline SVG illustration and a bundled font.
 
+[Print a physics worksheet](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.67/examples/mathml) with
+stacked fractions, square roots and scripts. This example needs the
+[2.5.67 GitHub wheels](#install). The PyPI examples below still use 2.5.66.
+
 ## Generate an editable invoice in one command
 
 With [uv](https://docs.astral.sh/uv/) installed, try the Python CLI in a new
@@ -399,10 +403,10 @@ observed hot-median speedup over the ordinary path was 43.8x.
 
 New to Python or setting up on a fresh machine? Start with `docs/install-non-technical.md`.
 
-To install the same version from GitHub, use the wheel matching your platform.
+For MathML, install Fullbleed 2.5.67 from GitHub in a Python 3.10+ environment.
 
 ```sh
-python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.66 fullbleed==2.5.66
+python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.67 fullbleed==2.5.67
 ```
 
 A plain pip install selects the latest compatible version on PyPI.
@@ -414,7 +418,7 @@ python -m pip install fullbleed
 From a local wheel:
 
 ```bash
-python -m pip install C:\path\to\fullbleed-2.5.66-cp310-abi3-win_amd64.whl
+python -m pip install C:\path\to\fullbleed-2.5.67-cp310-abi3-win_amd64.whl
 ```
 
 From a source checkout with Rust installed, no Python build package is needed:

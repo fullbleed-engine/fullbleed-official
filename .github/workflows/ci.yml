@@ -1,7 +1,7 @@
 name: CI
 
 env:
-  FULLBLEED_CI_VERSION: "2.5.66"
+  FULLBLEED_CI_VERSION: "2.5.67"
   RUST_MIN_STACK: "4194304"
 
 on:
@@ -264,7 +264,7 @@ jobs:
         run: python -I tools/smoke_registry_examples.py
 
       - name: Verify reported grid, font, and invoice regressions
-        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_grid_column_spans.py tests/test_fullbleed_reported_font_and_table_regressions.py tests/test_fullbleed_reported_layout.py tests/test_fullbleed_devanagari.py -q -ra --basetemp target/reported-feedback --junitxml target/reported-feedback/results.xml
+        run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_grid_column_spans.py tests/test_fullbleed_reported_font_and_table_regressions.py tests/test_fullbleed_reported_layout.py tests/test_fullbleed_devanagari.py tests/test_fullbleed_mathml.py -q -ra --basetemp target/reported-feedback --junitxml target/reported-feedback/results.xml
 
       - name: Retain reported regression PDFs and previews
         if: always()
