@@ -1,3 +1,26 @@
+# Fullbleed Release Notes - 2.5.67
+
+## Print fractions, square roots and scripts from HTML
+
+[Open the pendulum worksheet](examples/mathml/pendulum.pdf) or
+[edit its equations and measurements](examples/mathml/README.md).
+
+- An inline MathML fraction prints with a bar and keeps its place in the
+  sentence. Display equations can contain nested fractions, square roots,
+  subscripts, superscripts and simple limits.
+- For supported KaTeX exports the engine typesets the MathML presentation
+  once, skipping the TeX annotation and duplicate HTML.
+- The PDF includes a linear reading such as `(3/4)^2` in `ActualText`.
+  A reader that uses only the glyphs can extract the two numbers
+  separately. Use `alttext` on `math` to supply a custom reading.
+
+The engine accepts a subset of presentation MathML. Convert raw TeX
+before rendering. Check the output for matrices, stretchy fences, accents
+or per-token styles. Unsupported structures follow ordinary HTML layout.
+
+See the [regression cases](tests/test_fullbleed_mathml.py) and
+[release checklist](docs/release/2.5.67-runbook.md).
+
 # Fullbleed Release Notes - 2.5.66
 
 ## Keep the button, the column width and the text

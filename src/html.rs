@@ -1,3 +1,5 @@
+mod mathml;
+
 use crate::assets::{
     AssetBundle, load_svg_xml_from_image_source, raster_image_intrinsic_dimensions,
     renderable_image_source,
@@ -3044,7 +3046,21 @@ fn node_to_flowables_in_scope(
 
             // Inline elements are transparent containers in our layout model,
             // except replaced/special inline elements that render atomically.
-            let transparent_inline = screen_reader_text.is_none()
+            let equation = if screen_reader_text.is_none() {
+                mathml::compile(
+                    node,
+                    &info,
+                    &style,
+                    resolver,
+                    ancestors,
+                    font_registry.as_ref(),
+                    report.as_deref_mut(),
+                )
+            } else {
+                None
+            };
+            let transparent_inline = equation.is_none()
+                    && screen_reader_text.is_none()
                     && matches!(style.display, DisplayMode::Inline)
                     && !matches!(info.tag.as_str(), "img" | "svg" | "br")
                     // Grid items are blockified even when their specified
@@ -3265,7 +3281,9 @@ fn node_to_flowables_in_scope(
                 return out;
             }
 
-            let mut flowables = if let Some(text) = screen_reader_text.as_ref() {
+            let mut flowables = if let Some(items) = equation {
+                items
+            } else if let Some(text) = screen_reader_text.as_ref() {
                 vec![LayoutItem::Block {
                     flowable: Box::new(
                         ScreenReaderTextFlowable::new(text.clone())
@@ -6851,6 +6869,7 @@ fn inline_children_only(
             tag.as_str(),
             "img"
                 | "svg"
+                | "math"
                 | "hr"
                 | "canvas"
                 | "video"
