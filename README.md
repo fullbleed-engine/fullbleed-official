@@ -4,23 +4,52 @@
 [![PyPI Downloads](https://img.shields.io/pypi/dm/fullbleed)](https://pypistats.org/packages/fullbleed)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**Turn HTML and CSS into PDFs with a local Rust engine.** Make one ticket or
-print a batch of invoices without starting a browser.
-[See an invoice and a report](#choose-your-starting-point).
+**Generate PDFs from HTML and CSS.** Fullbleed is a Rust engine for print layout.
+Render locally with bundled fonts, from a single ticket to a batch of invoices.
 
-[Python](#python) · [Node.js](#nodejs) · [Rust](#rust) · [Go](#go) · [Browser](#browser-javascript) · [PHP](#php-and-laravel) · [C#](#c-and-net) · [CLI](#print-from-a-terminal) · [Docs](https://docs.fullbleed.dev/)
+**[Edit this ticket](https://docs.fullbleed.dev/playground/#ticket)** · [Open the PDF](https://docs.fullbleed.dev/assets/playground/ticket.pdf) · [Make an invoice](https://docs.fullbleed.dev/invoice-generator/) · [More examples](#choose-your-starting-point) · [Docs](https://docs.fullbleed.dev/)
 
-<a href="examples/quickstart/workshop.pdf"><img src="examples/quickstart/workshop.png" alt="Workshop ticket for Paper &amp; Ink, Saturday at 10:30 in Studio 4, seat 08" width="336"></a>
+<a href="https://docs.fullbleed.dev/playground/#ticket"><img src="https://docs.fullbleed.dev/assets/playground/ticket.png" width="576" alt="Paper &amp; Ink letterpress workshop ticket with a red and blue flower and an orange seat stub. Saturday at 10:30 AM in Studio 4, seat 08."></a>
+
+Choose **Select seat 08**, type `09` and choose **Render PDF**.
+[Download the edited design as a Python or Node.js project](https://docs.fullbleed.dev/guides/playground-walkthrough/#edit-a-workshop-ticket).
+
+## Try an invoice in one command
+
+Pick one command and run it in a fresh folder. Each demo creates a PDF,
+a PNG preview and the files you need to change the design.
+
+**Python with [uv](https://docs.astral.sh/uv/)**
+
+```sh
+uvx fullbleed@2.5.66 demo
+```
+
+Open `fullbleed-demo/output/invoice.pdf`.
+[Edit the data and print again](examples/quickstart/#make-an-editable-invoice).
+
+**Node.js 22 or newer**
+
+```sh
+npx fullbleed@0.23.0 demo
+```
+
+Open `fullbleed-demo/invoice.pdf`.
+[Customize the HTML and CSS](examples/quickstart/#nodejs).
+
+[Python](#python) · [Node.js](#nodejs) · [Rust](#rust) · [Go](#go) · [Browser](#browser-javascript) · [Java and Kotlin](https://docs.fullbleed.dev/guides/java-pdf/) · [PHP](#php-and-laravel) · [C#](#c-and-net) · [CLI](#print-from-a-terminal)
 
 ## Your first PDF
 
-[Edit this ticket in your browser](https://docs.fullbleed.dev/playground/#code-v1-eNpNj8FOwzAQRH9llUqciGInbZXaUcQRxKEVOXCgHOzaTSwSr-UYIUD8O3YDiD1Zs7Pzxk9ZI9vH_cN9d7s_NIVsm4G2B-G0hysxOQ539qUpotaJAJSwikABXXhVBmGdnjrqpM6usxsneg2fMJsPzWBtLJTGcpiE741lQODraCWq92j50zg4oZSxPYOSuMBBolfa5wEdg50LMONoFKx0vTlVW360sMwZbWBAy-QQds5n7c2ZwwlH9AxWtK7oencBRtqvKnRVlxGZjvM3bfohZkgcVTIO9F-vTcwl8bep0YK62Kpt4i2on6ISQ8ApVokbJeZBx7Ds-RsuCWpA) and choose **Render PDF**.
-Change `Seat 08` in the HTML or the stripe color (`#e85c36`) in the CSS,
-then render again.
+For a minimal example, make this smaller ticket with a few lines of code.
+The CSS `@page` rule sets the paper size to 4 × 2 inches.
 
-[Open the PDF](examples/quickstart/workshop.pdf). The `@page` rule sets the paper
-size to 4 × 2 inches. Pick one language below and start in a new folder.
-Each run replaces `ticket.pdf` in the current folder.
+<a href="examples/quickstart/workshop.pdf"><img src="examples/quickstart/workshop.png" alt="Workshop ticket for Paper &amp; Ink, Saturday at 10:30 in Studio 4, seat 08" width="336"></a>
+
+[Open the PDF](examples/quickstart/workshop.pdf) or [edit the source in the playground](https://docs.fullbleed.dev/playground/#code-v1-eNpNj8FOwzAQRH9llUqciGInbZXaUcQRxKEVOXCgHOzaTSwSr-UYIUD8O3YDiD1Zs7Pzxk9ZI9vH_cN9d7s_NIVsm4G2B-G0hysxOQ539qUpotaJAJSwikABXXhVBmGdnjrqpM6usxsneg2fMJsPzWBtLJTGcpiE741lQODraCWq92j50zg4oZSxPYOSuMBBolfa5wEdg50LMONoFKx0vTlVW360sMwZbWBAy-QQds5n7c2ZwwlH9AxWtK7oencBRtqvKnRVlxGZjvM3bfohZkgcVTIO9F-vTcwl8bep0YK62Kpt4i2on6ISQ8ApVokbJeZBx7Ds-RsuCWpA).
+For shared source, review the code and choose **Render PDF**.
+To run it locally, pick a language below. Each run replaces `ticket.pdf`
+in the current folder.
 
 ### Python
 
@@ -105,6 +134,7 @@ h1 { margin: 5pt 0 10pt; font: bold 36pt serif; border-bottom: 1pt dashed }";
 | Browser JavaScript | `npm install fullbleed` | [Live editor](https://docs.fullbleed.dev/assets/browser-demo/) · [React](https://docs.fullbleed.dev/guides/react-pdf/) · [Vue](https://docs.fullbleed.dev/guides/vue-pdf/) |
 | Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
 | Rust | `cargo add fullbleed` | [Quickstart](https://docs.fullbleed.dev/getting-started/rust/) · [crates.io](https://crates.io/crates/fullbleed) |
+| Java and Kotlin | [Maven or Gradle](https://docs.fullbleed.dev/guides/java-pdf/#add-fullbleed-to-an-application) | [Invoice and Spring Boot](https://docs.fullbleed.dev/guides/java-pdf/) · [Java package](https://github.com/fullbleed-engine/fullbleed-java) |
 | PHP and Laravel | [Composer setup](#php-and-laravel) | [Repair ticket](https://docs.fullbleed.dev/guides/php-pdf/) · [PHP package](https://github.com/fullbleed-engine/fullbleed-php) |
 | C# and .NET | `dotnet add package FullBleed.DotNet` | [Quickstart](https://docs.fullbleed.dev/getting-started/dotnet/) · [NuGet](https://www.nuget.org/packages/FullBleed.DotNet) |
 
@@ -134,7 +164,7 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | Start from a complete project | [Editable invoices, orders and tickets](examples/quickstart/) · [Templates and assets](https://docs.fullbleed.dev/examples/) |
 | Set Hindi and English together | [Festival programme with a bundled font](examples/hindi_programme/) · [PDF](examples/hindi_programme/programme.pdf) |
 | Print fractions and square roots | [MathML worksheet and KaTeX guide](examples/mathml/) · [PDF](examples/mathml/pendulum.pdf) · Development branch |
-| Print a file | [HTML](#print-from-a-terminal) · [Markdown](https://docs.fullbleed.dev/guides/markdown-pdf/) · [CSV](https://docs.fullbleed.dev/guides/csv-to-pdf/) |
+| Print a file | [HTML](#print-from-a-terminal) · [Word (DOCX)](https://docs.fullbleed.dev/guides/docx-to-pdf/) · [Markdown](https://docs.fullbleed.dev/guides/markdown-pdf/) · [CSV](https://docs.fullbleed.dev/guides/csv-to-pdf/) |
 | Generate invoices from data | [JSON](https://docs.fullbleed.dev/guides/invoices/) · [Bulk CSV invoices](https://docs.fullbleed.dev/bulk-invoice-generator/) |
 | Return a PDF from an application | [FastAPI, Flask or Django](https://docs.fullbleed.dev/guides/web-frameworks/) · [Next.js](https://docs.fullbleed.dev/guides/nextjs-pdf/) · [ASP.NET](https://docs.fullbleed.dev/guides/aspnet-pdf/) |
 | Export a notebook | [Select cells and print in the browser](https://docs.fullbleed.dev/guides/jupyter-notebook-to-pdf/) · [Python and nbconvert](https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-notebook) |
