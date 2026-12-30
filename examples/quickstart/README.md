@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Printable projects
 
-[Make a workshop ticket in Python, Node.js or Rust](../../README.md#your-first-pdf)
+[Edit the illustrated workshop ticket](https://docs.fullbleed.dev/playground/#ticket) and [export your project](https://docs.fullbleed.dev/guides/playground-walkthrough/#edit-a-workshop-ticket).
+[Make a smaller ticket in Python, Node.js or Rust](../../README.md#your-first-pdf)
 or choose a project with more data and a stylesheet. The commands below use
 the published packages. Run each demo in a fresh directory.
 
-[Python](#python) · [Node.js](#nodejs) · [Go](../../README.md#go) · [Rust](#rust) · [PHP](../../README.md#php-and-laravel) · [C#](../../README.md#c-and-net)
+[Python](#python) · [Node.js](#nodejs) · [Go](../../README.md#go) · [Rust](#rust) · [Java and Kotlin](https://docs.fullbleed.dev/guides/java-pdf/) · [PHP](../../README.md#php-and-laravel) · [C#](../../README.md#c-and-net)
 
 ## Python
 
@@ -111,14 +112,25 @@ On 2.5.63 or earlier, give each worker its own engine.
 With Node.js 22 or newer, run this in a fresh folder.
 
 ```sh
-npx fullbleed@0.20.0 demo
+npx fullbleed@0.23.0 demo
 ```
 
-Open `fullbleed-demo/invoice.pdf`. The folder also contains a preview,
-HTML, CSS and a runnable script. For a Markdown file, use
-`npx fullbleed@0.20.0 markdown notes.md` to create `notes.pdf`.
+Open `fullbleed-demo/invoice.pdf` or `fullbleed-demo/page-1.png`. In
+`fullbleed-demo/invoice.mjs`, change the customer from `Maple & Finch`
+to `Rowan & Ash`. Edit `invoice.css` to change the colors. From the folder
+where you ran the demo, run the following commands to update both files.
 
-For a spreadsheet, `npx fullbleed@0.20.0 csv orders.csv` creates
+```sh
+cd fullbleed-demo
+npm install --ignore-scripts
+npm start
+```
+
+For a Word file, [open a DOCX and download the Node.js starter](https://docs.fullbleed.dev/guides/docx-to-pdf/).
+For a Markdown file, use
+`npx fullbleed@0.23.0 markdown notes.md` to create `notes.pdf`.
+
+For a spreadsheet, `npx fullbleed@0.23.0 csv orders.csv` creates
 `orders.pdf`. [Try an editable print room pick list](https://docs.fullbleed.dev/guides/csv-to-pdf/)
 or choose the columns and style the table with CSS.
 
