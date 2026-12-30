@@ -31,7 +31,7 @@ Open `fullbleed-demo/output/invoice.pdf`.
 **Node.js 22 or newer**
 
 ```sh
-npx fullbleed@0.23.0 demo
+npx fullbleed@0.24.0 demo
 ```
 
 Open `fullbleed-demo/invoice.pdf`.
@@ -77,7 +77,8 @@ Path("ticket.pdf").write_bytes(pdf)
 
 ### Node.js
 
-Use Node.js 22 or later.
+Use Node.js 22 or later. For rich text, [open a Tiptap draft in the browser](https://fullbleed-engine.github.io/fullbleed-node/tiptap/)
+or [print saved JSON in Node.js](https://docs.fullbleed.dev/guides/tiptap-pdf/).
 
 ```sh
 npm install fullbleed
