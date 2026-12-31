@@ -170,6 +170,7 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | Print a file | [HTML](#print-from-a-terminal) · [Word (DOCX)](https://docs.fullbleed.dev/guides/docx-to-pdf/) · [Markdown](https://docs.fullbleed.dev/guides/markdown-pdf/) · [CSV](https://docs.fullbleed.dev/guides/csv-to-pdf/) |
 | Generate invoices from data | [JSON](https://docs.fullbleed.dev/guides/invoices/) · [Bulk CSV invoices](https://docs.fullbleed.dev/bulk-invoice-generator/) |
 | Return a PDF from an application | [FastAPI, Flask or Django](https://docs.fullbleed.dev/guides/web-frameworks/) · [Next.js](https://docs.fullbleed.dev/guides/nextjs-pdf/) · [ASP.NET](https://docs.fullbleed.dev/guides/aspnet-pdf/) |
+| Stop a slow PDF job | [Python worker with a timeout, byte limits and separate images per request](examples/isolated_worker/) |
 | Export a notebook | [Select cells and print in the browser](https://docs.fullbleed.dev/guides/jupyter-notebook-to-pdf/) · [Python and nbconvert](https://github.com/fullbleed-engine/fullbleed-official/tree/master/packages/fullbleed-notebook) |
 | Print a report | [pandas](https://docs.fullbleed.dev/guides/pandas-to-pdf/) · [Page numbers and headers](https://docs.fullbleed.dev/guides/numbered-reports/) |
 | Add bookmarks to a PDF | [Open a four-page guide](https://raw.githubusercontent.com/fullbleed-engine/fullbleed-official/master/examples/bookmarks/proof-sheet.pdf) · [Rebuild it with Rust or Python from source](examples/bookmarks/) |

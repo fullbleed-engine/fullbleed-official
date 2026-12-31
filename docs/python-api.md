@@ -22,6 +22,26 @@ For external URLs and internal document navigation, see [PDF links](pdf-links.md
 That guide identifies the unreleased candidate and its measured reader limits;
 the published alpha's version number alone does not establish link support.
 
+## Run a PDF job with a timeout
+
+The source build includes [`fullbleed.isolated`](../python/fullbleed/isolated.py).
+For released wheels through 2.5.68, use the [standalone file and example](../examples/isolated_worker/).
+
+```python
+from fullbleed.isolated import Renderer
+
+renderer = Renderer(max_workers=2)
+pdf = renderer.render_pdf("<h1>Order 341</h1>", timeout=5)
+```
+
+Reuse a renderer to bound the number of active children per service process.
+Each call launches a new interpreter, uses `render_pdf_bundled_assets` and
+waits for the child to exit. If the worker times out, the call raises
+`RenderError` with `code == "TIMEOUT"`. A full renderer reports `BUSY`
+without queuing. The [print-shop example](../examples/isolated_worker/)
+covers image bytes, limits and the other error codes. Process isolation
+does not impose a memory quota or sanitize HTML.
+
 ## `fullbleed.ui` (component-first authoring)
 
 Start with [Build PDFs with Python components](component-authoring.md) for named

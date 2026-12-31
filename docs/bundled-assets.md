@@ -93,5 +93,7 @@ text, URLs or markup.
   destinations under application control. `trusted` is metadata.
 - Apply the policy on each PDF and preview call. It does not carry over to
   ordinary calls, compiled templates, batches or the CLI.
+- To set a deadline and stop a worker without losing the host process, try the
+  [Python print-shop example](../examples/isolated_worker/).
 - Escape text inserted into templates. For arbitrary input, separately
   limit document size, memory and run time and isolate the rendering process.
