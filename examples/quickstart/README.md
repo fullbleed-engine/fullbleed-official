@@ -112,7 +112,7 @@ On 2.5.63 or earlier, give each worker its own engine.
 With Node.js 22 or newer, run this in a fresh folder.
 
 ```sh
-npx fullbleed@0.24.0 demo
+npx fullbleed@0.25.0 demo
 ```
 
 Open `fullbleed-demo/invoice.pdf` or `fullbleed-demo/page-1.png`. In
@@ -129,9 +129,9 @@ npm start
 For Tiptap, [edit a draft, save the JSON and print it in Node.js](https://docs.fullbleed.dev/guides/tiptap-pdf/).
 For a Word file, [open a DOCX and download the Node.js starter](https://docs.fullbleed.dev/guides/docx-to-pdf/).
 For a Markdown file, use
-`npx fullbleed@0.24.0 markdown notes.md` to create `notes.pdf`.
+`npx fullbleed@0.25.0 markdown notes.md` to create `notes.pdf`.
 
-For a spreadsheet, `npx fullbleed@0.24.0 csv orders.csv` creates
+For a spreadsheet, `npx fullbleed@0.25.0 csv orders.csv` creates
 `orders.pdf`. [Try an editable print room pick list](https://docs.fullbleed.dev/guides/csv-to-pdf/)
 or choose the columns and style the table with CSS.
 
