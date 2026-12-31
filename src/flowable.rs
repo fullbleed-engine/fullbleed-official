@@ -1990,6 +1990,9 @@ impl Default for PageFootnoteAreaStyle {
 #[derive(Clone)]
 pub struct PageFootnoteEntry {
     pub body: Box<dyn Flowable>,
+    pub margin: EdgeSizes,
+    pub font_size: Pt,
+    pub root_font_size: Pt,
     pub display: FootnoteDisplay,
     pub policy: FootnotePolicy,
     pub area: PageFootnoteAreaStyle,
@@ -2004,67 +2007,94 @@ fn footnote_body_width(entry: &PageFootnoteEntry, avail_width: Pt) -> Pt {
         .min(avail_width.max(Pt::ZERO))
 }
 
-fn page_footnote_content_height(entries: &[PageFootnoteEntry], avail_width: Pt) -> Pt {
-    let mut height = Pt::ZERO;
-    let mut compact_line_width = Pt::ZERO;
-    let mut compact_line_height = Pt::ZERO;
-    let flush_compact = |height: &mut Pt, line_width: &mut Pt, line_height: &mut Pt| {
-        if *line_width > Pt::ZERO || *line_height > Pt::ZERO {
-            *height += *line_height;
-            *line_width = Pt::ZERO;
-            *line_height = Pt::ZERO;
-        }
-    };
-
-    for entry in entries {
-        let size = entry.body.wrap(avail_width, huge_pt());
-        match entry.display {
-            FootnoteDisplay::Block => {
-                flush_compact(
-                    &mut height,
-                    &mut compact_line_width,
-                    &mut compact_line_height,
-                );
-                height += size.height.max(Pt::ZERO);
-            }
-            FootnoteDisplay::Inline => {
-                compact_line_width += footnote_body_width(entry, avail_width);
-                compact_line_height = compact_line_height.max(size.height.max(Pt::ZERO));
-            }
-            FootnoteDisplay::Compact => {
-                let width = footnote_body_width(entry, avail_width);
-                if compact_line_width > Pt::ZERO && compact_line_width + width > avail_width {
-                    flush_compact(
-                        &mut height,
-                        &mut compact_line_width,
-                        &mut compact_line_height,
-                    );
-                }
-                compact_line_width += width;
-                compact_line_height = compact_line_height.max(size.height.max(Pt::ZERO));
-            }
+impl PageFootnoteAreaStyle {
+    fn separator_height(&self) -> Pt {
+        if self.border_top_visible {
+            self.border_top_width.max(Pt::ZERO)
+        } else {
+            Pt::ZERO
         }
     }
-    flush_compact(
-        &mut height,
-        &mut compact_line_width,
-        &mut compact_line_height,
-    );
-    height
+}
+
+// The frame, max-height partition and painter must agree on every row break.
+// All coordinates are relative to the top-left of the footnote area.
+struct FootnoteRows {
+    width: Pt,
+    x: Pt,
+    y: Pt,
+    row_height: Pt,
+}
+
+impl FootnoteRows {
+    fn new(area: &PageFootnoteAreaStyle, avail_width: Pt) -> Self {
+        Self {
+            width: avail_width.max(Pt::ZERO),
+            x: Pt::ZERO,
+            y: area.separator_height() + area.padding_top.max(Pt::ZERO),
+            row_height: Pt::ZERO,
+        }
+    }
+
+    fn height(&self) -> Pt {
+        self.y + self.row_height
+    }
+
+    fn next_row(&mut self) {
+        self.y = self.height();
+        self.x = Pt::ZERO;
+        self.row_height = Pt::ZERO;
+    }
+
+    fn place(&mut self, entry: &PageFootnoteEntry) -> Rect {
+        let (width, trailing) = match entry.display {
+            FootnoteDisplay::Block => {
+                self.next_row();
+                (self.width, Pt::ZERO)
+            }
+            FootnoteDisplay::Inline | FootnoteDisplay::Compact => {
+                // Fitting, wrapping, and drawing use the same outer box. Inline
+                // notes touch by default. The author can separate their boxes
+                // with horizontal margins, including em and percentage values.
+                let margin =
+                    entry
+                        .margin
+                        .resolve(self.width, entry.font_size, entry.root_font_size);
+                let left = margin.left.max(Pt::ZERO).min(self.width);
+                let right = margin.right.max(Pt::ZERO).min(self.width - left);
+                let width = footnote_body_width(entry, self.width - left - right);
+                if left + width + right > self.width - self.x {
+                    self.next_row();
+                }
+                self.x += left;
+                (width, right)
+            }
+        };
+        let height = entry.body.wrap(width, huge_pt()).height.max(Pt::ZERO);
+        let rect = Rect {
+            x: self.x,
+            y: self.y,
+            width,
+            height,
+        };
+        self.x += width + trailing;
+        self.row_height = self.row_height.max(height);
+        if matches!(entry.display, FootnoteDisplay::Block) {
+            self.next_row();
+        }
+        rect
+    }
 }
 
 pub fn page_footnote_natural_height(entries: &[PageFootnoteEntry], avail_width: Pt) -> Pt {
     let Some(first) = entries.first() else {
         return Pt::ZERO;
     };
-    let border = if first.area.border_top_visible {
-        first.area.border_top_width.max(Pt::ZERO)
-    } else {
-        Pt::ZERO
-    };
-    border
-        + first.area.padding_top.max(Pt::ZERO)
-        + page_footnote_content_height(entries, avail_width)
+    let mut rows = FootnoteRows::new(&first.area, avail_width);
+    for entry in entries {
+        rows.place(entry);
+    }
+    rows.height()
 }
 
 pub fn page_footnote_height(entries: &[PageFootnoteEntry], avail_width: Pt) -> Pt {
@@ -2089,32 +2119,28 @@ pub fn partition_page_footnotes_for_max_height(
     entries: &[PageFootnoteEntry],
     avail_width: Pt,
 ) -> (Vec<PageFootnoteEntry>, Vec<PageFootnoteEntry>) {
-    let Some(maximum) = entries.first().and_then(|entry| entry.area.max_height) else {
+    let Some(first) = entries.first() else {
+        return (Vec::new(), Vec::new());
+    };
+    let Some(maximum) = first.area.max_height else {
         return (entries.to_vec(), Vec::new());
     };
     let maximum = maximum.max(Pt::ZERO);
+    let mut rows = FootnoteRows::new(&first.area, avail_width);
     let mut retained = Vec::with_capacity(entries.len());
     let mut deferred = Vec::new();
-    let mut deferring = false;
 
     for entry in entries {
-        if !deferring {
-            let mut candidate = retained.clone();
-            candidate.push(entry.clone());
-            if page_footnote_natural_height(&candidate, avail_width) > maximum
-                && matches!(entry.policy, FootnotePolicy::Auto)
-            {
-                deferring = true;
+        if deferred.is_empty() {
+            rows.place(entry);
+            if rows.height() <= maximum || !matches!(entry.policy, FootnotePolicy::Auto) {
+                retained.push(entry.clone());
+                continue;
             }
         }
-
-        if deferring {
-            let mut continuation = entry.clone();
-            continuation.area.max_height = None;
-            deferred.push(continuation);
-        } else {
-            retained.push(entry.clone());
-        }
+        let mut continuation = entry.clone();
+        continuation.area.max_height = None;
+        deferred.push(continuation);
     }
 
     (retained, deferred)
@@ -2136,53 +2162,17 @@ pub fn draw_page_footnotes(
     }
     canvas.save_state();
     canvas.clip_rect(x, y, avail_width, height);
-    let border = if first.area.border_top_visible {
-        first.area.border_top_width.max(Pt::ZERO)
-    } else {
-        Pt::ZERO
-    };
+    let border = first.area.separator_height();
     if border > Pt::ZERO {
         canvas.set_fill_color(first.area.border_top_color);
         canvas.draw_rect(x, y, avail_width, border);
     }
-    let mut cursor_y = y + border + first.area.padding_top.max(Pt::ZERO);
-    let mut inline_x = x;
-    let mut inline_height = Pt::ZERO;
+    let mut rows = FootnoteRows::new(&first.area, avail_width);
     for entry in entries {
-        let size = entry.body.wrap(avail_width, huge_pt());
-        let width = footnote_body_width(entry, avail_width);
-        match entry.display {
-            FootnoteDisplay::Block => {
-                if inline_x > x || inline_height > Pt::ZERO {
-                    cursor_y += inline_height;
-                    inline_x = x;
-                    inline_height = Pt::ZERO;
-                }
-                entry
-                    .body
-                    .draw(canvas, x, cursor_y, avail_width, size.height.max(Pt::ZERO));
-                cursor_y += size.height.max(Pt::ZERO);
-            }
-            FootnoteDisplay::Inline => {
-                entry
-                    .body
-                    .draw(canvas, inline_x, cursor_y, width, size.height.max(Pt::ZERO));
-                inline_x += width;
-                inline_height = inline_height.max(size.height.max(Pt::ZERO));
-            }
-            FootnoteDisplay::Compact => {
-                if inline_x > x && inline_x - x + width > avail_width {
-                    cursor_y += inline_height;
-                    inline_x = x;
-                    inline_height = Pt::ZERO;
-                }
-                entry
-                    .body
-                    .draw(canvas, inline_x, cursor_y, width, size.height.max(Pt::ZERO));
-                inline_x += width;
-                inline_height = inline_height.max(size.height.max(Pt::ZERO));
-            }
-        }
+        let rect = rows.place(entry);
+        entry
+            .body
+            .draw(canvas, x + rect.x, y + rect.y, rect.width, rect.height);
     }
     canvas.restore_state();
 }
@@ -40442,6 +40432,26 @@ impl MetaFlowable {
         wrapped
     }
 
+    fn rewrap_continuation(&self, child: Box<dyn Flowable>) -> Self {
+        let mut wrapped = self.rewrap(child);
+        // A string-set assignment belongs to the element's first box. Replaying
+        // it would hide first-except headers and overwrite nested assignments.
+        if self
+            .metadata
+            .iter()
+            .any(|(key, _)| key.starts_with(META_NAMED_STRING_PREFIX))
+        {
+            wrapped.metadata = Arc::new(
+                self.metadata
+                    .iter()
+                    .filter(|(key, _)| !key.starts_with(META_NAMED_STRING_PREFIX))
+                    .cloned()
+                    .collect(),
+            );
+        }
+        wrapped
+    }
+
     fn records_authored_bounds(&self) -> bool {
         self.metadata
             .iter()
@@ -40591,7 +40601,10 @@ impl Flowable for MetaFlowable {
         avail_width: Pt,
     ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
         let (first, second) = self.child.split_before_page_footnotes(avail_width)?;
-        Some((Box::new(self.rewrap(first)), Box::new(self.rewrap(second))))
+        Some((
+            Box::new(self.rewrap(first)),
+            Box::new(self.rewrap_continuation(second)),
+        ))
     }
 
     fn has_out_of_flow_descendant(&self) -> bool {
@@ -40634,7 +40647,15 @@ impl Flowable for MetaFlowable {
         let retained = retained.map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>);
         let extracted = extracted
             .into_iter()
-            .map(|child| Box::new(self.rewrap(child)) as Box<dyn Flowable>)
+            .enumerate()
+            .map(|(index, child)| {
+                let fragment = if retained.is_none() && index == 0 {
+                    self.rewrap(child)
+                } else {
+                    self.rewrap_continuation(child)
+                };
+                Box::new(fragment) as Box<dyn Flowable>
+            })
             .collect();
         (retained, extracted)
     }
@@ -40702,12 +40723,17 @@ impl Flowable for MetaFlowable {
             .split_with_context(avail_width, avail_height, context)?;
         Some((
             Box::new(self.rewrap(first)) as Box<dyn Flowable>,
-            Box::new(self.rewrap(second)) as Box<dyn Flowable>,
+            Box::new(self.rewrap_continuation(second)) as Box<dyn Flowable>,
         ))
     }
 
     fn draw(&self, canvas: &mut Canvas, x: Pt, y: Pt, avail_width: Pt, avail_height: Pt) {
-        canvas.meta(META_DIAGNOSTIC_SCOPE_BEGIN_KEY, "flowable");
+        let scope = if self.child.out_of_flow() {
+            "out-of-flow"
+        } else {
+            "flowable"
+        };
+        canvas.meta(META_DIAGNOSTIC_SCOPE_BEGIN_KEY, scope);
         for (k, v) in self.metadata.iter() {
             canvas.meta(k.clone(), v.clone());
         }
@@ -40720,7 +40746,7 @@ impl Flowable for MetaFlowable {
             avail_height,
             self.child.wrap(avail_width, avail_height),
         );
-        canvas.meta(META_DIAGNOSTIC_SCOPE_END_KEY, "flowable");
+        canvas.meta(META_DIAGNOSTIC_SCOPE_END_KEY, scope);
     }
 
     fn draw_stretched(&self, canvas: &mut Canvas, x: Pt, y: Pt, avail_width: Pt, avail_height: Pt) {
@@ -40990,7 +41016,7 @@ impl Flowable for MetaFlowable {
             .split_grid_row_fragment(avail_width, avail_height)?;
         Some((
             Box::new(self.rewrap(first)),
-            Box::new(self.rewrap(second)),
+            Box::new(self.rewrap_continuation(second)),
             first_has_content,
         ))
     }
@@ -41001,7 +41027,10 @@ impl Flowable for MetaFlowable {
         avail_height: Pt,
     ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
         let (first, second) = self.child.split_grid_row_span(avail_width, avail_height)?;
-        Some((Box::new(self.rewrap(first)), Box::new(self.rewrap(second))))
+        Some((
+            Box::new(self.rewrap(first)),
+            Box::new(self.rewrap_continuation(second)),
+        ))
     }
 
     fn is_grid_placeholder(&self) -> bool {
@@ -43226,6 +43255,33 @@ mod grid_and_transform_regression_tests {
         assert_eq!(inset.top_right_y, Pt::from_f32(15.0));
         assert_eq!(inset.bottom_right_x, Pt::ZERO);
         assert_eq!(inset.bottom_left_y, Pt::ZERO);
+    }
+
+    #[test]
+    fn continuation_preserves_owner_metadata_without_reassigning_named_strings() {
+        let owner = ("fb.owner.source_id".to_string(), "section".to_string());
+        let title = (
+            format!("{META_NAMED_STRING_PREFIX}title"),
+            "First".to_string(),
+        );
+        let chapter = (
+            format!("{META_NAMED_STRING_PREFIX}chapter"),
+            "A".to_string(),
+        );
+        let line = || Box::new(Spacer::new_pt(Pt::from_f32(20.0))) as Box<dyn Flowable>;
+        let child = ContainerFlowable::new_pt(
+            vec![line(), line(), line()],
+            Pt::from_f32(10.0),
+            Pt::from_f32(10.0),
+        );
+        let metadata = vec![title, owner.clone(), chapter];
+        let wrapped = MetaFlowable::new(Box::new(child), metadata.clone());
+        let (first, second) = wrapped
+            .split(Pt::from_f32(180.0), Pt::from_f32(40.0))
+            .expect("split after the second line");
+        assert_eq!(first.diagnostic_metadata(), metadata);
+        assert_eq!(second.diagnostic_metadata(), vec![owner]);
+        assert_eq!(wrapped.diagnostic_metadata(), metadata);
     }
 
     #[test]

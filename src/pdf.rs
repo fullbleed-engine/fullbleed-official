@@ -4101,9 +4101,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         let mut next_override = 0usize;
         let mut emitted_paired_text = false;
         let mut resume_at = 0;
-        let page_text = page_index.is_some()
-            || matches!(commands.first(), Some(Command::Meta { key, .. })
-                if key == crate::canvas::META_PAGE_TEXT_LAYER_KEY);
+        let page_text = page_index.is_some() || crate::canvas::is_page_text_layer(commands);
         for (command_index, cmd) in commands.iter().enumerate() {
             if command_index < resume_at {
                 continue;
