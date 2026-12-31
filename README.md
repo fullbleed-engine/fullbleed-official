@@ -31,13 +31,13 @@ Open `fullbleed-demo/output/invoice.pdf`.
 **Node.js 22 or newer**
 
 ```sh
-npx fullbleed@0.24.0 demo
+npx fullbleed@0.25.0 demo
 ```
 
 Open `fullbleed-demo/invoice.pdf`.
 [Customize the HTML and CSS](examples/quickstart/#nodejs).
 
-[Python](#python) · [Node.js](#nodejs) · [Rust](#rust) · [Go](#go) · [Browser](#browser-javascript) · [Java and Kotlin](https://docs.fullbleed.dev/guides/java-pdf/) · [PHP](#php-and-laravel) · [C#](#c-and-net) · [CLI](#print-from-a-terminal)
+[Python](#python) · [Node.js](#nodejs) · [Rust](#rust) · [Go](#go) · [Browser](#browser-javascript) · [Java and Kotlin](https://docs.fullbleed.dev/guides/java-pdf/) · [Ruby](#ruby-and-rails) · [PHP](#php-and-laravel) · [C#](#c-and-net) · [CLI](#print-from-a-terminal)
 
 ## Your first PDF
 
@@ -136,6 +136,7 @@ h1 { margin: 5pt 0 10pt; font: bold 36pt serif; border-bottom: 1pt dashed }";
 | Go | `go get github.com/fullbleed-engine/fullbleed-go@v0.1.0` | [Quickstart](https://docs.fullbleed.dev/getting-started/go/) · [pkg.go.dev](https://pkg.go.dev/github.com/fullbleed-engine/fullbleed-go) |
 | Rust | `cargo add fullbleed` | [Quickstart](https://docs.fullbleed.dev/getting-started/rust/) · [crates.io](https://crates.io/crates/fullbleed) |
 | Java and Kotlin | [Maven or Gradle](https://docs.fullbleed.dev/guides/java-pdf/#add-fullbleed-to-an-application) | [Invoice and Spring Boot](https://docs.fullbleed.dev/guides/java-pdf/) · [Java package](https://github.com/fullbleed-engine/fullbleed-java) |
+| Ruby and Rails | [Gemfile setup](#ruby-and-rails) | [ERB and Action Mailer](https://docs.fullbleed.dev/guides/ruby-rails-pdf/) · [Ruby package](https://github.com/fullbleed-engine/fullbleed-ruby) |
 | PHP and Laravel | [Composer setup](#php-and-laravel) | [Repair ticket](https://docs.fullbleed.dev/guides/php-pdf/) · [PHP package](https://github.com/fullbleed-engine/fullbleed-php) |
 | C# and .NET | `dotnet add package FullBleed.DotNet` | [Quickstart](https://docs.fullbleed.dev/getting-started/dotnet/) · [NuGet](https://www.nuget.org/packages/FullBleed.DotNet) |
 
@@ -164,7 +165,8 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | --- | --- |
 | Start from a complete project | [Editable invoices, orders and tickets](examples/quickstart/) · [Templates and assets](https://docs.fullbleed.dev/examples/) |
 | Set Hindi and English together | [Festival programme with a bundled font](examples/hindi_programme/) · [PDF](examples/hindi_programme/programme.pdf) |
-| Print fractions and square roots | [MathML worksheet and KaTeX guide](examples/mathml/) · [PDF](examples/mathml/pendulum.pdf) · Development branch |
+| Print a long table with section headings and footnotes | [Five-page survey](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.68/shorebirds.pdf) · [Editable Python project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.68/fullbleed-2.5.68-shorebirds.zip) · [How it works](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.68/examples/shorebirds) |
+| Print fractions and square roots | [MathML and KaTeX guide](https://docs.fullbleed.dev/guides/mathml-pdf/) · [Worksheet PDF](examples/mathml/pendulum.pdf) |
 | Print a file | [HTML](#print-from-a-terminal) · [Word (DOCX)](https://docs.fullbleed.dev/guides/docx-to-pdf/) · [Markdown](https://docs.fullbleed.dev/guides/markdown-pdf/) · [CSV](https://docs.fullbleed.dev/guides/csv-to-pdf/) |
 | Generate invoices from data | [JSON](https://docs.fullbleed.dev/guides/invoices/) · [Bulk CSV invoices](https://docs.fullbleed.dev/bulk-invoice-generator/) |
 | Return a PDF from an application | [FastAPI, Flask or Django](https://docs.fullbleed.dev/guides/web-frameworks/) · [Next.js](https://docs.fullbleed.dev/guides/nextjs-pdf/) · [ASP.NET](https://docs.fullbleed.dev/guides/aspnet-pdf/) |
@@ -189,6 +191,11 @@ For JavaScript, start with [functions or JSX](https://docs.fullbleed.dev/guides/
 ### Python release channels
 
 Use the [stable Python install](#your-first-pdf) for HTML/CSS and `fullbleed.ui`.
+For the [shorebird survey](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.68/examples/shorebirds) and MathML,
+[install the 2.5.68 GitHub wheels](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.68).
+The survey tracks 120 readings across four pages and turns the last page
+sideways to compare the two sites.
+
 To try the experimental `fullbleed.components` API in a separate environment,
 run `python -m pip install --pre "fullbleed==2.6.0a14"`. The alpha adds named parts,
 page bands, styled and unstyled HTML export, and [PDF links](https://docs.fullbleed.dev/guides/pdf-links/).
@@ -244,6 +251,29 @@ lets you open your own HTML, CSS and assets and download a runnable project.
 In React, [edit a workshop ticket](https://fullbleed-engine.github.io/fullbleed-node/react/) or
 [print your own component](https://docs.fullbleed.dev/guides/react-pdf/#print-an-existing-react-component). Use `PdfDownloadButton` in the browser
 or `renderReactPdf` on Node.js with the same JSX and print CSS.
+
+### Ruby and Rails
+
+Add this line to your `Gemfile` with Ruby 3.2 or newer. It scopes the
+[Fullbleed gem source](https://fullbleed-engine.github.io/fullbleed-ruby/) to this package.
+
+```ruby
+gem "fullbleed-pdf", "0.1.0", source: "https://fullbleed-engine.github.io/fullbleed-ruby/"
+```
+
+Run `bundle install`. Save this as `print.rb` and run `bundle exec ruby print.rb`
+to write `walk.pdf` in the current directory.
+
+```ruby
+require "fullbleed-pdf"
+
+html = "<style>h1 { color: #356a69 }</style><h1>Winter sky walk</h1>"
+pdf = Fullbleed::PDF.render(html, max_pages: 1)
+File.binwrite("walk.pdf", pdf)
+```
+
+[Download an editable observatory pass](https://github.com/fullbleed-engine/fullbleed-ruby/releases/download/v0.1.0/observatory-pass.zip)
+or [serve a Rails download and attach it in Action Mailer](https://docs.fullbleed.dev/guides/ruby-rails-pdf/).
 
 ### PHP and Laravel
 
