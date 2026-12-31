@@ -1,6 +1,7 @@
 """Clipped auto-height content must remain visible across physical PDF pages."""
 
 from collections import Counter
+from contextlib import closing
 from io import BytesIO
 import re
 
@@ -112,6 +113,36 @@ def test_footnote_rows_fit_the_print_area_and_continue_in_order(display, limit, 
         assert positions == sorted(positions)
     # A PDF text extractor can read words drawn entirely outside the clip.
     _assert_glyphs_inside_pages(pdf)
+
+
+@pytest.mark.parametrize("display", ["inline", "compact"])
+@pytest.mark.parametrize("width, shared", [(210, True), (180, False)])
+def test_adjacent_default_markers_have_space_only_when_sharing_a_row(display, width, shared):
+    html = "<p>Cite<span>First article</span>Here<span>Other source</span></p>"
+    css = f"""
+        @page {{ size: {width}pt 170pt; margin: 10pt; }}
+        html {{ font-family: Helvetica; font-size: 12pt; line-height: 16pt; }}
+        * {{ margin: 0; }}
+        span {{ float: footnote; footnote-display: {display}; }}
+    """
+    pdf = fullbleed.PdfEngine().render_pdf(html, css)
+    with pdfium.PdfDocument(pdf) as doc:
+        assert len(doc) == 1
+        with closing(doc[0]) as page, closing(page.get_textpage()) as text:
+            def bounds(note):
+                with closing(text.search(note)) as search:
+                    start, count = search.get_next()
+                    return text.get_charbox(start), text.get_charbox(start + count - 1)
+
+            first, end = bounds("1. First article")
+            second, _ = bounds("2. Other source")
+            if shared:
+                assert second[1] == pytest.approx(first[1], abs=1)
+                assert second[0] - end[2] >= 5
+            else:
+                # Both texts fit at 160pt only if the half-em gap is omitted.
+                assert first[1] - second[1] == pytest.approx(16, abs=1)
+                assert second[0] == pytest.approx(first[0], abs=1)
 
 
 def test_wrapped_footnotes_move_the_call_line_and_keep_the_previous_line():

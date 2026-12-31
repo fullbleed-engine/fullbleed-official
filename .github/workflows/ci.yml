@@ -286,6 +286,13 @@ jobs:
       - name: Smoke-test installed wheel
         run: python tools/smoke_installed_package.py --expected-version "${{ env.FULLBLEED_CI_VERSION }}" --json
 
+      - name: Check page headings, overflow and footnote spacing
+        run: >-
+          python -I -m pytest --noconftest --import-mode=importlib
+          tests/test_fullbleed_named_string_pagination.py
+          tests/test_fullbleed_overflow_pagination.py
+          -q -ra --basetemp target/pagination
+
       - name: Inspect printed equations and extracted MathML from the installed wheel
         run: python -I -m pytest --noconftest --import-mode=importlib tests/test_fullbleed_mathml.py -q -ra --basetemp target/mathml
 

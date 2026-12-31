@@ -2088,6 +2088,7 @@ impl Default for PageFootnoteAreaStyle {
 #[derive(Clone)]
 pub struct PageFootnoteEntry {
     pub body: Box<dyn Flowable>,
+    pub inline_gap: Pt,
     pub display: FootnoteDisplay,
     pub policy: FootnotePolicy,
     pub area: PageFootnoteAreaStyle,
@@ -2151,8 +2152,12 @@ impl FootnoteRows {
                 // Break between compiled notes. A note wider than a whole row
                 // wraps its own contents at the width we pass to draw().
                 let width = footnote_body_width(entry, self.width);
-                if width > self.width - self.x {
-                    self.next_row();
+                if self.x > Pt::ZERO {
+                    if entry.inline_gap + width > self.width - self.x {
+                        self.next_row();
+                    } else {
+                        self.x += entry.inline_gap;
+                    }
                 }
                 width
             }
