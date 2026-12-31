@@ -1990,7 +1990,9 @@ impl Default for PageFootnoteAreaStyle {
 #[derive(Clone)]
 pub struct PageFootnoteEntry {
     pub body: Box<dyn Flowable>,
-    pub inline_gap: Pt,
+    pub margin: EdgeSizes,
+    pub font_size: Pt,
+    pub root_font_size: Pt,
     pub display: FootnoteDisplay,
     pub policy: FootnotePolicy,
     pub area: PageFootnoteAreaStyle,
@@ -2045,23 +2047,27 @@ impl FootnoteRows {
     }
 
     fn place(&mut self, entry: &PageFootnoteEntry) -> Rect {
-        let width = match entry.display {
+        let (width, trailing) = match entry.display {
             FootnoteDisplay::Block => {
                 self.next_row();
-                self.width
+                (self.width, Pt::ZERO)
             }
             FootnoteDisplay::Inline | FootnoteDisplay::Compact => {
-                // Break between compiled notes. A note wider than a whole row
-                // wraps its own contents at the width we pass to draw().
-                let width = footnote_body_width(entry, self.width);
-                if self.x > Pt::ZERO {
-                    if entry.inline_gap + width > self.width - self.x {
-                        self.next_row();
-                    } else {
-                        self.x += entry.inline_gap;
-                    }
+                // Fitting, wrapping, and drawing use the same outer box. Inline
+                // notes touch by default. The author can separate their boxes
+                // with horizontal margins, including em and percentage values.
+                let margin =
+                    entry
+                        .margin
+                        .resolve(self.width, entry.font_size, entry.root_font_size);
+                let left = margin.left.max(Pt::ZERO).min(self.width);
+                let right = margin.right.max(Pt::ZERO).min(self.width - left);
+                let width = footnote_body_width(entry, self.width - left - right);
+                if left + width + right > self.width - self.x {
+                    self.next_row();
                 }
-                width
+                self.x += left;
+                (width, right)
             }
         };
         let height = entry.body.wrap(width, huge_pt()).height.max(Pt::ZERO);
@@ -2071,7 +2077,7 @@ impl FootnoteRows {
             width,
             height,
         };
-        self.x += width;
+        self.x += width + trailing;
         self.row_height = self.row_height.max(height);
         if matches!(entry.display, FootnoteDisplay::Block) {
             self.next_row();

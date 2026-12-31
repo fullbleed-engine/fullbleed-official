@@ -147,7 +147,7 @@ th:first-child, td:first-child, .chapter th:nth-child(2), .chapter td:nth-child(
 .summary td:last-child { background: #fae0a4; }
 .summary .total td { background: #123d45; color: white; }
 .legend { margin-top: 13pt; }
-.legend span { float: footnote; }
+.legend span { float: footnote; margin-right: 0.5em; }
 .legend span { footnote-display: inline; footnote-policy: line; }
 """
 

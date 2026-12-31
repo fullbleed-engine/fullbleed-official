@@ -12,9 +12,9 @@
   at the opening of a page. A later heading leaves the entry value
   in place. Fixed decorations do not count as opening content.
 - Inline and compact footnotes use the same row measurements during
-  layout and drawing. Default markers leave half an em between notes on
-  the same line. Wrapped notes reserve height. A capped note area carries
-  the remaining rows forward in order.
+  layout and drawing. Set `margin-right` to separate notes on a line.
+  Wrapped notes reserve height. A capped note area carries the remaining
+  rows forward in order.
 - Separate CSS rules that set only `footnote-policy` or
   `footnote-display` survive the cascade.
 

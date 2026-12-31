@@ -116,14 +116,17 @@ def test_footnote_rows_fit_the_print_area_and_continue_in_order(display, limit, 
 
 
 @pytest.mark.parametrize("display", ["inline", "compact"])
-@pytest.mark.parametrize("width, shared", [(210, True), (180, False)])
-def test_adjacent_default_markers_have_space_only_when_sharing_a_row(display, width, shared):
+@pytest.mark.parametrize(
+    "width, margin, shared",
+    [(180, "0", True), (210, "0.5em", True), (180, "0.5em", False)],
+)
+def test_inline_note_margins_count_toward_wrapping(display, width, margin, shared):
     html = "<p>Cite<span>First article</span>Here<span>Other source</span></p>"
     css = f"""
         @page {{ size: {width}pt 170pt; margin: 10pt; }}
         html {{ font-family: Helvetica; font-size: 12pt; line-height: 16pt; }}
         * {{ margin: 0; }}
-        span {{ float: footnote; footnote-display: {display}; }}
+        span {{ float: footnote; footnote-display: {display}; margin-right: {margin}; }}
     """
     pdf = fullbleed.PdfEngine().render_pdf(html, css)
     with pdfium.PdfDocument(pdf) as doc:
@@ -138,9 +141,13 @@ def test_adjacent_default_markers_have_space_only_when_sharing_a_row(display, wi
             second, _ = bounds("2. Other source")
             if shared:
                 assert second[1] == pytest.approx(first[1], abs=1)
-                assert second[0] - end[2] >= 5
+                gap = second[0] - end[2]
+                if margin == "0":
+                    assert 0 <= gap < 2
+                else:
+                    assert 6 <= gap < 8
             else:
-                # Both texts fit at 160pt only if the half-em gap is omitted.
+                # Both texts fit at 160pt only if the half-em margin is omitted.
                 assert first[1] - second[1] == pytest.approx(16, abs=1)
                 assert second[0] == pytest.approx(first[0], abs=1)
 

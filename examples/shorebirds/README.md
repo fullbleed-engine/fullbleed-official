@@ -49,6 +49,8 @@ The recap uses `page: recap` with `@page recap { size: A4 landscape; }`.
 Three spans in the last paragraph use `float: footnote` and
 `footnote-display: inline` in separate CSS rules. The renderer packs
 consecutive notes onto a line and reserves another line when needed.
+Set `margin-right: 0.5em` on the note spans to separate the end of one
+note from the next number. The margin counts toward the width of the row.
 
 [![Landscape summary with counts for six scans, site highs and a peak column](summary.png)](shorebirds.pdf)
 
