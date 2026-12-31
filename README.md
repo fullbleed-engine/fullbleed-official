@@ -25,7 +25,12 @@ Actual Fullbleed output. Open either preview for its PDF, or [explore the design
 
 [Print a physics worksheet](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.67/examples/mathml) with
 stacked fractions, square roots and scripts. This example needs the
-[2.5.67 GitHub wheels](#install). The PyPI examples below still use 2.5.66.
+[GitHub wheels](#install) for 2.5.67 or newer.
+
+[Print a five-page survey](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.68/examples/shorebirds)
+from 120 observations. The continuation pages carry the current site name
+and a landscape spread compares both sites. Use the [2.5.68 wheels](#install)
+for this example. The PyPI examples below still use 2.5.66.
 
 ## Generate an editable invoice in one command
 
@@ -403,10 +408,10 @@ observed hot-median speedup over the ordinary path was 43.8x.
 
 New to Python or setting up on a fresh machine? Start with `docs/install-non-technical.md`.
 
-For MathML, install Fullbleed 2.5.67 from GitHub in a Python 3.10+ environment.
+For the survey and MathML examples, install Fullbleed 2.5.68 from GitHub with Python 3.10 or newer.
 
 ```sh
-python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.67 fullbleed==2.5.67
+python -m pip install --no-index --only-binary=:all: --find-links https://github.com/fullbleed-engine/fullbleed-official/releases/expanded_assets/v2.5.68 fullbleed==2.5.68
 ```
 
 A plain pip install selects the latest compatible version on PyPI.
@@ -418,7 +423,7 @@ python -m pip install fullbleed
 From a local wheel:
 
 ```bash
-python -m pip install C:\path\to\fullbleed-2.5.67-cp310-abi3-win_amd64.whl
+python -m pip install C:\path\to\fullbleed-2.5.68-cp310-abi3-win_amd64.whl
 ```
 
 From a source checkout with Rust installed, no Python build package is needed:

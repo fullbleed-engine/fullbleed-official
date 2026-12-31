@@ -1,3 +1,27 @@
+# Fullbleed Release Notes - 2.5.68
+
+## Keep chapter headings and footnotes on the right pages
+
+[Print the five-page survey](examples/shorebirds/README.md) or
+[open its PDF](examples/shorebirds/shorebirds.pdf).
+
+- A section that spans several pages assigns its CSS named string once.
+  A continuation can show the header selected with `first-except` and
+  keeps the most recent nested heading.
+- `string(name, start)` and `element(name, start)` pick up an assignment
+  at the opening of a page. A later heading leaves the entry value
+  in place. Fixed decorations do not count as opening content.
+- Inline and compact footnotes use the same row measurements during
+  layout and drawing. Default markers leave half an em between notes on
+  the same line. Wrapped notes reserve height. A capped note area carries
+  the remaining rows forward in order.
+- Separate CSS rules that set only `footnote-policy` or
+  `footnote-display` survive the cascade.
+
+See the [page heading tests](tests/test_fullbleed_named_string_pagination.py),
+[footnote tests](tests/test_fullbleed_overflow_pagination.py) and
+[release checks](docs/release/2.5.68-runbook.md).
+
 # Fullbleed Release Notes - 2.5.67
 
 ## Print fractions, square roots and scripts from HTML

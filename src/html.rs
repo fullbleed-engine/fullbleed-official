@@ -2755,6 +2755,13 @@ fn footnote_node_to_layout_item(
 
     let entry = PageFootnoteEntry {
         body: note_body,
+        // Default markers follow an independently shaped paragraph. Separate
+        // adjacent notes on a line, but leave authored markers in control.
+        inline_gap: if marker_pseudo.is_none() {
+            style.font_size * 0.5
+        } else {
+            Pt::ZERO
+        },
         display: style.footnote_display,
         policy: style.footnote_policy,
         area: compiled_page_footnote_area(resolver),

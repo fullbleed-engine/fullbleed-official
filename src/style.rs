@@ -34548,6 +34548,8 @@ impl StyleDelta {
             && self.running_name.is_none()
             && self.string_set.is_none()
             && self.float_mode.is_none()
+            && self.footnote_policy.is_none()
+            && self.footnote_display.is_none()
             && self.clear_mode.is_none()
             && self.z_index.is_none()
             && self.perspective.is_none()
@@ -44254,6 +44256,28 @@ mod tests {
         let right = resolver.compute_style(&element("div", None, &["right"]), &root, None, &[]);
         assert_eq!(right.float_mode, FloatMode::Right);
         assert_eq!(right.clear_mode, ClearMode::Both);
+    }
+
+    #[test]
+    fn standalone_footnote_rules_survive_the_cascade() {
+        let resolver = StyleResolver::new(
+            ".note { float: footnote; }
+             .note { footnote-display: inline; }
+             .note { footnote-policy: line; }
+             .stack { footnote-display: block !important; }
+             .stack { footnote-policy: block !important; }
+             .stack { footnote-display: compact; footnote-policy: auto; }",
+        );
+        let root = resolver.default_style();
+        let style = |classes: &[&str]| {
+            resolver.compute_style(&element("span", None, classes), &root, None, &[])
+        };
+        let inline = style(&["note"]);
+        assert_eq!(inline.footnote_display, FootnoteDisplay::Inline);
+        assert_eq!(inline.footnote_policy, FootnotePolicy::Line);
+        let stacked = style(&["note", "stack"]);
+        assert_eq!(stacked.footnote_display, FootnoteDisplay::Block);
+        assert_eq!(stacked.footnote_policy, FootnotePolicy::Block);
     }
 
     #[test]

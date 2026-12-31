@@ -1,6 +1,7 @@
 """Clipped auto-height content must remain visible across physical PDF pages."""
 
 from collections import Counter
+from contextlib import closing
 from io import BytesIO
 import re
 
@@ -72,6 +73,100 @@ def test_auto_height_clipping_honors_descendant_breaks_but_fixed_viewport_does_n
     assert "BEFORE" in texts[0] and "AFTER" in texts[-1]
     if pages == 2:
         assert "AFTER" not in texts[0] and "BEFORE" not in texts[1]
+    _assert_glyphs_inside_pages(pdf)
+
+
+@pytest.mark.parametrize("display", ["inline", "compact"])
+@pytest.mark.parametrize(
+    "limit, expected",
+    [
+        ("", [(1, 2, 3)]),
+        ("max-height: 20pt", [(1, 2), (3,)]),
+        ("max-height: 19pt", [(), (1, 2, 3)]),
+    ],
+)
+def test_footnote_rows_fit_the_print_area_and_continue_in_order(display, limit, expected):
+    notes = ("1. First article", "2. Other source", "3. Last reference")
+    html = (
+        "<p>Cite<span>First article</span>Here<span>Other source</span>"
+        "End<span>Last reference</span></p>"
+    )
+    # A 16pt row, the 1pt rule and 3pt of padding fit exactly at 20pt.
+    css = f"""
+        @page {{ size: 210pt 170pt; margin: 10pt;
+                 @footnote {{ border-top: 1pt solid; padding-top: 3pt; {limit} }} }}
+        html {{ font-family: Helvetica; font-size: 12pt; line-height: 16pt; }}
+        * {{ margin: 0; }}
+        span {{ float: footnote; }}
+        span {{ footnote-display: {display}; }}
+    """
+    engine = fullbleed.PdfEngine()
+    pdf = engine.render_pdf(html, css)
+    assert pdf == engine.render_pdf(html, css)
+    pages = PdfReader(BytesIO(pdf)).pages
+    assert len(pages) == len(expected)
+    for page, numbers in zip(pages, expected):
+        text = page.extract_text()
+        for number, note in enumerate(notes, start=1):
+            assert text.count(note) == int(number in numbers)
+        positions = [text.index(notes[i - 1]) for i in numbers]
+        assert positions == sorted(positions)
+    # A PDF text extractor can read words drawn entirely outside the clip.
+    _assert_glyphs_inside_pages(pdf)
+
+
+@pytest.mark.parametrize("display", ["inline", "compact"])
+@pytest.mark.parametrize("width, shared", [(210, True), (180, False)])
+def test_adjacent_default_markers_have_space_only_when_sharing_a_row(display, width, shared):
+    html = "<p>Cite<span>First article</span>Here<span>Other source</span></p>"
+    css = f"""
+        @page {{ size: {width}pt 170pt; margin: 10pt; }}
+        html {{ font-family: Helvetica; font-size: 12pt; line-height: 16pt; }}
+        * {{ margin: 0; }}
+        span {{ float: footnote; footnote-display: {display}; }}
+    """
+    pdf = fullbleed.PdfEngine().render_pdf(html, css)
+    with pdfium.PdfDocument(pdf) as doc:
+        assert len(doc) == 1
+        with closing(doc[0]) as page, closing(page.get_textpage()) as text:
+            def bounds(note):
+                with closing(text.search(note)) as search:
+                    start, count = search.get_next()
+                    return text.get_charbox(start), text.get_charbox(start + count - 1)
+
+            first, end = bounds("1. First article")
+            second, _ = bounds("2. Other source")
+            if shared:
+                assert second[1] == pytest.approx(first[1], abs=1)
+                assert second[0] - end[2] >= 5
+            else:
+                # Both texts fit at 160pt only if the half-em gap is omitted.
+                assert first[1] - second[1] == pytest.approx(16, abs=1)
+                assert second[0] == pytest.approx(first[0], abs=1)
+
+
+def test_wrapped_footnotes_move_the_call_line_and_keep_the_previous_line():
+    html = (
+        "<div class='lead'>Start</div><p>Keep<br>Here<span>First article</span>"
+        "More<span>Other source</span>Last<span>Last reference</span></p>"
+    )
+    css = """
+        @page { size: 210pt 170pt; margin: 10pt;
+                @footnote { border-top: 1pt solid; padding-top: 3pt; } }
+        html { font: 12pt/16pt Helvetica; }
+        * { margin: 0; }
+        .lead { height: 94pt; }
+        span { float: footnote; footnote-display: inline; }
+        span { footnote-policy: line; }
+    """
+    # The remaining 56pt could fit both lines with a single 20pt note area.
+    # With two note rows the call line needs a fresh page.
+    pdf = fullbleed.PdfEngine().render_pdf(html, css)
+    first, second = [page.extract_text() for page in PdfReader(BytesIO(pdf)).pages]
+    assert first.split() == ["Start", "Keep"]
+    assert "Keep" not in second
+    for text in ("Here", "More", "Last reference", "First article", "Other source"):
+        assert second.count(text) == 1
     _assert_glyphs_inside_pages(pdf)
 
 
