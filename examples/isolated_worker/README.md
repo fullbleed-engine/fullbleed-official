@@ -7,20 +7,18 @@ and sends just that job's HTML, CSS, artwork and font through a pipe.
 
 ## Run the print shop
 
-Use Python 3.10 or later in a virtual environment. In the downloaded
-project, run these commands from the directory containing `press.py` and
-`fullbleed_worker.py`.
+Download the [Python examples](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.69/fullbleed-2.5.69-finch-valley.zip) and extract them.
+In a Python 3.10+ virtual environment, run these commands beside `press.py`.
 
 ```sh
-python -m pip install fullbleed==2.5.66
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.69
 python press.py proof
 ```
 
-For a repository checkout, copy
-[`python/fullbleed/isolated.py`](../../python/fullbleed/isolated.py) beside
-`press.py` as `fullbleed_worker.py` before running the commands. If you have
-built and installed a wheel from this source tree, the script can use its
-`fullbleed.isolated` module directly. The 2.5.66 wheel needs the standalone file.
+The 2.5.69 wheel includes `fullbleed.isolated`. You can also run this
+checkout's `press.py` with that wheel. For PyPI 2.5.66, use the
+[standalone worker and FastAPI starter](https://docs.fullbleed.dev/guides/python-pdf-timeout/).
+Its application code imports `fullbleed_worker` from the extracted folder.
 
 Open `proof/press-341.pdf` and `proof/press-342.pdf`. Compare the artwork,
 ink names and pull lists. The shop pulls 130 sheets for the first job and 85
@@ -34,7 +32,7 @@ once. A third gets `BUSY` immediately and can retry later. Each request has
 five seconds of worker time.
 
 ```python
-from fullbleed_worker import Renderer, RenderError
+from fullbleed.isolated import Renderer, RenderError
 
 renderer = Renderer(max_workers=2, max_input_bytes=2_000_000, max_output_bytes=4_000_000)
 
@@ -47,7 +45,7 @@ def build_pdf(html, css, logo):
         raise
 ```
 
-For one-off jobs, `from fullbleed_worker import render_pdf` gives you the
+For one-off jobs, `from fullbleed.isolated import render_pdf` gives you the
 same method with four shared slots. The defaults are 8 MiB of input, 16 MiB
 of PDF output and ten seconds per worker. The input limit counts UTF-8 HTML
 and CSS, filenames and asset bytes. Send at most 128 uniquely named PNG,
