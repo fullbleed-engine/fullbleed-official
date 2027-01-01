@@ -1,3 +1,26 @@
+# Fullbleed Release Notes - 2.5.69
+
+## Keep long reports visible after a footnote
+
+A footnote could cause a report to end on page one, even when a text
+extractor found later rows. The page now reserves space for the notes
+it retains before filling the body. Lines with note calls can split
+across pages, and wrapped notes use the page width.
+
+[Open the three-page report](examples/mixed_pages/finch-valley.pdf) or
+[edit the monthly counts](examples/mixed_pages/README.md). The regression
+tests check [glyph positions on the printed pages](tests/test_fullbleed_footnote_pagination.py).
+
+## Give each PDF job its own process
+
+[`fullbleed.isolated`](examples/isolated_worker/README.md) accepts HTML,
+CSS and named assets. Set a deadline, cap concurrent workers and limit
+input and PDF bytes. Worker failures and timeouts release their slots.
+The module uses the Python standard library and the installed engine.
+Process isolation alone does not make arbitrary HTML safe.
+
+[Review the release checks](docs/release/2.5.69-runbook.md).
+
 # Fullbleed Release Notes - 2.5.68
 
 ## Keep chapter headings and footnotes on the right pages
