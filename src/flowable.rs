@@ -29684,14 +29684,25 @@ impl ContainerFlowable {
         (top, (bottom - top).max(Pt::ZERO))
     }
 
+    // Clones may share results while their layout inputs agree. Detach even
+    // when the shared cache is empty, since either sibling can populate it later.
+    fn invalidate_layout_cache(&mut self) {
+        if let Some(cache) = Arc::get_mut(&mut self.state.layout_cache) {
+            *cache.get_mut().unwrap() = ContainerCacheState::default();
+        } else {
+            self.state.layout_cache = Arc::default();
+        }
+    }
+
     pub fn with_margin(mut self, margin: EdgeSizes) -> Self {
+        self.invalidate_layout_cache();
         self.state.margin = margin;
         self
     }
 
     pub(crate) fn with_flow_gap(mut self, gap: Option<LengthSpec>) -> Self {
         if self.state.flow_gap.is_some() || gap.is_some() {
-            self.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
+            self.invalidate_layout_cache();
         }
         self.state.flow_gap = gap;
         self
@@ -29749,6 +29760,7 @@ impl ContainerFlowable {
     }
 
     pub fn with_border(mut self, border_width: EdgeSizes, border_color: Color) -> Self {
+        self.invalidate_layout_cache();
         self.state.border_width = border_width;
         self.state.border_colors = ResolvedEdgeColors::uniform(border_color);
         self
@@ -29828,21 +29840,25 @@ impl ContainerFlowable {
     }
 
     pub fn with_padding(mut self, padding: EdgeSizes) -> Self {
+        self.invalidate_layout_cache();
         self.state.padding = padding;
         self
     }
 
     pub fn with_width(mut self, width: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.width = width;
         self
     }
 
     pub fn with_max_width(mut self, max_width: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.max_width = max_width;
         self
     }
 
     pub fn with_min_width(mut self, min_width: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.min_width = min_width;
         self
     }
@@ -29860,26 +29876,31 @@ impl ContainerFlowable {
     }
 
     pub fn with_height(mut self, height: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.height = Self::block_height(height);
         self
     }
 
     pub fn with_min_height(mut self, min_height: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.min_height = Self::block_height(min_height);
         self
     }
 
     pub fn with_max_height(mut self, max_height: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.max_height = Self::block_height(max_height);
         self
     }
 
     pub fn with_aspect_ratio(mut self, aspect_ratio: Option<f32>) -> Self {
+        self.invalidate_layout_cache();
         self.state.aspect_ratio = aspect_ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0);
         self
     }
 
     pub fn with_box_sizing(mut self, box_sizing: BoxSizingMode) -> Self {
+        self.invalidate_layout_cache();
         self.state.box_sizing = box_sizing;
         self
     }
@@ -30042,6 +30063,7 @@ impl ContainerFlowable {
         } else {
             OverflowMode::Visible
         };
+        self.invalidate_layout_cache();
         self.state.overflow_x = mode;
         self.state.overflow_y = mode;
         self
@@ -30052,6 +30074,7 @@ impl ContainerFlowable {
         overflow_x: OverflowMode,
         overflow_y: OverflowMode,
     ) -> Self {
+        self.invalidate_layout_cache();
         self.state.overflow_x = overflow_x;
         self.state.overflow_y = overflow_y;
         self
@@ -30099,11 +30122,13 @@ impl ContainerFlowable {
                 }
             }
         }
+        self.invalidate_layout_cache();
         self.state.scrollbar_gutter = edges;
         self
     }
 
     pub(crate) fn with_line_clamp(mut self, lines: Option<usize>, line_height: Pt) -> Self {
+        self.invalidate_layout_cache();
         self.state.line_clamp = lines.filter(|lines| *lines > 0);
         self.state.line_clamp_line_height = line_height.max(Pt::ZERO);
         self
@@ -30153,6 +30178,7 @@ impl ContainerFlowable {
     }
 
     pub fn with_float_containment(mut self, contain_floats: bool) -> Self {
+        self.invalidate_layout_cache();
         self.state.contain_floats = contain_floats;
         self
     }
@@ -30201,6 +30227,7 @@ impl ContainerFlowable {
     }
 
     pub fn with_pagination(mut self, pagination: Pagination) -> Self {
+        self.invalidate_layout_cache();
         self.state.pagination = pagination;
         self
     }
@@ -41597,6 +41624,65 @@ mod margin_collapse_tests {
         assert_eq!(
             drawn_y.lock().unwrap().as_slice(),
             &[Pt::ZERO, Pt::from_f32(60.0) + epsilon * 2]
+        );
+    }
+
+    #[test]
+    fn changed_margins_do_not_reuse_a_sibling_cache() {
+        let width = Pt::from_f32(300.0);
+        let font = Pt::from_f32(12.0);
+        let original = ContainerFlowable::new_pt(vec![], font, font);
+        let changed = original.clone().with_margin(EdgeSizes {
+            top: LengthSpec::Absolute(font),
+            ..EdgeSizes::zero()
+        });
+        assert_eq!(
+            original.collapsible_block_margins(width),
+            Some((Pt::ZERO, Pt::ZERO))
+        );
+        assert_eq!(
+            changed.collapsible_block_margins(width),
+            Some((font, Pt::ZERO))
+        );
+        assert_eq!(
+            original.collapsible_block_margins(width),
+            Some((Pt::ZERO, Pt::ZERO))
+        );
+    }
+
+    #[test]
+    fn changed_pagination_does_not_reuse_a_warm_cache() {
+        use crate::{BreakBefore, Pagination};
+
+        let font = Pt::from_f32(12.0);
+        let original = ContainerFlowable::new_pt(vec![], font, font);
+        assert_eq!(original.pagination().break_before, BreakBefore::Auto);
+        let changed = original.clone().with_pagination(Pagination {
+            break_before: BreakBefore::Page,
+            ..Pagination::default()
+        });
+        assert_eq!(changed.pagination().break_before, BreakBefore::Page);
+        assert_eq!(original.pagination().break_before, BreakBefore::Auto);
+    }
+
+    #[test]
+    fn changing_padding_after_measuring_stops_child_margin_collapse() {
+        let width = Pt::from_f32(300.0);
+        let font = Pt::from_f32(12.0);
+        let edges = EdgeSizes {
+            top: LengthSpec::Absolute(font),
+            ..EdgeSizes::zero()
+        };
+        let child = ContainerFlowable::new_pt(vec![], font, font).with_margin(edges);
+        let parent = ContainerFlowable::new_pt(vec![Box::new(child)], font, font);
+        assert_eq!(
+            parent.collapsible_block_margins(width),
+            Some((font, Pt::ZERO))
+        );
+        let padded = parent.with_padding(edges);
+        assert_eq!(
+            padded.collapsible_block_margins(width),
+            Some((Pt::ZERO, Pt::ZERO))
         );
     }
 
