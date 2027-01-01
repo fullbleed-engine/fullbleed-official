@@ -1,3 +1,19 @@
+# Fullbleed Release Notes - 2.5.71
+
+## Render deeply nested templates
+
+Each extra layer of block wrappers could multiply the work needed to
+find adjoining margins and page breaks. An invoice with just two lines
+of text could take seconds to render. Fullbleed now reuses those
+calculations while the layout is unchanged. Changing a cloned container
+also clears its cached layout without affecting the original.
+
+Existing templates need no changes. Thanks to
+[@kaulith](https://github.com/kaulith) for the fix and regression test
+in [#329](https://github.com/fullbleed-engine/fullbleed-official/pull/329).
+
+[Review the release checks](docs/release/2.5.71-runbook.md).
+
 # Fullbleed Release Notes - 2.5.70
 
 ## Smaller PDFs with searchable bold text
