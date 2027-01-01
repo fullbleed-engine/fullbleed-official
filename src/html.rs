@@ -3402,6 +3402,30 @@ fn node_to_flowables_in_scope(
             } else {
                 None
             };
+            // Floats establish a block formatting context. Keep their outer
+            // box even for a span, and size ordinary auto-width floats to
+            // their contents before reserving space for the adjacent line.
+            // Replaced elements have their own intrinsic sizing rules.
+            let float_container = !parent_is_flex
+                && matches!(style.float_mode, FloatMode::Left | FloatMode::Right)
+                && matches!(style.position, PositionMode::Static)
+                && equation.is_none()
+                && !matches!(info.tag.as_str(), "img" | "svg" | "br")
+                && matches!(
+                    style.display,
+                    DisplayMode::Block
+                        | DisplayMode::FlowRoot
+                        | DisplayMode::InlineBlock
+                        | DisplayMode::Inline
+                );
+            if float_container {
+                if matches!(style.display, DisplayMode::Inline) {
+                    style.display = DisplayMode::Block;
+                }
+                if matches!(style.width, LengthSpec::Auto | LengthSpec::Initial) {
+                    style.width = LengthSpec::FitContent;
+                }
+            }
             let transparent_inline = equation.is_none()
                     && screen_reader_text.is_none()
                     && matches!(style.display, DisplayMode::Inline)
@@ -5157,7 +5181,7 @@ fn node_to_flowables_in_scope(
             } else if defer_visible_replaced_overflow {
                 flowables = wrap_relative(flowables, &style);
             } else if !parent_is_flex && !matches!(style.float_mode, FloatMode::None) {
-                flowables = wrap_float(flowables, &style);
+                flowables = wrap_float(flowables, &style, float_container);
             }
             if !parent_is_flex && !matches!(style.clear_mode, ClearMode::None) {
                 flowables = wrap_clear(flowables, &style);
@@ -13948,7 +13972,11 @@ fn wrap_relative(flowables: Vec<LayoutItem>, style: &ComputedStyle) -> Vec<Layou
     }]
 }
 
-fn wrap_float(flowables: Vec<LayoutItem>, style: &ComputedStyle) -> Vec<LayoutItem> {
+fn wrap_float(
+    flowables: Vec<LayoutItem>,
+    style: &ComputedStyle,
+    float_container: bool,
+) -> Vec<LayoutItem> {
     if flowables.is_empty() {
         return Vec::new();
     }
@@ -13969,8 +13997,14 @@ fn wrap_float(flowables: Vec<LayoutItem>, style: &ComputedStyle) -> Vec<LayoutIt
                 .with_self_visible(style.visibility.paints()),
         )
     };
+    let mut float = FloatFlowable::new(boxed, side);
+    if float_container {
+        // Resolve percentages against the same containing block when
+        // measuring and drawing, including for explicit percentage widths.
+        float = float.with_containing_block_width();
+    }
     vec![LayoutItem::Block {
-        flowable: Box::new(FloatFlowable::new(boxed, side)) as Box<dyn Flowable>,
+        flowable: Box::new(float) as Box<dyn Flowable>,
         flex_grow: style.flex_grow,
         flex_shrink: style.flex_shrink,
         width_spec: flex_item_basis(style),
