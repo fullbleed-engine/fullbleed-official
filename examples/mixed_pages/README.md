@@ -7,7 +7,22 @@ footnote, an inline SVG illustration and a chart of monthly crossings. The
 appendix prints all 36 sites and 432 readings in one wide table. The header
 repeats on the second sheet of the table.
 
-## Run the example
+## Run the stable example
+
+[Download the Python project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.69/fullbleed-2.5.69-finch-valley.zip) and extract the ZIP.
+In a Python 3.10+ virtual environment, run these commands beside `trails.py`.
+
+```sh
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.69
+python trails.py
+```
+
+In the [2.5.69 PDF](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.69/finch-valley.pdf), look for the printed
+page number after the appendix title. Page 2 starts at site A01 and page 3
+ends at F06. For a quick edit, change the first value in `season` from 41 to
+42. Run again and check that the annual total rises from 525,551 to 526,094.
+
+## Reproduce this checkout's clickable link
 
 Use a [wheel built from this checkout](../../CONTRIBUTING.md). Earlier builds
 including 2.5.68 can draw content below the first page when a footnote precedes

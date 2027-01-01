@@ -166,7 +166,7 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | Start from a complete project | [Editable invoices, orders and tickets](examples/quickstart/) · [Templates and assets](https://docs.fullbleed.dev/examples/) |
 | Set Hindi and English together | [Festival programme with a bundled font](examples/hindi_programme/) · [PDF](examples/hindi_programme/programme.pdf) |
 | Print a long table with section headings and footnotes | [Five-page survey](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.68/shorebirds.pdf) · [Editable Python project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.68/fullbleed-2.5.68-shorebirds.zip) · [How it works](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.68/examples/shorebirds) |
-| Switch from portrait to landscape | [Trail report PDF](examples/mixed_pages/finch-valley.pdf) · [Python and CSS using a source build](examples/mixed_pages/) |
+| Switch from portrait to landscape | [Three-page report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.69/finch-valley.pdf) · [Editable Python project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.69/fullbleed-2.5.69-finch-valley.zip) · [How it works](examples/mixed_pages/) |
 | Print fractions and square roots | [MathML and KaTeX guide](https://docs.fullbleed.dev/guides/mathml-pdf/) · [Worksheet PDF](examples/mathml/pendulum.pdf) |
 | Print a file | [HTML](#print-from-a-terminal) · [Word (DOCX)](https://docs.fullbleed.dev/guides/docx-to-pdf/) · [Markdown](https://docs.fullbleed.dev/guides/markdown-pdf/) · [CSV](https://docs.fullbleed.dev/guides/csv-to-pdf/) |
 | Generate invoices from data | [JSON](https://docs.fullbleed.dev/guides/invoices/) · [Bulk CSV invoices](https://docs.fullbleed.dev/bulk-invoice-generator/) |
@@ -192,11 +192,15 @@ For JavaScript, start with [functions or JSX](https://docs.fullbleed.dev/guides/
 
 ### Python release channels
 
-Use the [stable Python install](#your-first-pdf) for HTML/CSS and `fullbleed.ui`.
-For the [shorebird survey](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.68/examples/shorebirds) and MathML,
-[install the 2.5.68 GitHub wheels](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.68).
-The survey tracks 120 readings across four pages and turns the last page
-sideways to compare the two sites.
+The [PyPI quickstart](#your-first-pdf) uses 2.5.66 for HTML/CSS and `fullbleed.ui`.
+For [mixed page sizes](examples/mixed_pages/) and [render timeouts](examples/isolated_worker/),
+install [2.5.69](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.69) from the Fullbleed wheel index.
+It also includes the [shorebird survey](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.68/examples/shorebirds)
+fixes and MathML support.
+
+```sh
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.69
+```
 
 To try the experimental `fullbleed.components` API in a separate environment,
 run `python -m pip install --pre "fullbleed==2.6.0a14"`. The alpha adds named parts,
