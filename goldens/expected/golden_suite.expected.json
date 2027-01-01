@@ -1,14 +1,14 @@
 {
   "schema": "fullbleed.golden_suite.v1",
-  "generated_at_utc": "2026-12-28T16:55:38.126860+00:00",
+  "generated_at_utc": "2027-01-01T06:04:04.260917+00:00",
   "cases": {
     "acme_invoice": {
       "case_id": "acme_invoice",
       "report": "examples/acme_invoice/report.py",
       "pdf": {
         "path": "examples/acme_invoice/output/acme_sample_invoice.pdf",
-        "bytes": 97730,
-        "sha256": "59c7ee87405b978bf99760ba01d22d9bdf6b6a41c6debdfdd1fb4d743dac9c8f"
+        "bytes": 74040,
+        "sha256": "dc398ff337d8e0ebc91dfc01258f3953a2fe997fa6cb686e395fa6a3c6fc3980"
       },
       "png": {
         "count": 1,
@@ -24,7 +24,7 @@
       "validation": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "f6c39a626f05ede0c0e7d81774cb60d8e77449c0cd9bccd87706d7ab0575a23a"
+        "sha256": "ce52d198c259cef35843e8eb21909144e8073688f384a49cb971c44ac1f21912"
       },
       "css_layers": {
         "path": "examples/acme_invoice/output/acme_sample_invoice_css_layers.json",
@@ -36,8 +36,8 @@
       "report": "examples/bank_statement/report.py",
       "pdf": {
         "path": "examples/bank_statement/output/bank_statement.pdf",
-        "bytes": 38652,
-        "sha256": "17a48f7e9cc41a5a242bf027681d805acb8e1bb8fdc2cb36abdde9050c5ee396"
+        "bytes": 33380,
+        "sha256": "73314817921275f8efecad60cfea0aa853ac4f4b862b0cdeee6f714d9cbb3ce0"
       },
       "png": {
         "count": 2,
@@ -59,7 +59,7 @@
       "validation": {
         "path": "examples/bank_statement/output/bank_statement_component_mount_validation.json",
         "kind": "component_mount",
-        "sha256": "4c2029151061c472300bf8c98e3b58ab6948ba83ba71a7e9453f503ca0a39ddc"
+        "sha256": "bd5604f1d8242671933191136c7fcdf60d0fb7029f4d00082e53fe484a855153"
       },
       "css_layers": {
         "path": "examples/bank_statement/output/bank_statement_css_layers.json",
@@ -71,8 +71,8 @@
       "report": "examples/coastal_menu/report.py",
       "pdf": {
         "path": "examples/coastal_menu/output/coastal_menu.pdf",
-        "bytes": 48521,
-        "sha256": "be285dce0f9e7be55ef11abce2155b34312f02c87fba6320e2793a55f1c9d88f"
+        "bytes": 38665,
+        "sha256": "e29eb3ac918f1f284cf4c57c88bd951346fc9b05bbb8ef12fd34d12b082f8e72"
       },
       "png": {
         "count": 1,
@@ -88,7 +88,7 @@
       "validation": {
         "path": "examples/coastal_menu/output/coastal_menu_validation.json",
         "kind": "coastal_validation",
-        "sha256": "0c859f3e5e44d21d21a84ecac3bd9b60abacf949bc6ca07b5e2c14069edcc52a"
+        "sha256": "06190b06c8d98f2bc5f41148682620413baaf23f634fa8e90777113b1c2879fc"
       },
       "css_layers": null
     }

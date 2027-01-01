@@ -91,6 +91,29 @@ def test_unicode_with_transforms_and_profiles_retains_the_search_layer(profile, 
     assert b"/Subtype /Type3" not in pdf
 
 
+@pytest.mark.parametrize("text", ["Bees fly", "Café"])
+def test_bold_outlines_compress_without_losing_searchable_text(text):
+    pdf = bytes(_engine().render_pdf(f"<p>{text}</p>", CSS))
+    [page] = PdfReader(BytesIO(pdf)).pages
+    assert page.extract_text().strip() == text
+    resources = page["/Resources"]
+    if text.isascii():
+        [font] = [f.get_object() for f in resources["/Font"].values()
+                  if f.get_object()["/Subtype"] == "/Type3"]
+        glyphs = [ref.get_object() for ref in font["/CharProcs"].values()]
+        assert any(glyph.get_data() == b"0 0 d0\n" and "/Filter" not in glyph for glyph in glyphs)
+    else:
+        glyphs = [ref.get_object() for name, ref in resources["/XObject"].items()
+                  if name.startswith("/GlyphPaint")]
+
+    # Let an independent PDF reader decode the actual procedures. Spaces
+    # and other tiny programs stay below the content compression threshold.
+    programs = [(glyph, glyph.get_data()) for glyph in glyphs]
+    large = [glyph for glyph, data in programs if len(data) >= 128]
+    assert large and all(glyph.get("/Filter") == "/FlateDecode" for glyph in large)
+    assert all("/Filter" not in glyph for glyph, data in programs if len(data) < 128)
+
+
 def test_tagging_keeps_the_same_visible_text_and_searchable_heading(tmp_path):
     images = []
     for profile in ("none", "tagged", "pdfua1", "pdfua2"):
