@@ -1,3 +1,25 @@
+# Fullbleed Release Notes - 2.5.70
+
+## Smaller PDFs with searchable bold text
+
+Fullbleed now compresses the drawing commands it embeds for synthetic
+bold glyphs. The same content compression settings apply to pages,
+glyphs and reusable forms. Savings depend on the fonts and text.
+
+## Print delivery slips from one HTML file
+
+[Try the example](examples/route_sheet/README.md) or
+[open the PDF](examples/route_sheet/north-loop.pdf). A short label can
+float beside the stop name without covering it. Percentage widths use
+the same containing block during measurement and drawing.
+
+`em`, `i`, `cite`, `dfn`, `var` and `address` now request italic text by
+default. An `address` is also a block. Existing documents may reflow.
+To keep an address upright and inline, write
+`address { font-style: normal; display: inline }`.
+
+[Review the release checks](docs/release/2.5.70-runbook.md).
+
 # Fullbleed Release Notes - 2.5.69
 
 ## Keep long reports visible after a footnote

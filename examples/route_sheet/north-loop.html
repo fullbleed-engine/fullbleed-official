@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Row Nine Growers | Saturday deliveries</title>
+<style>
+  @page {
+    size: 432pt 288pt;
+    margin: 52pt 22pt 31pt;
+    background: #faf8ee;
+    font-family: Inter;
+    @bottom-left { content: "SATURDAY    /    NORTH LOOP"; font-size: 8pt; color: #456756; }
+    @bottom-right { content: "Stop " counter(page) " of " counter(pages); font-size: 9pt; }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 11pt/15pt Inter, sans-serif; color: #183e32; }
+
+  /* Top of the band is 14pt from the paper edge. It ends at 40pt. */
+  header {
+    position: fixed;
+    top: -38pt;
+    left: 0;
+    right: 0;
+    height: 26pt;
+    padding: 0 10pt;
+    background: #174d3d;
+    color: white;
+    font-size: 10pt;
+    line-height: 26pt;
+  }
+  header span { font-size: 9pt; color: #def1aa; }
+  section + section { break-before: page; }
+  .time {
+    float: right;
+    width: 62pt;
+    text-align: center;
+    padding: 4pt 9pt;
+    background: #efc16c;
+    color: #482800;
+    font-weight: bold;
+    line-height: 18pt;
+  }
+  h1 { font-size: 23pt; line-height: 28pt; margin-bottom: 2pt; }
+  .door { color: #486956; font-size: 10pt; }
+  table { width: 100%; border-collapse: collapse; margin: 11pt 0; }
+  th, td { text-align: left; padding: 4pt 7pt; border-bottom: 0.6pt solid #c9d9c7; }
+  th { background: #e0ecd8; font-size: 9pt; }
+  .qty { width: 72pt; text-align: right; }
+  .note { border-left: 3pt solid #bf5b31; padding-left: 8pt; }
+  @media screen {
+    body { max-width: 476pt; margin: 14pt auto; padding: 12pt; background: #faf8ee; }
+    header { position: static; }
+    section { margin-top: 22pt; }
+  }
+</style>
+</head>
+<body>
+<header><strong>ROW NINE GROWERS</strong><span> &nbsp; / &nbsp; DELIVERY RUN 07</span></header>
+
+<section>
+  <p class="time">08:15</p>
+  <h1>Orchard Hall</h1>
+  <p class="door">West gate · Deliver to the glasshouse</p>
+  <table>
+    <thead><tr><th>Seedlings</th><th class="qty">Trays</th></tr></thead>
+    <tbody>
+      <tr><td>Sweet basil</td><td class="qty">4</td></tr>
+      <tr><td>Flat-leaf parsley</td><td class="qty">2</td></tr>
+      <tr><td>Chives</td><td class="qty">1</td></tr>
+    </tbody>
+  </table>
+  <p class="note"><strong>7 trays</strong> · <em>Leave the basil on the shaded bench.</em></p>
+</section>
+
+<section>
+  <p class="time">09:30</p>
+  <h1>Hill Market</h1>
+  <p class="door">Loading bay 2 · Ask for the produce team</p>
+  <table>
+    <thead><tr><th>Seedlings</th><th class="qty">Trays</th></tr></thead>
+    <tbody>
+      <tr><td>Cherry tomatoes</td><td class="qty">6</td></tr>
+      <tr><td>Yellow peppers</td><td class="qty">4</td></tr>
+      <tr><td>Marigolds</td><td class="qty">2</td></tr>
+    </tbody>
+  </table>
+  <p class="note"><strong>12 trays</strong> · <em>Collect the empty crates on your way out.</em></p>
+</section>
+
+<section>
+  <p class="time">11:00</p>
+  <h1>West Mill</h1>
+  <p class="door">Garden entrance · Ring the bell at the potting shed</p>
+  <table>
+    <thead><tr><th>Seedlings</th><th class="qty">Trays</th></tr></thead>
+    <tbody>
+      <tr><td>Red oak lettuce</td><td class="qty">3</td></tr>
+      <tr><td>Dwarf kale</td><td class="qty">1</td></tr>
+      <tr><td>Rainbow chard</td><td class="qty">2</td></tr>
+    </tbody>
+  </table>
+  <p class="note"><strong>6 trays</strong> · <em>Keep the two chard trays together.</em></p>
+</section>
+</body>
+</html>

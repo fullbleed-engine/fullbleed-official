@@ -992,6 +992,31 @@ pub enum FontStyleMode {
     Oblique(i16),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FontStyleSpec {
+    Value(FontStyleMode),
+    Inherit,
+    Revert,
+    RevertLayer,
+    Var(String),
+}
+
+/// Values to restore when an author declaration reverts to the UA origin.
+#[derive(Clone, Copy)]
+struct UaStyle {
+    display: DisplayMode,
+    font_style: FontStyleMode,
+}
+
+impl UaStyle {
+    fn capture(style: &ComputedStyle) -> Self {
+        Self {
+            display: style.display,
+            font_style: style.font_style,
+        }
+    }
+}
+
 /// Whether a missing italic or oblique face may be synthesized.
 ///
 /// Rust callers can opt out independently of synthetic weight:
@@ -2051,8 +2076,7 @@ struct StyleDelta {
     font_synthesis_style: Option<FontSynthesisValue<FontSynthesisStyle>>,
     font_synthesis_small_caps: Option<FontSynthesisValue<bool>>,
     font_synthesis_position: Option<FontSynthesisValue<bool>>,
-    font_style: Option<FontStyleMode>,
-    font_style_var: Option<String>,
+    font_style: Option<FontStyleSpec>,
     text_transform: Option<TextTransformSpec>,
     transform: Option<TransformSpec>,
     transform_var: Option<String>,
@@ -2324,6 +2348,7 @@ fn style_delta_authors_font_weight(delta: &StyleDelta) -> bool {
 struct RevertLayerDelta {
     font_synthesis_weight: bool,
     font_synthesis_style: bool,
+    font_style: bool,
     font_synthesis_small_caps: bool,
     font_synthesis_position: bool,
     color: bool,
@@ -2412,6 +2437,7 @@ impl RevertLayerDelta {
     fn is_empty(&self) -> bool {
         !self.font_synthesis_weight
             && !self.font_synthesis_style
+            && !self.font_style
             && !self.font_synthesis_small_caps
             && !self.font_synthesis_position
             && !self.color
@@ -5433,8 +5459,12 @@ impl StyleResolver {
         parent_line_height: LineHeightSpec,
         root_font_size: Pt,
         element: Option<&ElementInfo>,
-        ua_display: DisplayMode,
+        ua: UaStyle,
     ) {
+        let style_base = delta
+            .revert_layer
+            .font_style
+            .then(|| (computed.font_style, computed.pending_font_style_var.clone()));
         let synthesis_base = (
             computed.font_synthesis_weight,
             computed.font_synthesis_style,
@@ -5462,10 +5492,14 @@ impl StyleResolver {
             root_font_size,
             element,
             self.viewport,
-            ua_display,
+            ua,
         );
         // An inline revert-layer exposes the surrounding stylesheet. Rule
         // callers subsequently restore the earlier named-layer snapshot.
+        if let Some((style, pending)) = style_base {
+            computed.font_style = style;
+            computed.pending_font_style_var = pending;
+        }
         if delta.revert_layer.font_synthesis_weight {
             computed.font_synthesis_weight = synthesis_base.0;
         }
@@ -6227,7 +6261,7 @@ impl StyleResolver {
         let parent_line_height = parent.line_height.clone();
         let root_font_size = parent.root_font_size;
 
-        let mut ua_display = DisplayMode::Inline;
+        let mut ua = UaStyle::capture(&computed);
         if element.is_root {
             for delta in &self.root_normal {
                 self.apply_style_delta(
@@ -6239,7 +6273,7 @@ impl StyleResolver {
                     parent_line_height.clone(),
                     root_font_size,
                     Some(element),
-                    ua_display,
+                    ua,
                 );
             }
         }
@@ -6285,11 +6319,11 @@ impl StyleResolver {
                 parent_line_height.clone(),
                 root_font_size,
                 Some(element),
-                ua_display,
+                ua,
             );
             apply_revert_layer_delta(&mut computed, &rule.delta.revert_layer, &normal_layer_base);
-            if rule.order < self.author_rule_order_start && rule.delta.display.is_some() {
-                ua_display = computed.display;
+            if rule.order < self.author_rule_order_start {
+                ua = UaStyle::capture(&computed);
             }
         }
 
@@ -6323,7 +6357,7 @@ impl StyleResolver {
             parent_line_height.clone(),
             root_font_size,
             Some(element),
-            ua_display,
+            ua,
         );
 
         if element.is_root {
@@ -6337,7 +6371,7 @@ impl StyleResolver {
                     parent_line_height.clone(),
                     root_font_size,
                     Some(element),
-                    ua_display,
+                    ua,
                 );
             }
         }
@@ -6364,7 +6398,7 @@ impl StyleResolver {
                 parent_line_height.clone(),
                 root_font_size,
                 Some(element),
-                ua_display,
+                ua,
             );
             apply_revert_layer_delta(
                 &mut computed,
@@ -6385,7 +6419,7 @@ impl StyleResolver {
             parent_line_height,
             root_font_size,
             Some(element),
-            ua_display,
+            ua,
         );
 
         resolve_pending_font_size_var(&mut computed, self.viewport);
@@ -7134,7 +7168,7 @@ impl StyleResolver {
         let mut current_normal_layer_rank = None;
         let mut normal_layer_base = computed.clone();
         let mut marker_content_overrides_marker = false;
-        let mut ua_display = DisplayMode::Inline;
+        let mut ua = UaStyle::capture(&computed);
         for rule in matches {
             let layer_rank = (
                 rule.order >= self.author_rule_order_start,
@@ -7162,11 +7196,11 @@ impl StyleResolver {
                 parent_line_height.clone(),
                 root_font_size,
                 Some(element),
-                ua_display,
+                ua,
             );
             apply_revert_layer_delta(&mut computed, &rule.delta.revert_layer, &normal_layer_base);
-            if rule.order < self.author_rule_order_start && rule.delta.display.is_some() {
-                ua_display = computed.display;
+            if rule.order < self.author_rule_order_start {
+                ua = UaStyle::capture(&computed);
             }
         }
         resolve_pending_font_size_var(&mut computed, self.viewport);
@@ -16737,7 +16771,7 @@ fn apply_delta(
     root_font_size: Pt,
     element: Option<&ElementInfo>,
     viewport: Size,
-    ua_display: DisplayMode,
+    ua: UaStyle,
 ) {
     if let Some(font_size) = &delta.font_size {
         computed.pending_font_size_var = None;
@@ -17050,11 +17084,19 @@ fn apply_delta(
     if let Some(value) = delta.font_synthesis_position {
         computed.font_synthesis_position = value.resolve(parent.font_synthesis_position, true);
     }
-    if let Some(style) = delta.font_style {
+    if let Some(spec) = &delta.font_style {
         computed.pending_font_style_var = None;
-        computed.font_style = style;
-    } else if let Some(var) = &delta.font_style_var {
-        computed.pending_font_style_var = Some(var.clone());
+        computed.font_style = match spec {
+            FontStyleSpec::Value(style) => *style,
+            FontStyleSpec::Inherit => parent.font_style,
+            FontStyleSpec::Revert => ua.font_style,
+            FontStyleSpec::RevertLayer => computed.font_style,
+            FontStyleSpec::Var(expr) => {
+                computed.pending_font_style_var = Some(expr.clone());
+                // An invalid value at computed-value time inherits.
+                parent.font_style
+            }
+        };
     }
     if let Some(transform) = delta.text_transform {
         computed.text_transform = match transform {
@@ -18008,7 +18050,7 @@ fn apply_delta(
             DisplaySpec::Value(value) => value,
             DisplaySpec::Inherit => parent.display,
             DisplaySpec::Initial => DisplayMode::Inline,
-            DisplaySpec::Revert => ua_display,
+            DisplaySpec::Revert => ua.display,
         };
     }
     if let Some(visibility) = delta.visibility {
@@ -18511,6 +18553,10 @@ fn apply_revert_layer_delta(
 ) {
     if delta.font_synthesis_weight {
         computed.font_synthesis_weight = layer_base.font_synthesis_weight;
+    }
+    if delta.font_style {
+        computed.font_style = layer_base.font_style;
+        computed.pending_font_style_var = layer_base.pending_font_style_var.clone();
     }
     if delta.font_synthesis_style {
         computed.font_synthesis_style = layer_base.font_synthesis_style;
@@ -33585,7 +33631,7 @@ fn is_font_stretch_keyword(raw: &str) -> bool {
     )
 }
 
-fn apply_font_shorthand_inherit(delta: &mut StyleDelta) {
+fn apply_font_shorthand_inherit(delta: &mut StyleDelta, keyword: &str) {
     delta.font_size = Some(FontSizeSpec::Inherit);
     delta.font_size_var = None;
     delta.font_size_adjust = Some(FontSizeAdjustSpec::Inherit);
@@ -33597,8 +33643,7 @@ fn apply_font_shorthand_inherit(delta: &mut StyleDelta) {
     delta.line_height_var = None;
     delta.font_weight = Some(FontWeightSpec::Inherit);
     delta.font_weight_var = None;
-    delta.font_style = None;
-    delta.font_style_var = None;
+    apply_font_style_from_raw(delta, keyword);
     delta.font_name = Some(FontSpec::Inherit);
     delta.font_name_var = None;
 }
@@ -33615,8 +33660,7 @@ fn apply_font_shorthand_initial(delta: &mut StyleDelta) {
     delta.line_height_var = None;
     delta.font_weight = Some(FontWeightSpec::Initial);
     delta.font_weight_var = None;
-    delta.font_style = Some(FontStyleMode::Normal);
-    delta.font_style_var = None;
+    set_delta_font_style(delta, FontStyleSpec::Value(FontStyleMode::Normal));
     delta.font_name = Some(FontSpec::Initial);
     delta.font_name_var = None;
 }
@@ -33776,8 +33820,7 @@ fn apply_font_shorthand_from_raw(delta: &mut StyleDelta, raw: &str) -> bool {
     let Some((style, weight, size, line_height, family)) = parse_font_shorthand_raw(trimmed) else {
         if trimmed.to_ascii_lowercase().contains("var(") {
             let expr = font_shorthand_var_expr(trimmed);
-            delta.font_style = None;
-            delta.font_style_var = Some(expr.clone());
+            set_delta_font_style(delta, FontStyleSpec::Var(expr.clone()));
             delta.font_weight = None;
             delta.font_weight_var = Some(expr.clone());
             delta.font_size = None;
@@ -33797,7 +33840,7 @@ fn apply_font_shorthand_from_raw(delta: &mut StyleDelta, raw: &str) -> bool {
             FontWeightSpec::Inherit,
             FontSpec::Inherit,
         ) => {
-            apply_font_shorthand_inherit(delta);
+            apply_font_shorthand_inherit(delta, trimmed);
             return true;
         }
         (
@@ -33812,8 +33855,7 @@ fn apply_font_shorthand_from_raw(delta: &mut StyleDelta, raw: &str) -> bool {
         _ => {}
     }
 
-    delta.font_style = Some(style);
-    delta.font_style_var = None;
+    set_delta_font_style(delta, FontStyleSpec::Value(style));
     delta.font_weight = Some(weight);
     delta.font_weight_var = None;
     delta.font_size = Some(size);
@@ -34166,38 +34208,29 @@ fn apply_font_synthesis_from_raw(delta: &mut StyleDelta, property: &str, raw: &s
     true
 }
 
+fn set_delta_font_style(delta: &mut StyleDelta, spec: FontStyleSpec) {
+    delta.revert_layer.font_style = matches!(spec, FontStyleSpec::RevertLayer);
+    delta.font_style = Some(spec);
+}
+
 fn apply_font_style_from_raw(delta: &mut StyleDelta, raw: &str) -> bool {
     let trimmed = raw.trim();
     let lowered = trimmed.to_ascii_lowercase();
-    match lowered.as_str() {
-        "inherit" | "unset" | "revert" | "revert-layer" => {
-            delta.font_style = None;
-            delta.font_style_var = None;
-            return true;
+    let spec = match lowered.as_str() {
+        "inherit" | "unset" => FontStyleSpec::Inherit,
+        "initial" => FontStyleSpec::Value(FontStyleMode::Normal),
+        "revert" => FontStyleSpec::Revert,
+        "revert-layer" => FontStyleSpec::RevertLayer,
+        _ if lowered.contains("var(") => FontStyleSpec::Var(trimmed.to_owned()),
+        _ => {
+            let Some(mode) = parse_font_style_str(&lowered) else {
+                return false;
+            };
+            FontStyleSpec::Value(mode)
         }
-        "initial" => {
-            delta.font_style = Some(FontStyleMode::Normal);
-            delta.font_style_var = None;
-            return true;
-        }
-        _ => {}
-    }
-    if let Some(mode) = parse_font_style_str(&lowered) {
-        delta.font_style = Some(mode);
-        delta.font_style_var = None;
-        return true;
-    }
-    if lowered.contains("var(") {
-        delta.font_style = None;
-        delta.font_style_var = Some(lowered);
-        return true;
-    }
-    if let Some(var) = var_name_from_string(&lowered) {
-        delta.font_style = None;
-        delta.font_style_var = Some(var);
-        return true;
-    }
-    false
+    };
+    set_delta_font_style(delta, spec);
+    true
 }
 
 fn apply_vertical_align_from_raw(delta: &mut StyleDelta, raw: &str) -> bool {
@@ -34355,7 +34388,6 @@ impl StyleDelta {
             && self.font_synthesis_small_caps.is_none()
             && self.font_synthesis_position.is_none()
             && self.font_style.is_none()
-            && self.font_style_var.is_none()
             && self.text_transform.is_none()
             && self.transform.is_none()
             && self.transform_var.is_none()
@@ -34649,6 +34681,8 @@ fn default_ua_css() -> &'static str {
     h6 { font-size: 0.67em; }
     h1, h2, h3, h4, h5, h6 { font-weight: bold; }
     strong, b { font-weight: bolder; }
+    address, cite, dfn, em, i, var { font-style: italic; }
+    address { display: block; }
     pre { white-space: pre; }
     code, kbd, samp, tt { white-space: pre; }
     span, a, em, strong, i, b, u, small, label, bdi, bdo { display: inline; }
@@ -38990,6 +39024,95 @@ mod tests {
         for tag in ["figure", "figcaption"] {
             let style = resolver.compute_style(&element(tag, None, &[]), &root, None, &[]);
             assert_eq!(style.display, DisplayMode::Block, "{tag}");
+        }
+    }
+
+    #[test]
+    fn html_italics_respect_author_and_inherited_styles() {
+        let resolver = StyleResolver::new("");
+        let root = resolver.default_style();
+        for tag in ["em", "i", "cite", "dfn", "var", "address"] {
+            let info = element(tag, None, &[]);
+            let style = resolver.compute_style(&info, &root, None, &[]);
+            let display = if tag == "address" {
+                DisplayMode::Block
+            } else {
+                DisplayMode::Inline
+            };
+            assert_eq!(style.display, display, "{tag}");
+            assert_eq!(style.font_style, FontStyleMode::Italic, "{tag}");
+        }
+
+        let em = element("em", None, &[]);
+        for css in [
+            "* { font-style: normal }",
+            "em { font-style: initial }",
+            "em { font-style: inherit }",
+            "em { font-style: unset }",
+            "em { font-style: var(--missing) }",
+            "em { font: inherit }",
+            "em { font: 14px Inter }",
+            "em { font-style: italic; font-style: var(--face, normal) }",
+        ] {
+            let style = StyleResolver::new(css).compute_style(&em, &root, None, &[]);
+            assert_eq!(style.font_style, FontStyleMode::Normal, "{css}");
+        }
+        let parent = resolver.compute_style(
+            &element("p", None, &[]),
+            &root,
+            Some("font-style: oblique 12deg"),
+            &[],
+        );
+        for reset in ["font-style: inherit", "font-style: unset", "font: inherit"] {
+            let style = resolver.compute_style(&em, &parent, Some(reset), &[]);
+            assert_eq!(style.font_style, parent.font_style, "{reset}");
+        }
+    }
+
+    #[test]
+    fn font_style_revert_restores_ua_or_previous_layer() {
+        let em = element("em", None, &[]);
+        for (css, inline, expected) in [
+            (
+                "em {font-style:normal} em {font-style:revert}",
+                None,
+                FontStyleMode::Italic,
+            ),
+            (
+                "em {font-style:normal}",
+                Some("font:revert"),
+                FontStyleMode::Italic,
+            ),
+            (
+                "em {font-style:normal!important}",
+                Some("font-style:revert!important"),
+                FontStyleMode::Italic,
+            ),
+            (
+                "@layer a {em {font-style:normal}} @layer b {em {font-style:italic} em {font-style:revert-layer}}",
+                None,
+                FontStyleMode::Normal,
+            ),
+            (
+                "@layer a {em {font-style:var(--face)}} @layer b {em {--face:normal; font:revert-layer}}",
+                None,
+                FontStyleMode::Normal,
+            ),
+            (
+                "em {font-style:var(--face,normal)}",
+                Some("font-style:revert-layer"),
+                FontStyleMode::Normal,
+            ),
+            (
+                "em {font-style:revert-layer; font-style:normal}",
+                None,
+                FontStyleMode::Normal,
+            ),
+        ] {
+            let resolver = StyleResolver::new(css);
+            let root = resolver.default_style();
+            let style = resolver.compute_style(&em, &root, inline, &[]);
+            assert_eq!(style.font_style, expected, "{css} {inline:?}");
         }
     }
 

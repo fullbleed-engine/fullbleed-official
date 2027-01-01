@@ -39,7 +39,7 @@ pub(crate) struct PdfOptions {
     pub document_timestamp: Option<PdfTimestamp>,
     pub pdf_vt_job: Option<crate::PdfVtJob>,
     pub color_space: ColorSpace,
-    // When true, page/form command streams are Flate-compressed.
+    // When true, page, form and glyph command streams are Flate-compressed.
     pub compress_content_streams: bool,
     // Keep tiny streams uncompressed to avoid compression overhead.
     pub compress_content_stream_min_bytes: usize,
@@ -5875,7 +5875,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             fmt(bbox[2]),
             fmt(bbox[3]),
         );
-        self.write_stream_object_bytes(object_id, &dictionary, program.as_bytes())?;
+        self.write_content_stream_object(object_id, &dictionary, program.as_bytes())?;
         self.form_resources.push((resource.clone(), object_id));
         self.glyph_form_map.insert(key, resource.clone());
         Ok(Some(resource))
@@ -5938,7 +5938,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             let glyph_name = format!("g{:04X}", glyph_id);
             if pending.remove(&glyph_id) {
                 let object_id = stream_start + char_procs.len();
-                self.write_stream_object_bytes(object_id, "", program.as_bytes())?;
+                self.write_content_stream_object(object_id, "", program.as_bytes())?;
                 char_procs.push(format!("/{} {} 0 R", glyph_name, object_id));
             }
             differences.push(code.to_string());
@@ -12744,7 +12744,25 @@ mod tests {
         let content = page_content_bytes(&bytes);
         assert!(!pdf.contains("/Subtype /Type3"));
         assert_eq!(count_token(&bytes, b"/Subtype /Form"), 1);
-        assert!(pdf.contains("31.238 w"));
+        let parsed = LoDocument::load_mem(&bytes).expect("parse PDF");
+        let form = parsed
+            .objects
+            .values()
+            .filter_map(|object| object.as_stream().ok())
+            .find(|stream| {
+                matches!(
+                    stream.dict.get(b"Subtype"),
+                    Ok(LoObject::Name(name)) if name.as_slice() == b"Form"
+                )
+            })
+            .expect("glyph paint form");
+        assert_eq!(
+            form.filters().expect("form filters"),
+            vec![b"FlateDecode".as_slice()]
+        );
+        let program = form.get_plain_content().expect("inflate glyph form");
+        let paint = std::str::from_utf8(&program).expect("glyph commands");
+        assert!(paint.contains("31.238 w"));
         // A reusable clip must leave room for the full miter limit even
         // when a PDF reader rasterizes a transformed instance of the Form.
         let pad = 4.0 * (31.238 / 2.0);
@@ -12756,7 +12774,7 @@ mod tests {
             fmt(bottom + pad)
         );
         assert!(pdf.contains(&clip), "missing glyph clip {clip}");
-        assert!(pdf.contains("B\n"));
+        assert!(paint.contains("B\n"));
         assert_eq!(count_token(&content, b" Tj"), 0);
         assert_eq!(count_token(&content, b"/GlyphPaint1 Do"), 3);
     }
