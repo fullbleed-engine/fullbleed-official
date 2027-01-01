@@ -2108,6 +2108,31 @@ pub fn page_footnote_height(entries: &[PageFootnoteEntry], avail_width: Pt) -> P
         .map_or(natural, |maximum| natural.min(maximum.max(Pt::ZERO)))
 }
 
+// The frame and the splitter need the same prefix. Find the first deferred
+// entry without cloning note bodies for each candidate line or block.
+fn retained_footnote_count(entries: &[PageFootnoteEntry], width: Pt) -> usize {
+    let Some(first) = entries.first() else {
+        return 0;
+    };
+    let Some(maximum) = first.area.max_height else {
+        return entries.len();
+    };
+    let maximum = maximum.max(Pt::ZERO);
+    let mut rows = FootnoteRows::new(&first.area, width);
+    for (index, entry) in entries.iter().enumerate() {
+        rows.place(entry);
+        if rows.height() > maximum && matches!(entry.policy, FootnotePolicy::Auto) {
+            return index;
+        }
+    }
+    entries.len()
+}
+
+fn reserved_footnote_height(entries: &[PageFootnoteEntry], width: Pt) -> Pt {
+    let count = retained_footnote_count(entries, width);
+    page_footnote_height(&entries[..count], width)
+}
+
 /// Partition auto-policy footnotes at the page-area max-height boundary.
 ///
 /// The retained prefix can be painted on the body page. Once the next entry
@@ -2119,31 +2144,12 @@ pub fn partition_page_footnotes_for_max_height(
     entries: &[PageFootnoteEntry],
     avail_width: Pt,
 ) -> (Vec<PageFootnoteEntry>, Vec<PageFootnoteEntry>) {
-    let Some(first) = entries.first() else {
-        return (Vec::new(), Vec::new());
-    };
-    let Some(maximum) = first.area.max_height else {
-        return (entries.to_vec(), Vec::new());
-    };
-    let maximum = maximum.max(Pt::ZERO);
-    let mut rows = FootnoteRows::new(&first.area, avail_width);
-    let mut retained = Vec::with_capacity(entries.len());
-    let mut deferred = Vec::new();
-
-    for entry in entries {
-        if deferred.is_empty() {
-            rows.place(entry);
-            if rows.height() <= maximum || !matches!(entry.policy, FootnotePolicy::Auto) {
-                retained.push(entry.clone());
-                continue;
-            }
-        }
-        let mut continuation = entry.clone();
-        continuation.area.max_height = None;
-        deferred.push(continuation);
+    let (retained, deferred) = entries.split_at(retained_footnote_count(entries, avail_width));
+    let mut deferred = deferred.to_vec();
+    for entry in &mut deferred {
+        entry.area.max_height = None;
     }
-
-    (retained, deferred)
+    (retained.to_vec(), deferred)
 }
 
 pub fn draw_page_footnotes(
@@ -2182,6 +2188,9 @@ pub fn draw_page_footnotes(
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SplitContext {
     at_fragment_start: bool,
+    // Present only for a subtree with note calls. Ordinary inline splits
+    // can skip inspecting the contents of every line.
+    footnote_width: Option<Pt>,
     fragment_height: Option<Pt>,
 }
 
@@ -2189,6 +2198,7 @@ impl SplitContext {
     pub const fn at_fragment_start() -> Self {
         Self {
             at_fragment_start: true,
+            footnote_width: None,
             fragment_height: None,
         }
     }
@@ -2197,7 +2207,8 @@ impl SplitContext {
         self.at_fragment_start
     }
 
-    pub(crate) fn with_fragment_height(mut self, height: Pt) -> Self {
+    pub(crate) fn with_frame(mut self, width: Pt, height: Pt, has_footnotes: bool) -> Self {
+        self.footnote_width = has_footnotes.then_some(width);
         self.fragment_height = Some(height);
         self
     }
@@ -19513,6 +19524,8 @@ struct InlineItemLayout {
 
 #[derive(Clone)]
 struct InlineLineLayout {
+    // Source boundary after this line, including a consumed hard break.
+    source_end: usize,
     line_height: Pt,
     alignment_height: Pt,
     baseline: Option<Pt>,
@@ -19528,6 +19541,13 @@ struct InlineLayoutCache {
     max_width: Pt,
     total_height: Pt,
     lines: Vec<InlineLineLayout>,
+    bidi_context: Option<Arc<InlineBidiContext>>,
+}
+
+#[derive(Clone)]
+struct InlineBidiContext {
+    levels: Vec<unicode_bidi::Level>,
+    child_starts: Vec<usize>,
 }
 
 #[derive(Clone)]
@@ -19745,6 +19765,35 @@ pub struct InlineBlockLayoutFlowable {
 }
 
 impl InlineBlockLayoutFlowable {
+    fn split_inline_children(
+        &self,
+        split_index: usize,
+        layout: &InlineLayoutCache,
+    ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
+        if split_index == 0 || split_index >= self.children.len() {
+            return None;
+        }
+        let mut first = self.clone();
+        first.children = self.children[..split_index].to_vec();
+        first.layout_cache = Arc::new(Mutex::new(None));
+        let mut second = self.clone();
+        second.children = self.children[split_index..].to_vec();
+        second.layout_cache = Arc::new(Mutex::new(None));
+        // Each fragment is part of a multiline context even if it ends up
+        // containing just one line on this page.
+        first.forced_line_height = None;
+        second.forced_line_height = None;
+        if let Some(context) = &layout.bidi_context {
+            // Resolve direction over the source paragraph, not independently
+            // over each page. A continuation can begin inside an override or
+            // with neutrals whose strong directional context is on page one.
+            let offset = context.child_starts[split_index];
+            first.bidi_levels = Some(Arc::from(&context.levels[..offset]));
+            second.bidi_levels = Some(Arc::from(&context.levels[offset..]));
+        }
+        Some((Box::new(first), Box::new(second)))
+    }
+
     pub fn new_pt(
         children: Vec<(Box<dyn Flowable>, VerticalAlign)>,
         gap: Pt,
@@ -20216,6 +20265,7 @@ impl InlineBlockLayoutFlowable {
             }
             let items = std::mem::take(line_items);
             lines.push(InlineLineLayout {
+                source_end: items.last().map_or(0, |item| item.idx + 1),
                 line_height,
                 alignment_height,
                 baseline: line_baseline,
@@ -20244,6 +20294,7 @@ impl InlineBlockLayoutFlowable {
                     }
                     total_height = total_height + empty_height;
                     lines.push(InlineLineLayout {
+                        source_end: idx + 1,
                         line_height: empty_height,
                         alignment_height: empty_height,
                         baseline: None,
@@ -20265,6 +20316,7 @@ impl InlineBlockLayoutFlowable {
                 }
                 if let Some(line) = lines.last_mut() {
                     line.reading_break_after = true;
+                    line.source_end = idx + 1;
                 }
                 line_width = Pt::ZERO;
                 raw_line_width = Pt::ZERO;
@@ -20412,6 +20464,12 @@ impl InlineBlockLayoutFlowable {
             max_width,
             total_height,
             lines,
+            bidi_context: bidi.map(|info| {
+                Arc::new(InlineBidiContext {
+                    levels: info.levels,
+                    child_starts: bidi_ranges.iter().map(|range| range.start).collect(),
+                })
+            }),
         }
     }
 
@@ -20546,14 +20604,7 @@ impl Flowable for InlineBlockLayoutFlowable {
         if !matches!(policy, FootnotePolicy::Line) {
             return None;
         }
-
-        let mut first = self.clone();
-        first.children = self.children[..split_index].to_vec();
-        first.layout_cache = Arc::new(Mutex::new(None));
-        let mut second = self.clone();
-        second.children = self.children[split_index..].to_vec();
-        second.layout_cache = Arc::new(Mutex::new(None));
-        Some((Box::new(first), Box::new(second)))
+        self.split_inline_children(split_index, &layout)
     }
 
     fn has_out_of_flow_descendant(&self) -> bool {
@@ -20691,10 +20742,66 @@ impl Flowable for InlineBlockLayoutFlowable {
 
     fn split(
         &self,
-        _avail_width: Pt,
-        _avail_height: Pt,
+        avail_width: Pt,
+        avail_height: Pt,
     ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
-        None
+        self.split_with_context(
+            avail_width,
+            avail_height,
+            SplitContext {
+                footnote_width: Some(avail_width),
+                ..SplitContext::default()
+            },
+        )
+    }
+
+    fn split_with_context(
+        &self,
+        avail_width: Pt,
+        avail_height: Pt,
+        context: SplitContext,
+    ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
+        let layout = self.cached_layout(avail_width);
+        // Break only between complete lines in the inline formatting context.
+        let mut height = Pt::ZERO;
+        let mut fitting = 0;
+        let mut notes = Vec::new();
+        let mut reserved = Pt::ZERO;
+        for line in &layout.lines {
+            let next = height + line.line_height;
+            if next + reserved > avail_height {
+                break;
+            }
+            // A line and its note calls must fit together. Later lines can
+            // introduce more notes, but cannot consume space on this page.
+            if let Some(width) = context.footnote_width {
+                let previous = notes.len();
+                for item in &line.items {
+                    notes.extend(self.children[item.idx].0.page_footnotes());
+                }
+                if notes.len() != previous {
+                    reserved = reserved_footnote_height(&notes, width);
+                    if next + reserved > avail_height {
+                        break;
+                    }
+                }
+            }
+            height = next;
+            fitting += 1;
+        }
+        if fitting == layout.lines.len() {
+            return None;
+        }
+        let orphans = self.pagination.resolved_orphans();
+        let widows = self.pagination.resolved_widows();
+        let split_at = fitting.min(layout.lines.len().saturating_sub(widows));
+        if split_at < orphans || split_at == 0 || split_at >= layout.lines.len() {
+            return None;
+        }
+        // Empty lines have no painted item. Split at the consumed source
+        // boundary so their hard breaks cannot migrate into the first page.
+        let split_index = layout.lines[split_at - 1].source_end;
+        self.split_inline_children(split_index, &layout)
     }
 
     fn draw(&self, canvas: &mut Canvas, x: Pt, y: Pt, avail_width: Pt, avail_height: Pt) {
@@ -36508,6 +36615,8 @@ impl Flowable for ContainerFlowable {
         let mut fragment_break_before = BreakBefore::Auto;
         let mut continuation_starts_at_sibling_boundary = false;
         let mut placed_paint_only_edge_overhang = false;
+        // Notes are drawn across the page area even for a narrow or padded child.
+        let note_width = context.footnote_width.unwrap_or(avail_width);
         let mut placed_footnotes: Vec<PageFootnoteEntry> = Vec::new();
         let (collapsed_parent_top, _) =
             self.collapsed_parent_child_margins(content_width, border, padding);
@@ -36584,11 +36693,11 @@ impl Flowable for ContainerFlowable {
             let size = child.wrap(content_width, child_available_height);
             let occupied_height = (size.height - collapsed_top).max(Pt::ZERO);
             let child_footnotes = child.page_footnotes();
-            let existing_footnote_height = page_footnote_height(&placed_footnotes, content_width);
+            let existing_footnote_height = reserved_footnote_height(&placed_footnotes, note_width);
             let mut candidate_footnotes = placed_footnotes.clone();
             candidate_footnotes.extend(child_footnotes.iter().cloned());
             let candidate_footnote_height =
-                page_footnote_height(&candidate_footnotes, content_width);
+                reserved_footnote_height(&candidate_footnotes, note_width);
             let footnote_height_delta =
                 (candidate_footnote_height - existing_footnote_height).max(Pt::ZERO);
             let combined_occupied_height = occupied_height + footnote_height_delta;
@@ -36606,12 +36715,13 @@ impl Flowable for ContainerFlowable {
                     let mut first_page_footnotes = placed_footnotes.clone();
                     first_page_footnotes.extend(first_footnotes);
                     let first_note_delta =
-                        (page_footnote_height(&first_page_footnotes, content_width)
+                        (reserved_footnote_height(&first_page_footnotes, note_width)
                             - existing_footnote_height)
                             .max(Pt::ZERO);
                     if first_occupied > Pt::ZERO
                         && first_occupied + first_note_delta <= remaining_height
                     {
+                        placed_footnotes = first_page_footnotes;
                         placed.push(first);
                         remaining.push(second);
                         remaining.extend(flow_children[index + 1..].iter().cloned());
@@ -36619,7 +36729,7 @@ impl Flowable for ContainerFlowable {
                     }
                 }
 
-                let fresh_note_height = page_footnote_height(&child_footnotes, content_width);
+                let fresh_note_height = reserved_footnote_height(&child_footnotes, note_width);
                 let fresh_height =
                     child.wrap(content_width, available_content_height).height + fresh_note_height;
                 if !placed.is_empty()
@@ -36700,6 +36810,12 @@ impl Flowable for ContainerFlowable {
                 if kept_height <= available_content_height {
                     continuation_starts_at_sibling_boundary = true;
                     let mut kept = placed.split_off(chain_start);
+                    if !placed_footnotes.is_empty() {
+                        placed_footnotes = placed
+                            .iter()
+                            .flat_map(|part| part.page_footnotes())
+                            .collect();
+                    }
                     remaining.append(&mut kept);
                     remaining.push(child);
                     remaining.extend(flow_children[index + 1..].iter().cloned());
@@ -36747,11 +36863,10 @@ impl Flowable for ContainerFlowable {
             {
                 None
             } else {
-                child.split_with_context(
-                    content_width,
-                    child_available_height,
-                    context.after_content(!placed.is_empty() && !follows_only_table_captions),
-                )
+                let mut child_context =
+                    context.after_content(!placed.is_empty() && !follows_only_table_captions);
+                child_context.footnote_width = (!child_footnotes.is_empty()).then_some(note_width);
+                child.split_with_context(content_width, child_available_height, child_context)
             };
             if split_debug {
                 eprintln!(
@@ -36767,6 +36882,9 @@ impl Flowable for ContainerFlowable {
                 );
             }
             if let Some((first, second)) = child_split {
+                if !child_footnotes.is_empty() {
+                    placed_footnotes.extend(first.page_footnotes());
+                }
                 continuation_repeats_block_start_padding =
                     second.repeats_parent_fragment_block_start_padding();
                 placed.push(first);
@@ -36821,6 +36939,18 @@ impl Flowable for ContainerFlowable {
             return None;
         }
 
+        // The frame validates the body and its notes together. Fill only the
+        // area left after reserving the calls that survived in this fragment.
+        // Filling the whole page makes the frame reject a valid split and draw
+        // the unsplit document past the bottom of an empty page.
+        let reserved = reserved_footnote_height(&placed_footnotes, note_width);
+        let body_height = (avail_height - reserved).max(Pt::ZERO);
+        let consumed = if matches!(self.state.box_sizing, BoxSizingMode::BorderBox) {
+            (body_height - margin.top).max(Pt::ZERO)
+        } else {
+            (available_content_height - reserved).max(Pt::ZERO)
+        };
+
         // A minimum height constrains the fragmented box as a whole. Reapplying the authored
         // value to every continuation manufactures a fresh minimum-sized painted tail after a
         // forced descendant break (and can turn one logical box into several full pages). The
@@ -36832,11 +36962,6 @@ impl Flowable for ContainerFlowable {
         } else if let Some(minimum) =
             self.resolve_height_constraint(self.state.min_height, avail_height)
         {
-            let consumed = if matches!(self.state.box_sizing, BoxSizingMode::BorderBox) {
-                (avail_height - margin.top).max(Pt::ZERO)
-            } else {
-                available_content_height
-            };
             (
                 LengthSpec::Auto,
                 LengthSpec::Absolute((minimum - consumed).max(Pt::ZERO)),
@@ -36851,13 +36976,7 @@ impl Flowable for ContainerFlowable {
             self.state.aspect_ratio
         };
         let first_fragment_height = if placed_paint_only_edge_overhang {
-            LengthSpec::Absolute(
-                if matches!(self.state.box_sizing, BoxSizingMode::BorderBox) {
-                    (avail_height - margin.top).max(Pt::ZERO)
-                } else {
-                    available_content_height
-                },
-            )
+            LengthSpec::Absolute(consumed)
         } else if fragmented_fixed_height.is_some() {
             LengthSpec::Auto
         } else {
@@ -36865,11 +36984,6 @@ impl Flowable for ContainerFlowable {
         };
         let mut second_fragment_height = self.state.height;
         if let Some(fixed_height) = fragmented_fixed_height {
-            let consumed = if matches!(self.state.box_sizing, BoxSizingMode::BorderBox) {
-                (avail_height - margin.top).max(Pt::ZERO)
-            } else {
-                available_content_height
-            };
             let residual = (fixed_height - consumed).max(Pt::ZERO);
             second_fragment_height = LengthSpec::Absolute(residual);
             if residual > Pt::ZERO {
@@ -37025,7 +37139,7 @@ impl Flowable for ContainerFlowable {
                 ..self.state.pagination
             },
             spans_all_columns: self.state.spans_all_columns,
-            fragmentainer_fill_height: Some(avail_height),
+            fragmentainer_fill_height: Some(body_height),
             starts_at_sibling_fragment_boundary: self.state.starts_at_sibling_fragment_boundary,
             slice_decoration,
             grid_inline_paint_snap: self.state.grid_inline_paint_snap,
@@ -37149,7 +37263,7 @@ impl Flowable for ContainerFlowable {
             // pagination spacers suppressed. This gives both fragments one exact
             // gradient/border-image coordinate system without double-counting a
             // forced descendant break.
-            let painted_first_height = (avail_height - margin.top).max(Pt::ZERO);
+            let painted_first_height = (body_height - margin.top).max(Pt::ZERO);
             let continuation_height = second
                 .compute_layout_with_forced_breaks(avail_width, avail_height, false)
                 .border_box_height;

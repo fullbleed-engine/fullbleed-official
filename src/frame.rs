@@ -212,7 +212,7 @@ impl Frame {
         } else {
             SplitContext::default()
         }
-        .with_fragment_height(self.rect.height);
+        .with_frame(avail_width, self.rect.height, !all_footnotes.is_empty());
         if let Some((first, second)) =
             flowable.split_with_context(avail_width, avail_height, split_context)
         {

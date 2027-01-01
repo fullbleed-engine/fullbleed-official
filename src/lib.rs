@@ -11665,6 +11665,37 @@ mod tests {
     }
 
     #[test]
+    fn footnote_on_a_split_page_leaves_room_for_the_next_fragment() {
+        let rows = (1..=25)
+            .map(|i| {
+                let note = if i == 13 { "<span>Source</span>" } else { "" };
+                format!("<p>Row{i:02}{note}</p>")
+            })
+            .collect::<String>();
+        let css = r#"
+            @page { size: 240pt 180pt; margin: 20pt;
+                    @footnote { border-top: 1pt solid; padding-top: 3pt } }
+            * { margin: 0; padding: 0; font: 10pt/14pt Helvetica }
+            span { float: footnote }
+        "#;
+        let engine = FullBleed::builder().build().expect("engine");
+        let document = engine.render_to_document(&rows, css).expect("render");
+        // Ten lines fit normally. The separator, padding and note leave
+        // 122pt for eight full lines on the second page.
+        assert_eq!(document.pages.len(), 3);
+        for (index, range) in [1..=10, 11..=18, 19..=25].into_iter().enumerate() {
+            let page = &document.pages[index];
+            assert_eq!(page_contains_text(page, "Source"), index == 1);
+            for i in 1..=25 {
+                assert_eq!(
+                    page_contains_text(page, &format!("Row{i:02}")),
+                    range.contains(&i)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn footnote_policy_block_moves_the_owning_paragraph() {
         let html = r#"<!doctype html><html><body>
             <div class="lead"></div><p>Body<span class="fn">note body</span></p>

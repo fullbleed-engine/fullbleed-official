@@ -16,6 +16,24 @@ engine applies static `<style>` elements in HTML. See
 [embedded stylesheets](embedded-stylesheets.md) for a complete-document example,
 stylesheet precedence, print media, and compiled rendering boundaries.
 
+## Render a PDF with a timeout
+
+```python
+from fullbleed.isolated import Renderer
+
+renderer = Renderer(max_workers=2)
+pdf = renderer.render_pdf("<h1>Order 341</h1>", timeout=5)
+```
+
+In 2.5.69 and newer, share one renderer across requests in a service process.
+Each call starts a fresh Python child and accepts named image and font bytes
+through `assets`. The worker reads images from that bundle only. It raises
+`RenderError` with `code == "BUSY"` if all slots are occupied and
+`code == "TIMEOUT"` if the worker exceeds its deadline. Limit request and
+response sizes with `max_input_bytes` and `max_output_bytes`. Applications
+handling untrusted input must still manage process permissions and memory.
+See the [print shop](../examples/isolated_worker/) for two simultaneous jobs.
+
 ## `fullbleed.ui` (component-first authoring)
 
 Start with [Build PDFs with Python components](component-authoring.md) for named

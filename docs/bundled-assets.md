@@ -12,6 +12,10 @@ image files.
 
 ## Python
 
+To limit the duration of a job, use the [isolated Python renderer](../examples/isolated_worker/).
+It takes an `assets` mapping of filenames to bytes, sends each render to a
+new process and stops the child when its deadline expires.
+
 From a source checkout with its wheel installed, try
 `python examples/bundled_assets/tram_ticket.py my-ticket --rider "Lee Park"`.
 Use a new output directory. The example supplies an SVG, a stylesheet and
