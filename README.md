@@ -168,6 +168,7 @@ or [compare HTML/CSS with Python components](https://docs.fullbleed.dev/guides/s
 | Print a long table with section headings and footnotes | [Five-page survey](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.68/shorebirds.pdf) · [Editable Python project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.68/fullbleed-2.5.68-shorebirds.zip) · [How it works](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.68/examples/shorebirds) |
 | Switch from portrait to landscape | [Three-page report](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.69/finch-valley.pdf) · [Editable Python project](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.69/fullbleed-2.5.69-finch-valley.zip) · [How it works](examples/mixed_pages/) |
 | Print delivery slips from HTML | [Three stops](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.70/north-loop.pdf) · [Edit the HTML and CSS](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.70/fullbleed-2.5.70-delivery-slips.zip) |
+| Speed up deeply nested HTML | [Two-page Python example](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.71/deep_document.py) · [Timing and output checks](https://docs.fullbleed.dev/guides/performance/#nested-templates) |
 | Check PDF file size | [Compare three pairs of PDFs](https://github.com/fullbleed-engine/fullbleed-official/releases/download/v2.5.70/fullbleed-2.5.70-size-comparison.zip) · [Size and text checks](https://docs.fullbleed.dev/guides/pdf-size/) |
 | Print fractions and square roots | [MathML and KaTeX guide](https://docs.fullbleed.dev/guides/mathml-pdf/) · [Worksheet PDF](examples/mathml/pendulum.pdf) |
 | Print a file | [HTML](#print-from-a-terminal) · [Word (DOCX)](https://docs.fullbleed.dev/guides/docx-to-pdf/) · [Markdown](https://docs.fullbleed.dev/guides/markdown-pdf/) · [CSV](https://docs.fullbleed.dev/guides/csv-to-pdf/) |
@@ -195,12 +196,13 @@ For JavaScript, start with [functions or JSX](https://docs.fullbleed.dev/guides/
 ### Python release channels
 
 The [PyPI quickstart](#your-first-pdf) uses 2.5.66 for HTML/CSS and `fullbleed.ui`.
-For [smaller PDFs with searchable bold text](https://docs.fullbleed.dev/guides/pdf-size/),
-[mixed page sizes](examples/mixed_pages/) and [render timeouts](examples/isolated_worker/),
-install [2.5.70](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.70) from the Fullbleed wheel index.
+If your template has [deeply nested HTML](https://docs.fullbleed.dev/guides/performance/#nested-templates), install
+[2.5.71](https://github.com/fullbleed-engine/fullbleed-official/releases/tag/v2.5.71) from the Fullbleed wheel index.
+It also includes [smaller PDFs with searchable bold text](https://docs.fullbleed.dev/guides/pdf-size/),
+[mixed page sizes](examples/mixed_pages/) and [render timeouts](examples/isolated_worker/).
 
 ```sh
-python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.70
+python -m pip install -i https://docs.fullbleed.dev/simple fullbleed==2.5.71
 ```
 
 To try the experimental `fullbleed.components` API in a separate environment,
