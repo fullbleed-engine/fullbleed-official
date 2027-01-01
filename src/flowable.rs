@@ -29445,6 +29445,13 @@ struct HoistedFilterTile {
     border_box_height: Pt,
 }
 
+#[derive(Clone, Default)]
+struct ContainerCacheState {
+    layout: Option<ContainerLayoutCache>,
+    collapsible_margins: Option<(i64, (Pt, Pt))>,
+    pagination: Option<Pagination>,
+}
+
 #[derive(Clone)]
 pub struct ContainerFlowable {
     // Keep the wide layout and paint state off the caller's stack. Fluent
@@ -29542,7 +29549,7 @@ struct ContainerState {
     slice_decoration: Option<SliceDecorationGeometry>,
     grid_inline_paint_snap: bool,
     grid_block_paint_snap: bool,
-    layout_cache: Arc<Mutex<Option<ContainerLayoutCache>>>,
+    layout_cache: Arc<Mutex<ContainerCacheState>>,
 }
 
 impl ContainerFlowable {
@@ -29655,7 +29662,7 @@ impl ContainerFlowable {
             slice_decoration: None,
             grid_inline_paint_snap: false,
             grid_block_paint_snap: false,
-            layout_cache: Arc::new(Mutex::new(None)),
+            layout_cache: Arc::new(Mutex::new(ContainerCacheState::default())),
         })
     }
 
@@ -29677,14 +29684,25 @@ impl ContainerFlowable {
         (top, (bottom - top).max(Pt::ZERO))
     }
 
+    // Clones may share results while their layout inputs agree. Detach even
+    // when the shared cache is empty, since either sibling can populate it later.
+    fn invalidate_layout_cache(&mut self) {
+        if let Some(cache) = Arc::get_mut(&mut self.state.layout_cache) {
+            *cache.get_mut().unwrap() = ContainerCacheState::default();
+        } else {
+            self.state.layout_cache = Arc::default();
+        }
+    }
+
     pub fn with_margin(mut self, margin: EdgeSizes) -> Self {
+        self.invalidate_layout_cache();
         self.state.margin = margin;
         self
     }
 
     pub(crate) fn with_flow_gap(mut self, gap: Option<LengthSpec>) -> Self {
         if self.state.flow_gap.is_some() || gap.is_some() {
-            self.state.layout_cache = Arc::new(Mutex::new(None));
+            self.invalidate_layout_cache();
         }
         self.state.flow_gap = gap;
         self
@@ -29742,6 +29760,7 @@ impl ContainerFlowable {
     }
 
     pub fn with_border(mut self, border_width: EdgeSizes, border_color: Color) -> Self {
+        self.invalidate_layout_cache();
         self.state.border_width = border_width;
         self.state.border_colors = ResolvedEdgeColors::uniform(border_color);
         self
@@ -29821,21 +29840,25 @@ impl ContainerFlowable {
     }
 
     pub fn with_padding(mut self, padding: EdgeSizes) -> Self {
+        self.invalidate_layout_cache();
         self.state.padding = padding;
         self
     }
 
     pub fn with_width(mut self, width: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.width = width;
         self
     }
 
     pub fn with_max_width(mut self, max_width: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.max_width = max_width;
         self
     }
 
     pub fn with_min_width(mut self, min_width: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.min_width = min_width;
         self
     }
@@ -29853,26 +29876,31 @@ impl ContainerFlowable {
     }
 
     pub fn with_height(mut self, height: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.height = Self::block_height(height);
         self
     }
 
     pub fn with_min_height(mut self, min_height: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.min_height = Self::block_height(min_height);
         self
     }
 
     pub fn with_max_height(mut self, max_height: LengthSpec) -> Self {
+        self.invalidate_layout_cache();
         self.state.max_height = Self::block_height(max_height);
         self
     }
 
     pub fn with_aspect_ratio(mut self, aspect_ratio: Option<f32>) -> Self {
+        self.invalidate_layout_cache();
         self.state.aspect_ratio = aspect_ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0);
         self
     }
 
     pub fn with_box_sizing(mut self, box_sizing: BoxSizingMode) -> Self {
+        self.invalidate_layout_cache();
         self.state.box_sizing = box_sizing;
         self
     }
@@ -30035,6 +30063,7 @@ impl ContainerFlowable {
         } else {
             OverflowMode::Visible
         };
+        self.invalidate_layout_cache();
         self.state.overflow_x = mode;
         self.state.overflow_y = mode;
         self
@@ -30045,6 +30074,7 @@ impl ContainerFlowable {
         overflow_x: OverflowMode,
         overflow_y: OverflowMode,
     ) -> Self {
+        self.invalidate_layout_cache();
         self.state.overflow_x = overflow_x;
         self.state.overflow_y = overflow_y;
         self
@@ -30092,11 +30122,13 @@ impl ContainerFlowable {
                 }
             }
         }
+        self.invalidate_layout_cache();
         self.state.scrollbar_gutter = edges;
         self
     }
 
     pub(crate) fn with_line_clamp(mut self, lines: Option<usize>, line_height: Pt) -> Self {
+        self.invalidate_layout_cache();
         self.state.line_clamp = lines.filter(|lines| *lines > 0);
         self.state.line_clamp_line_height = line_height.max(Pt::ZERO);
         self
@@ -30146,6 +30178,7 @@ impl ContainerFlowable {
     }
 
     pub fn with_float_containment(mut self, contain_floats: bool) -> Self {
+        self.invalidate_layout_cache();
         self.state.contain_floats = contain_floats;
         self
     }
@@ -30194,6 +30227,7 @@ impl ContainerFlowable {
     }
 
     pub fn with_pagination(mut self, pagination: Pagination) -> Self {
+        self.invalidate_layout_cache();
         self.state.pagination = pagination;
         self
     }
@@ -30447,7 +30481,7 @@ impl ContainerFlowable {
             return (None, None);
         }
 
-        let first = if border.top == Pt::ZERO && padding.top == Pt::ZERO {
+        let first_margins = if border.top == Pt::ZERO && padding.top == Pt::ZERO {
             self.state
                 .children
                 .iter()
@@ -30459,11 +30493,12 @@ impl ContainerFlowable {
                     }
                     child
                         .collapsible_block_margins(content_width)
-                        .map(|(top, _)| (index, top))
+                        .map(|margins| (index, margins))
                 })
         } else {
             None
         };
+        let first = first_margins.map(|(index, (top, _))| (index, top));
 
         let height_is_auto = matches!(
             self.state.height,
@@ -30487,6 +30522,11 @@ impl ContainerFlowable {
                 .rev()
                 .find(|(_, child)| !child.out_of_flow() && !child.is_navigation_marker())
                 .and_then(|(index, child)| {
+                    if let Some((first_index, (_, bottom))) = first_margins {
+                        if first_index == index {
+                            return Some((index, bottom));
+                        }
+                    }
                     child
                         .collapsible_block_margins(content_width)
                         .map(|(_, bottom)| (index, bottom))
@@ -31005,13 +31045,13 @@ impl ContainerFlowable {
     fn cached_layout(&self, avail_width: Pt, avail_height: Pt) -> ContainerLayoutCache {
         let key_w = avail_width.to_milli_i64();
         let key_h = avail_height.to_milli_i64();
-        if let Some(cache) = self.state.layout_cache.lock().unwrap().as_ref() {
+        if let Some(cache) = self.state.layout_cache.lock().unwrap().layout.as_ref() {
             if cache.avail_width_milli == key_w && cache.avail_height_milli == key_h {
                 return cache.clone();
             }
         }
         let cache = self.compute_layout(avail_width, avail_height);
-        *self.state.layout_cache.lock().unwrap() = Some(cache.clone());
+        self.state.layout_cache.lock().unwrap().layout = Some(cache.clone());
         cache
     }
 
@@ -31147,7 +31187,7 @@ impl ContainerFlowable {
             ..self.state.pagination
         };
         first.state.fragmentainer_fill_height = None;
-        first.state.layout_cache = Arc::new(Mutex::new(None));
+        first.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
 
         let mut second = self.clone();
         second.state.flow_gap = first.state.flow_gap;
@@ -31167,7 +31207,7 @@ impl ContainerFlowable {
             ..self.state.pagination
         };
         second.state.fragmentainer_fill_height = None;
-        second.state.layout_cache = Arc::new(Mutex::new(None));
+        second.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
 
         if matches!(self.state.box_decoration_break, BoxDecorationBreak::Slice) {
             let geometry = self
@@ -37603,7 +37643,7 @@ impl Flowable for ContainerFlowable {
             }
             offset += length;
         }
-        resolved.state.layout_cache = Arc::new(Mutex::new(None));
+        resolved.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         Some(Box::new(resolved))
     }
 
@@ -37703,7 +37743,7 @@ impl Flowable for ContainerFlowable {
             first.state.max_height = LengthSpec::Auto;
             first.state.fragmentainer_fill_height = None;
             first.state.slice_decoration = None;
-            first.state.layout_cache = Arc::new(Mutex::new(None));
+            first.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
             first.state.pagination.break_after = BreakAfter::Auto;
             if !clones_decoration {
                 first.state.margin = Self::zero_bottom(first.state.margin);
@@ -37719,7 +37759,7 @@ impl Flowable for ContainerFlowable {
             second.state.max_height = LengthSpec::Auto;
             second.state.fragmentainer_fill_height = None;
             second.state.slice_decoration = None;
-            second.state.layout_cache = Arc::new(Mutex::new(None));
+            second.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
             second.state.pagination.break_before = BreakBefore::Auto;
             if !clones_decoration {
                 second.state.margin = Self::zero_top(second.state.margin);
@@ -37785,7 +37825,7 @@ impl Flowable for ContainerFlowable {
         }
         let mut container = self.clone();
         container.state.children = retained;
-        container.state.layout_cache = Arc::new(Mutex::new(None));
+        container.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         (Some(Box::new(container)), extracted)
     }
 
@@ -38260,8 +38300,18 @@ impl Flowable for ContainerFlowable {
     }
 
     fn collapsible_block_margins(&self, avail_width: Pt) -> Option<(Pt, Pt)> {
+        let key_w = avail_width.to_milli_i64();
+        if let Some((cached_w, margins)) =
+            self.state.layout_cache.lock().unwrap().collapsible_margins
+        {
+            if cached_w == key_w {
+                return Some(margins);
+            }
+        }
         let (margin, _, _, _, _) = self.resolve_box(avail_width);
-        Some((margin.top, margin.bottom))
+        let margins = (margin.top, margin.bottom);
+        self.state.layout_cache.lock().unwrap().collapsible_margins = Some((key_w, margins));
+        Some(margins)
     }
 
     fn first_baseline(&self, avail_width: Pt) -> Option<Pt> {
@@ -38933,7 +38983,7 @@ impl Flowable for ContainerFlowable {
             slice_decoration,
             grid_inline_paint_snap: self.state.grid_inline_paint_snap,
             grid_block_paint_snap: self.state.grid_block_paint_snap,
-            layout_cache: Arc::new(Mutex::new(None)),
+            layout_cache: Arc::new(Mutex::new(ContainerCacheState::default())),
         });
         let mut second = Self::from_state(ContainerState {
             children: remaining,
@@ -39042,7 +39092,7 @@ impl Flowable for ContainerFlowable {
             slice_decoration,
             grid_inline_paint_snap: self.state.grid_inline_paint_snap,
             grid_block_paint_snap: self.state.grid_block_paint_snap,
-            layout_cache: Arc::new(Mutex::new(None)),
+            layout_cache: Arc::new(Mutex::new(ContainerCacheState::default())),
         });
 
         if let Some(mut geometry) = slice_decoration {
@@ -39117,7 +39167,7 @@ impl Flowable for ContainerFlowable {
             ..self.state.pagination
         };
         first.state.fragmentainer_fill_height = Some(avail_height);
-        first.state.layout_cache = Arc::new(Mutex::new(None));
+        first.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
 
         let mut second = self.clone();
         if !clones_decoration {
@@ -39134,7 +39184,7 @@ impl Flowable for ContainerFlowable {
             ..self.state.pagination
         };
         second.state.fragmentainer_fill_height = None;
-        second.state.layout_cache = Arc::new(Mutex::new(None));
+        second.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
 
         Some((Box::new(first), Box::new(second), content_stays_first))
     }
@@ -40903,7 +40953,7 @@ impl Flowable for ContainerFlowable {
             .iter()
             .map(|child| child.with_definite_parent_height())
             .collect();
-        stretched.state.layout_cache = Arc::new(Mutex::new(None));
+        stretched.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         stretched.draw(canvas, x, y, avail_width, avail_height);
     }
 
@@ -41007,7 +41057,7 @@ impl Flowable for ContainerFlowable {
         // original layout cache for normal sizing and painting.
         let mut content = self.clone();
         content.state.height = LengthSpec::Auto;
-        content.state.layout_cache = Arc::new(Mutex::new(None));
+        content.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         content.wrap(avail_width, huge_pt()).height
     }
 
@@ -41036,7 +41086,7 @@ impl Flowable for ContainerFlowable {
 
         let mut flexed = self.clone();
         flexed.state.width = LengthSpec::Absolute(forced_width);
-        flexed.state.layout_cache = Arc::new(Mutex::new(None));
+        flexed.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         flexed.wrap(avail_width, avail_height)
     }
 
@@ -41067,7 +41117,7 @@ impl Flowable for ContainerFlowable {
             self.state.font_size,
             self.state.root_font_size,
         );
-        based.state.layout_cache = Arc::new(Mutex::new(None));
+        based.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         based.wrap_flexed_width(avail_width, avail_height)
     }
 
@@ -41104,7 +41154,7 @@ impl Flowable for ContainerFlowable {
 
         let mut flexed = self.clone();
         flexed.state.width = LengthSpec::Absolute(forced_width);
-        flexed.state.layout_cache = Arc::new(Mutex::new(None));
+        flexed.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         if stretch_cross_axis {
             flexed.draw_stretched(canvas, x, y, avail_width, avail_height);
         } else {
@@ -41143,7 +41193,7 @@ impl Flowable for ContainerFlowable {
             self.state.font_size,
             self.state.root_font_size,
         );
-        based.state.layout_cache = Arc::new(Mutex::new(None));
+        based.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         based.draw_flexed_width(canvas, x, y, avail_width, avail_height, stretch_cross_axis);
     }
 
@@ -41179,7 +41229,7 @@ impl Flowable for ContainerFlowable {
 
         let mut flexed = self.clone();
         flexed.state.height = LengthSpec::Absolute(forced_height);
-        flexed.state.layout_cache = Arc::new(Mutex::new(None));
+        flexed.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         flexed.draw(canvas, x, y, avail_width, avail_height);
     }
 
@@ -41193,36 +41243,46 @@ impl Flowable for ContainerFlowable {
     }
 
     fn pagination(&self) -> Pagination {
-        let mut pagination = self.state.pagination;
-        if pagination.page_name.is_none() {
-            if let Some(first) = self
-                .state
-                .children
-                .iter()
-                .find(|child| !child.out_of_flow())
-            {
-                pagination.page_name = first.pagination().page_name;
-            }
+        if let Some(cached) = self.state.layout_cache.lock().unwrap().pagination {
+            return cached;
         }
-        if matches!(pagination.break_before, BreakBefore::Auto) {
-            if let Some(first) = self
-                .state
+        let mut pagination = self.state.pagination;
+        let need_first =
+            pagination.page_name.is_none() || matches!(pagination.break_before, BreakBefore::Auto);
+        let first_in_flow = if need_first {
+            self.state
                 .children
                 .iter()
-                .find(|child| !child.out_of_flow())
-            {
-                pagination.break_before = first.pagination().break_before;
+                .enumerate()
+                .find(|(_, child)| !child.out_of_flow())
+                .map(|(index, child)| (index, child.pagination()))
+        } else {
+            None
+        };
+        if let Some((_, first_pagination)) = first_in_flow {
+            if pagination.page_name.is_none() {
+                pagination.page_name = first_pagination.page_name;
+            }
+            if matches!(pagination.break_before, BreakBefore::Auto) {
+                pagination.break_before = first_pagination.break_before;
             }
         }
         if matches!(pagination.break_after, BreakAfter::Auto) {
-            if let Some(last) = self
+            if let Some((last_index, last)) = self
                 .state
                 .children
                 .iter()
+                .enumerate()
                 .rev()
-                .find(|child| !child.out_of_flow())
+                .find(|(_, child)| !child.out_of_flow())
             {
-                pagination.break_after = last.pagination().break_after;
+                let last_pagination = match first_in_flow {
+                    Some((first_index, first_pagination)) if first_index == last_index => {
+                        first_pagination
+                    }
+                    _ => last.pagination(),
+                };
+                pagination.break_after = last_pagination.break_after;
             }
         }
         if matches!(pagination.break_after, BreakAfter::Auto)
@@ -41230,6 +41290,7 @@ impl Flowable for ContainerFlowable {
         {
             pagination.break_after = BreakAfter::Page;
         }
+        self.state.layout_cache.lock().unwrap().pagination = Some(pagination);
         pagination
     }
 
@@ -41275,7 +41336,7 @@ impl Flowable for ContainerFlowable {
     fn establish_independent_formatting_context(&self) -> Box<dyn Flowable> {
         let mut independent = self.clone();
         independent.state.contain_floats = true;
-        independent.state.layout_cache = Arc::new(Mutex::new(None));
+        independent.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         Box::new(independent)
     }
 
@@ -41294,7 +41355,7 @@ impl Flowable for ContainerFlowable {
             .iter()
             .map(|child| child.with_propagated_text_decoration_baseline_shift(shift))
             .collect();
-        rebased.state.layout_cache = Arc::new(Mutex::new(None));
+        rebased.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         Box::new(rebased)
     }
 
@@ -41306,7 +41367,7 @@ impl Flowable for ContainerFlowable {
             .iter()
             .map(|child| child.without_propagated_text_decoration())
             .collect();
-        isolated.state.layout_cache = Arc::new(Mutex::new(None));
+        isolated.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         Box::new(isolated)
     }
 
@@ -41318,7 +41379,7 @@ impl Flowable for ContainerFlowable {
             .iter()
             .map(|child| child.with_grid_item_baseline_rounding())
             .collect();
-        rounded.state.layout_cache = Arc::new(Mutex::new(None));
+        rounded.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         Box::new(rounded)
     }
 
@@ -41330,7 +41391,7 @@ impl Flowable for ContainerFlowable {
             .iter()
             .map(|child| child.with_grid_item_parent_positioned_top_overflow())
             .collect();
-        positioned.state.layout_cache = Arc::new(Mutex::new(None));
+        positioned.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         Box::new(positioned)
     }
 
@@ -41342,7 +41403,7 @@ impl Flowable for ContainerFlowable {
             .iter()
             .map(|child| child.with_css_terminal_baseline_rounding())
             .collect();
-        shifted.state.layout_cache = Arc::new(Mutex::new(None));
+        shifted.state.layout_cache = Arc::new(Mutex::new(ContainerCacheState::default()));
         Box::new(shifted)
     }
 
@@ -41564,6 +41625,139 @@ mod margin_collapse_tests {
             drawn_y.lock().unwrap().as_slice(),
             &[Pt::ZERO, Pt::from_f32(60.0) + epsilon * 2]
         );
+    }
+
+    #[test]
+    fn changed_margins_do_not_reuse_a_sibling_cache() {
+        let width = Pt::from_f32(300.0);
+        let font = Pt::from_f32(12.0);
+        let original = ContainerFlowable::new_pt(vec![], font, font);
+        let changed = original.clone().with_margin(EdgeSizes {
+            top: LengthSpec::Absolute(font),
+            ..EdgeSizes::zero()
+        });
+        assert_eq!(
+            original.collapsible_block_margins(width),
+            Some((Pt::ZERO, Pt::ZERO))
+        );
+        assert_eq!(
+            changed.collapsible_block_margins(width),
+            Some((font, Pt::ZERO))
+        );
+        assert_eq!(
+            original.collapsible_block_margins(width),
+            Some((Pt::ZERO, Pt::ZERO))
+        );
+    }
+
+    #[test]
+    fn changed_pagination_does_not_reuse_a_warm_cache() {
+        use crate::{BreakBefore, Pagination};
+
+        let font = Pt::from_f32(12.0);
+        let original = ContainerFlowable::new_pt(vec![], font, font);
+        assert_eq!(original.pagination().break_before, BreakBefore::Auto);
+        let changed = original.clone().with_pagination(Pagination {
+            break_before: BreakBefore::Page,
+            ..Pagination::default()
+        });
+        assert_eq!(changed.pagination().break_before, BreakBefore::Page);
+        assert_eq!(original.pagination().break_before, BreakBefore::Auto);
+    }
+
+    #[test]
+    fn changing_padding_after_measuring_stops_child_margin_collapse() {
+        let width = Pt::from_f32(300.0);
+        let font = Pt::from_f32(12.0);
+        let edges = EdgeSizes {
+            top: LengthSpec::Absolute(font),
+            ..EdgeSizes::zero()
+        };
+        let child = ContainerFlowable::new_pt(vec![], font, font).with_margin(edges);
+        let parent = ContainerFlowable::new_pt(vec![Box::new(child)], font, font);
+        assert_eq!(
+            parent.collapsible_block_margins(width),
+            Some((font, Pt::ZERO))
+        );
+        let padded = parent.with_padding(edges);
+        assert_eq!(
+            padded.collapsible_block_margins(width),
+            Some((Pt::ZERO, Pt::ZERO))
+        );
+    }
+
+    #[test]
+    fn deeply_nested_containers_avoid_exponential_pagination_and_margin_queries() {
+        use crate::{BreakAfter, BreakBefore, Pagination};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Clone)]
+        struct CountingLeaf {
+            pagination_calls: Arc<AtomicUsize>,
+            margin_calls: Arc<AtomicUsize>,
+        }
+
+        impl Flowable for CountingLeaf {
+            fn wrap(&self, width: Pt, _height: Pt) -> Size {
+                Size {
+                    width,
+                    height: Pt::from_f32(12.0),
+                }
+            }
+
+            fn split(
+                &self,
+                _width: Pt,
+                _height: Pt,
+            ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
+                None
+            }
+
+            fn draw(&self, _canvas: &mut Canvas, _x: Pt, _y: Pt, _width: Pt, _height: Pt) {}
+
+            fn collapsible_block_margins(&self, _avail_width: Pt) -> Option<(Pt, Pt)> {
+                self.margin_calls.fetch_add(1, Ordering::Relaxed);
+                Some((Pt::from_f32(6.0), Pt::from_f32(8.0)))
+            }
+
+            fn pagination(&self) -> Pagination {
+                self.pagination_calls.fetch_add(1, Ordering::Relaxed);
+                Pagination {
+                    break_before: BreakBefore::Page,
+                    break_after: BreakAfter::Page,
+                    ..Pagination::default()
+                }
+            }
+        }
+
+        let pagination_calls = Arc::new(AtomicUsize::new(0));
+        let margin_calls = Arc::new(AtomicUsize::new(0));
+        let mut node: Box<dyn Flowable> = Box::new(CountingLeaf {
+            pagination_calls: pagination_calls.clone(),
+            margin_calls: margin_calls.clone(),
+        });
+        for _ in 0..30 {
+            node = Box::new(ContainerFlowable::new_pt(
+                vec![node],
+                Pt::from_f32(12.0),
+                Pt::from_f32(12.0),
+            ));
+        }
+
+        let width = Pt::from_f32(300.0);
+        let pagination = node.pagination();
+        assert_eq!(pagination.break_before, BreakBefore::Page);
+        assert_eq!(pagination.break_after, BreakAfter::Page);
+        assert_eq!(
+            node.collapsible_block_margins(width),
+            Some((Pt::from_f32(6.0), Pt::from_f32(8.0)))
+        );
+        assert_eq!(pagination_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(margin_calls.load(Ordering::Relaxed), 1);
+
+        let _ = node.wrap(width, Pt::from_f32(500.0));
+        assert_eq!(pagination_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(margin_calls.load(Ordering::Relaxed), 4);
     }
 
     #[derive(Clone)]
