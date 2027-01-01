@@ -29331,6 +29331,77 @@ impl Flowable for MultiColumnFlowable {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FloatSpace {
+    offset: Pt,
+    width: Pt,
+    clearance: Pt,
+}
+
+// Containers paint out-of-flow floats after the content below. Reserve
+// their occupied space during wrapping too, or a float can cover an entire
+// short heading despite the PDF containing all its text.
+fn space_beside_floats(
+    floats: &[(FloatSide, Pt, Pt)],
+    child: &dyn Flowable,
+    top: Pt,
+    width: Pt,
+    height: Pt,
+) -> Option<(FloatSpace, Size)> {
+    // Empty blocks still paint across the full containing block, behind
+    // the float. Only reserve room for content with an in-flow baseline.
+    if floats.is_empty() || child.first_baseline(width).is_none() {
+        return None;
+    }
+    let mut y = top;
+    loop {
+        let mut left = Pt::ZERO;
+        let mut right = Pt::ZERO;
+        let mut next: Option<Pt> = None;
+        for &(side, occupied, bottom) in floats {
+            if bottom <= y || occupied <= Pt::ZERO {
+                continue;
+            }
+            next = Some(next.map_or(bottom, |prior| prior.min(bottom)));
+            match side {
+                FloatSide::Left => left = left.max(occupied),
+                FloatSide::Right => right = right.max(occupied),
+            }
+        }
+        let available = (width - left - right).max(Pt::ZERO);
+        if next.is_none() && y == top {
+            return None;
+        }
+        // When an unbreakable run cannot fit, try again at the nearest
+        // float bottom. The last iteration always has the full line.
+        if let Some(bottom) = next {
+            if available <= Pt::ZERO
+                || child
+                    .flex_min_content_width(width)
+                    .is_some_and(|w| w > available)
+            {
+                y = bottom;
+                continue;
+            }
+        }
+        let size = child.wrap(available, height);
+        if let Some(bottom) = next {
+            if size.width > available {
+                y = bottom;
+                continue;
+            }
+        }
+        return Some((
+            FloatSpace {
+                offset: left,
+                width: available,
+                clearance: y - top,
+            },
+            size,
+        ));
+    }
+}
+
 #[derive(Clone)]
 struct ContainerLayoutCache {
     avail_width_milli: i64,
@@ -29348,6 +29419,7 @@ struct ContainerLayoutCache {
     child_avail_height: Pt,
     flow_gap: Pt,
     child_sizes: Vec<Option<Size>>,
+    child_float_space: Vec<Option<FloatSpace>>,
     child_collapsed_top: Vec<Pt>,
     child_collapsed_bottom: Vec<Pt>,
 }
@@ -29646,8 +29718,10 @@ impl ContainerFlowable {
                 }
                 has_item = true;
             }
+            let space = layout.child_float_space.get(index).copied().flatten();
+            offset += space.map_or(Pt::ZERO, |s| s.clearance);
             let child_baseline = child.baseline_in_content_box(
-                layout.content_width,
+                space.map_or(layout.content_width, |s| s.width),
                 layout.content_height,
                 use_last,
             );
@@ -30709,12 +30783,15 @@ impl ContainerFlowable {
             child_collapsed_bottom[index] = value;
         }
         let mut in_flow_pagination: Vec<Pagination> = Vec::new();
+        let mut floats = Vec::new();
+        let mut child_float_space = Vec::new();
         let mut left_float_bottom = Pt::ZERO;
         let mut right_float_bottom = Pt::ZERO;
         let mut previous_block_margin_bottom: Option<Pt> = None;
         for (child_index, child) in self.state.children.iter().enumerate() {
             if let Some((side, size)) = child.float_layout_size(content_width, child_avail_height) {
                 let bottom = content_height + size.height.max(Pt::ZERO);
+                floats.push((side, size.width, bottom));
                 match side {
                     FloatSide::Left => left_float_bottom = left_float_bottom.max(bottom),
                     FloatSide::Right => right_float_bottom = right_float_bottom.max(bottom),
@@ -30752,7 +30829,6 @@ impl ContainerFlowable {
                     content_height - adjacent_margin_stack_adjustment(previous_bottom, current_top);
             }
             in_flow_pagination.push(child.pagination());
-            let size = child.wrap(content_width, child_avail_height);
             if self.state.flow_gap.is_some()
                 && child.is_flow_spacing_item(content_width, child_avail_height)
             {
@@ -30761,6 +30837,21 @@ impl ContainerFlowable {
                 }
                 has_flow_item = true;
             }
+            floats.retain(|&(_, _, bottom)| bottom > content_height);
+            let size = if let Some((space, size)) = space_beside_floats(
+                &floats,
+                child.as_ref(),
+                content_height,
+                content_width,
+                child_avail_height,
+            ) {
+                child_float_space.resize(child_index + 1, None);
+                child_float_space[child_index] = Some(space);
+                content_height += space.clearance;
+                size
+            } else {
+                child.wrap(content_width, child_avail_height)
+            };
             content_height = content_height + size.height
                 - child_collapsed_top[child_index]
                 - child_collapsed_bottom[child_index];
@@ -30901,6 +30992,7 @@ impl ContainerFlowable {
             child_avail_height,
             flow_gap,
             child_sizes,
+            child_float_space,
             child_collapsed_top,
             child_collapsed_bottom,
         }
@@ -40588,7 +40680,9 @@ impl Flowable for ContainerFlowable {
                     has_flow_item = true;
                 }
             }
-            let static_x = inner_x;
+            let space = cache.child_float_space.get(idx).copied().flatten();
+            let static_x = inner_x + space.map_or(Pt::ZERO, |s| s.offset);
+            static_cursor_y += space.map_or(Pt::ZERO, |s| s.clearance);
             let collapsed_top = cache.child_collapsed_top[idx];
             let collapsed_bottom = cache.child_collapsed_bottom[idx];
             let static_y = static_cursor_y - collapsed_top;
@@ -40616,7 +40710,7 @@ impl Flowable for ContainerFlowable {
                 };
                 in_flow_static_y[idx] = Some(static_y);
                 static_cursor_y = static_cursor_y + size.height - collapsed_top - collapsed_bottom;
-                (content_width, draw_height)
+                (space.map_or(content_width, |s| s.width), draw_height)
             };
 
             if let Some((side, size)) = float_layout {
@@ -40699,11 +40793,12 @@ impl Flowable for ContainerFlowable {
                 size.height
             };
             if !child.is_positioned() {
+                let space = cache.child_float_space.get(idx).copied().flatten();
                 child.draw(
                     canvas,
-                    inner_x,
+                    inner_x + space.map_or(Pt::ZERO, |s| s.offset),
                     in_flow_static_y[idx].unwrap_or(inner_y),
-                    content_width,
+                    space.map_or(content_width, |s| s.width),
                     draw_height,
                 );
             }
