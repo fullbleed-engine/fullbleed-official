@@ -1,7 +1,7 @@
 name: CI
 
 env:
-  FULLBLEED_CI_VERSION: "2.5.70"
+  FULLBLEED_CI_VERSION: "2.5.71"
   RUST_MIN_STACK: "4194304"
 
 on:
