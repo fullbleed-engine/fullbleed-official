@@ -41600,6 +41600,79 @@ mod margin_collapse_tests {
         );
     }
 
+    #[test]
+    fn deeply_nested_containers_avoid_exponential_pagination_and_margin_queries() {
+        use crate::{BreakAfter, BreakBefore, Pagination};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Clone)]
+        struct CountingLeaf {
+            pagination_calls: Arc<AtomicUsize>,
+            margin_calls: Arc<AtomicUsize>,
+        }
+
+        impl Flowable for CountingLeaf {
+            fn wrap(&self, width: Pt, _height: Pt) -> Size {
+                Size {
+                    width,
+                    height: Pt::from_f32(12.0),
+                }
+            }
+
+            fn split(
+                &self,
+                _width: Pt,
+                _height: Pt,
+            ) -> Option<(Box<dyn Flowable>, Box<dyn Flowable>)> {
+                None
+            }
+
+            fn draw(&self, _canvas: &mut Canvas, _x: Pt, _y: Pt, _width: Pt, _height: Pt) {}
+
+            fn collapsible_block_margins(&self, _avail_width: Pt) -> Option<(Pt, Pt)> {
+                self.margin_calls.fetch_add(1, Ordering::Relaxed);
+                Some((Pt::from_f32(6.0), Pt::from_f32(8.0)))
+            }
+
+            fn pagination(&self) -> Pagination {
+                self.pagination_calls.fetch_add(1, Ordering::Relaxed);
+                Pagination {
+                    break_before: BreakBefore::Page,
+                    break_after: BreakAfter::Page,
+                    ..Pagination::default()
+                }
+            }
+        }
+
+        let pagination_calls = Arc::new(AtomicUsize::new(0));
+        let margin_calls = Arc::new(AtomicUsize::new(0));
+        let mut node: Box<dyn Flowable> = Box::new(CountingLeaf {
+            pagination_calls: pagination_calls.clone(),
+            margin_calls: margin_calls.clone(),
+        });
+        for _ in 0..30 {
+            node = Box::new(ContainerFlowable::new_pt(
+                vec![node],
+                Pt::from_f32(12.0),
+                Pt::from_f32(12.0),
+            ));
+        }
+
+        let width = Pt::from_f32(300.0);
+        let pagination = node.pagination();
+        assert_eq!(pagination.break_before, BreakBefore::Page);
+        assert_eq!(pagination.break_after, BreakAfter::Page);
+        assert_eq!(
+            node.collapsible_block_margins(width),
+            Some((Pt::from_f32(6.0), Pt::from_f32(8.0)))
+        );
+        assert_eq!(pagination_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(margin_calls.load(Ordering::Relaxed), 1);
+
+        let _ = node.wrap(width, Pt::from_f32(500.0));
+        assert_eq!(pagination_calls.load(Ordering::Relaxed), 2);
+        assert_eq!(margin_calls.load(Ordering::Relaxed), 4);
+    }
 
     #[derive(Clone)]
     struct FlowBaselineProbe(Arc<AtomicUsize>);
