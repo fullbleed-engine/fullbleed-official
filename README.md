@@ -7,7 +7,7 @@
 **Generate PDFs from HTML and CSS.** Fullbleed is a Rust engine for print layout.
 Render locally with bundled fonts, from a single ticket to a batch of invoices.
 
-**[Edit this ticket](https://docs.fullbleed.dev/playground/#ticket)** · [Open the PDF](https://docs.fullbleed.dev/assets/playground/ticket.pdf) · [Make an invoice](https://docs.fullbleed.dev/invoice-generator/) · [More examples](#choose-your-starting-point) · [Docs](https://docs.fullbleed.dev/)
+**[Edit this ticket](https://docs.fullbleed.dev/playground/#ticket)** · [Open the PDF](https://docs.fullbleed.dev/assets/playground/ticket.pdf) · [Make an invoice](https://docs.fullbleed.dev/invoice-generator/) · [Free PDF tools](https://docs.fullbleed.dev/tools/) · [More examples](#choose-your-starting-point) · [Docs](https://docs.fullbleed.dev/)
 
 <a href="https://docs.fullbleed.dev/playground/#ticket"><img src="https://docs.fullbleed.dev/assets/playground/ticket.png" width="576" alt="Paper &amp; Ink letterpress workshop ticket with a red and blue flower and an orange seat stub. Saturday at 10:30 AM in Studio 4, seat 08."></a>
 
