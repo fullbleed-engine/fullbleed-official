@@ -64,19 +64,17 @@ impl Matrix {
         )
     }
 
-    fn axis_aligned_unit_rect(self) -> Option<(f32, f32, f32, f32)> {
-        if self.b.abs() > 0.0001 || self.c.abs() > 0.0001 {
-            return None;
+    // Canvas commands encode the two axes in top-down coordinates. Undo that
+    // convention here so the rasterizer receives the original PDF matrix.
+    fn concat_command(self) -> Command {
+        Command::ConcatMatrix {
+            a: self.a,
+            b: -self.b,
+            c: -self.c,
+            d: self.d,
+            e: Pt::from_f32(self.e),
+            f: Pt::from_f32(-self.f),
         }
-        let x0 = self.e;
-        let x1 = self.e + self.a;
-        let y0 = self.f;
-        let y1 = self.f + self.d;
-        let left = x0.min(x1);
-        let right = x0.max(x1);
-        let bottom = y0.min(y1);
-        let top = y0.max(y1);
-        Some((left, bottom, right, top))
     }
 }
 
@@ -1075,15 +1073,7 @@ fn parse_xobject(
                     | "M"
             )
         }) {
-            let matrix = nested_state.ctm;
-            form_commands.push(Command::ConcatMatrix {
-                a: matrix.a,
-                b: -matrix.b,
-                c: -matrix.c,
-                d: matrix.d,
-                e: Pt::from_f32(matrix.e),
-                f: Pt::from_f32(-matrix.f),
-            });
+            form_commands.push(nested_state.ctm.concat_command());
             nested_state.ctm = Matrix::identity();
         }
         forms::clip_bbox(
@@ -1136,25 +1126,49 @@ fn parse_xobject(
             cache.image_data_uri_by_object.insert(obj_id, built.clone());
             built
         };
-        if let Some((left, bottom, right, top)) = state.ctm.axis_aligned_unit_rect() {
-            let width = right - left;
-            let height = top - bottom;
-            if width > 0.0 && height > 0.0 {
-                let y_top = page_height - top;
-                commands.push(Command::DrawImage {
-                    x: Pt::from_f32(left),
-                    y: Pt::from_f32(y_top),
-                    width: Pt::from_f32(width),
-                    height: Pt::from_f32(height),
-                    resource_id: data_uri,
-                    interpolate: false,
-                    source_clip: None,
-                });
-            }
-        }
+        emit_image(commands, state.ctm, page_height, data_uri);
     }
 
     Ok(())
+}
+
+fn emit_image(commands: &mut Vec<Command>, ctm: Matrix, page_height: f32, resource_id: String) {
+    // Compute in f64 so that small, nonzero scales and large f32 inputs do
+    // not underflow or overflow when checking for a collapsed image.
+    let det = f64::from(ctm.a) * f64::from(ctm.d) - f64::from(ctm.b) * f64::from(ctm.c);
+    if det == 0.0 || !det.is_finite() || !ctm.e.is_finite() || !ctm.f.is_finite() {
+        return;
+    }
+    let draw = |x, y, width, height| Command::DrawImage {
+        x,
+        y,
+        width,
+        height,
+        resource_id,
+        interpolate: false,
+        source_clip: None,
+    };
+    if ctm.b == 0.0 && ctm.c == 0.0 && ctm.a > 0.0 && ctm.d > 0.0 {
+        // Preserve existing edge rounding on the common upright path.
+        let right = ctm.e + ctm.a;
+        let top = ctm.f + ctm.d;
+        if right > ctm.e && top > ctm.f {
+            commands.push(draw(
+                Pt::from_f32(ctm.e),
+                Pt::from_f32(page_height - top),
+                Pt::from_f32(right - ctm.e),
+                Pt::from_f32(top - ctm.f),
+            ));
+        }
+    } else {
+        // An XObject occupies the PDF unit square. Transform the square
+        // itself, keeping its orientation and the enclosing clip intact.
+        let unit = Pt::from_f32(1.0);
+        commands.push(Command::SaveState);
+        commands.push(ctm.concat_command());
+        commands.push(draw(Pt::ZERO, Pt::from_f32(page_height) - unit, unit, unit));
+        commands.push(Command::RestoreState);
+    }
 }
 
 fn emit_text(commands: &mut Vec<Command>, state: &ParseState, page_height: f32, text: &str) {
@@ -4153,6 +4167,89 @@ mod tests {
             span >= 30,
             "expected multiline vertical span from T* advance, got {span}"
         );
+    }
+
+    #[test]
+    fn collapsed_image_transforms_leave_no_commands() {
+        for ctm in [
+            Matrix::from_operands(0.0, 0.0, 0.0, 4.0, 0.0, 0.0),
+            Matrix::from_operands(1.0, 2.0, 2.0, 4.0, 0.0, 0.0),
+            Matrix::translation(f32::INFINITY, 0.0),
+        ] {
+            let mut commands = Vec::new();
+            emit_image(&mut commands, ctm, 100.0, String::new());
+            assert!(commands.is_empty());
+        }
+    }
+
+    #[test]
+    fn finalized_preview_respects_image_transforms_and_clipping() {
+        let mut doc = LoDocument::with_version("1.7");
+        let pages = doc.new_object_id();
+        // Each quadrant identifies a source corner, including reflections.
+        let image = doc.add_object(LoStream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image",
+                "Width" => 2, "Height" => 2,
+                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+            },
+            vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0],
+        ));
+        let contents = doc.add_object(LoStream::new(
+            LoDictionary::new(),
+            b"q 0 32 -32 0 40 60 cm /Im Do Q
+              q -32 0 0 32 80 60 cm /Im Do Q
+              q 32 0 0 -32 88 92 cm /Im Do Q
+              q 32 0 24 32 4 8 cm /Im Do Q
+              q 72 8 16 32 re W n 0 32 -32 0 88 8 cm /Im Do Q
+              q 32 0 0 32 92 8 cm /Im Do Q"
+                .to_vec(),
+        ));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "Contents" => contents,
+            "Resources" => dictionary! { "XObject" => dictionary! { "Im" => image } },
+            "MediaBox" => vec![0.into(), 0.into(), 128.into(), 100.into()],
+        });
+        doc.objects.insert(
+            pages,
+            LoObject::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+            }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let mut pdf = Vec::new();
+        doc.save_to(&mut pdf).expect("write test PDF");
+        let previews = pdf_bytes_to_png_pages(&pdf, 72, None, true).expect("finalized preview");
+        let img = crate::image_native::load_from_memory(&previews[0])
+            .expect("preview PNG")
+            .into_rgba8();
+        let red = [255, 0, 0, 255];
+        let green = [0, 255, 0, 255];
+        let blue = [0, 0, 255, 255];
+        let yellow = [255, 255, 0, 255];
+        let white = [255; 4];
+        // At 72 dpi, PNG (x, y) corresponds to PDF (x, 100 - y).
+        for (x, y, color) in [
+            (16, 16, green),
+            (16, 32, red),
+            (32, 16, yellow),
+            (32, 32, blue),
+            (72, 16, red),
+            (56, 32, yellow),
+            (96, 32, red),
+            (112, 16, yellow),
+            (30, 68, red),
+            (46, 68, green),
+            (18, 84, blue),
+            (34, 84, yellow),
+            (10, 68, white),
+            (64, 68, white),
+            (80, 68, yellow),
+            (100, 68, red),
+        ] {
+            assert_eq!(img.get_pixel(x, y).0, color, "pixel ({x}, {y})");
+        }
     }
 
     #[test]
