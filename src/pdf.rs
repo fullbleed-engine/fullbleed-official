@@ -1,4 +1,5 @@
 mod color;
+mod indic;
 mod outlines;
 
 use crate::canvas::{
@@ -696,6 +697,7 @@ enum ShapedCommands {
         // (visual glyph index, x in font units), in source order.
         positions: Arc<[(usize, i64)]>,
         components: Arc<BTreeMap<u16, String>>,
+        spellings: Arc<indic::Spellings>,
     },
 }
 
@@ -710,15 +712,26 @@ pub(crate) struct ShapedText {
 }
 
 impl ShapedText {
-    fn append_commands(&self, out: &mut String, font_size: Pt) {
+    fn needs_document_codes(&self) -> bool {
+        matches!(&self.commands, ShapedCommands::Devanagari { spellings, .. }
+            if !spellings.by_offset.is_empty())
+    }
+
+    fn append_commands(
+        &self,
+        out: &mut String,
+        font_size: Pt,
+        mut sources: Option<&mut GlyphSources>,
+    ) {
         use std::fmt::Write as _;
-        let (actual_text, positions) = match &self.commands {
+        let (actual_text, positions, spellings) = match &self.commands {
             ShapedCommands::Array(tj) => return out.push_str(tj),
             ShapedCommands::Devanagari {
                 actual_text,
                 positions,
+                spellings,
                 ..
-            } => (actual_text, positions),
+            } => (actual_text, positions, spellings),
         };
 
         // ActualText preserves authored joiners and one-to-many substitutions.
@@ -751,7 +764,10 @@ impl ShapedText {
                 let _ = write!(out, "{} Ts ", points(i64::from(glyph.y_offset)));
                 rise = glyph.y_offset;
             }
-            let _ = writeln!(out, "<{:04X}> Tj", glyph.glyph_id);
+            let code = sources
+                .as_deref_mut()
+                .map_or(glyph.glyph_id, |map| map.code_for(glyph, spellings));
+            let _ = writeln!(out, "<{code:04X}> Tj");
         }
         if rise != 0 {
             out.push_str("0 Ts\n");
@@ -876,6 +892,7 @@ pub(crate) fn uses_win_ansi(registry: &FontRegistry, options: &PdfOptions, name:
 pub(crate) struct GlyphSources {
     pub(crate) direct: BTreeMap<u16, String>,
     components: BTreeMap<u16, String>,
+    aliases: BTreeMap<(u16, String), u16>,
 }
 
 impl GlyphSources {
@@ -1850,7 +1867,14 @@ impl CompiledFlowPageProgram {
                 FontEncoding::IdentityH => bound.shaped.is_some() || bound.text.is_empty(),
                 FontEncoding::WinAnsi => true,
             };
-            if !encoding_ready {
+            // Only the serial writer knows which CIDs are already assigned
+            // by previous records. Keep such bindings on the linked path.
+            if !encoding_ready
+                || bound
+                    .shaped
+                    .as_ref()
+                    .is_some_and(|s| s.needs_document_codes())
+            {
                 return Some(CompiledFlowParallelRejection::Shape);
             }
             if slot.paint.command != bound.command {
@@ -1931,7 +1955,7 @@ fn instantiate_parallel_compiled_flow_page_program(
         match slot.encoding {
             FontEncoding::IdentityH => {
                 if let Some(shaped) = bound.shaped.as_ref() {
-                    shaped.append_commands(&mut raw, slot.paint.font_size);
+                    shaped.append_commands(&mut raw, slot.paint.font_size, None);
                 } else {
                     debug_assert!(bound.text.is_empty());
                     raw.push_str("<> Tj\n");
@@ -3240,7 +3264,10 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                                 subset.glyph_count
                             } else {
                                 SfntFace::parse(program, 0)
-                                    .map(|face| usize::from(face.number_of_glyphs()))
+                                    .map(|face| {
+                                        usize::from(face.number_of_glyphs())
+                                            + font_state.glyph_map.aliases.len()
+                                    })
                                     .unwrap_or(0)
                             };
                             if cid_count == 0 {
@@ -3280,6 +3307,15 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                                 .unwrap_or(*gid);
                             w_entries.push(format!("{} [{}]", cid, width));
                         }
+                        // Character widths and ToUnicode use CIDs. The
+                        // embedded program above only needs the original GIDs.
+                        let mut aliases = font_state.glyph_map.aliases.iter().collect::<Vec<_>>();
+                        aliases.sort_unstable_by_key(|&(_, &cid)| cid);
+                        for (&(gid, ref value), &cid) in aliases {
+                            let width = format_fixed(cid_glyph_width(registry, font, gid), 5);
+                            w_entries.push(format!("{} [{}]", cid, width));
+                            glyph_map.insert(cid, value.clone());
+                        }
                         let w_array = if w_entries.is_empty() {
                             String::new()
                         } else {
@@ -3299,13 +3335,22 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                                 } else {
                                     "/Identity-H".to_string()
                                 };
-                                ("CIDFontType0", "", encoding)
+                                ("CIDFontType0", String::new(), encoding)
                             }
-                            FontProgramKind::TrueType => (
-                                "CIDFontType2",
-                                "/CIDToGIDMap /Identity",
-                                "/Identity-H".to_string(),
-                            ),
+                            FontProgramKind::TrueType => {
+                                let mapping = if let Some(raw) = font_state.glyph_map.cid_to_gid() {
+                                    let map_id = self.alloc_ids(1);
+                                    self.write_stream_object_bytes(
+                                        map_id,
+                                        "/Filter /FlateDecode",
+                                        &flate_compress(&raw),
+                                    )?;
+                                    format!("/CIDToGIDMap {map_id} 0 R")
+                                } else {
+                                    "/CIDToGIDMap /Identity".to_owned()
+                                };
+                                ("CIDFontType2", mapping, "/Identity-H".to_string())
+                            }
                         };
                         self.write_object(
                             cid_font_id,
@@ -4189,12 +4234,15 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             }
             FontEncoding::IdentityH => {
                 if let Some(shaped) = pre_shaped {
-                    if let Some(font_state) = self.fonts.get_mut(&font_key) {
-                        font_state.glyph_map.include(shaped);
-                    }
-                    shaped.append_commands(out, font_size);
-                } else if let Some(shaped) = self.cached_text_shape(&font_key, font_size, text) {
-                    shaped.append_commands(out, font_size);
+                    let sources = self.fonts.get_mut(&font_key).map(|font| {
+                        font.glyph_map.include(shaped);
+                        &mut font.glyph_map
+                    });
+                    shaped.append_commands(out, font_size, sources);
+                } else if let Some((shaped, sources)) =
+                    self.cached_text_shape(&font_key, font_size, text)
+                {
+                    shaped.append_commands(out, font_size, Some(sources));
                 } else {
                     let hex = self.encode_cid_hex_fallback(&font_key, font_name, text);
                     out.push_str(&format!("{} Tj\n", hex));
@@ -4461,7 +4509,11 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
                     raw.push_str(slot.prefix.as_ref());
                     raw.push_str(bound.x_pdf.as_ref());
                     raw.push_str(slot.after_x.as_ref());
-                    shaped.append_commands(&mut raw, slot.paint.font_size);
+                    shaped.append_commands(
+                        &mut raw,
+                        slot.paint.font_size,
+                        Some(&mut font_state.glyph_map),
+                    );
                     raw.push_str("ET\n");
                     continue;
                 }
@@ -7516,7 +7568,7 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
         font_key: &str,
         font_size: Pt,
         text: &str,
-    ) -> Option<&ShapedText> {
+    ) -> Option<(&ShapedText, &mut GlyphSources)> {
         if !self.options.shape_text {
             return None;
         }
@@ -7531,7 +7583,10 @@ impl<'a, W: Write> PdfStreamWriter<'a, W> {
             };
             self.shaped_cache.insert(key.clone(), shaped);
         }
-        self.shaped_cache.get(&key)
+        Some((
+            self.shaped_cache.get(&key)?,
+            &mut self.fonts.get_mut(font_key)?.glyph_map,
+        ))
     }
 
     fn encode_cid_hex_fallback(&mut self, font_key: &str, font_name: &str, text: &str) -> String {
@@ -7602,6 +7657,7 @@ fn shaped_glyph_unicode_map(
     text: &str,
     glyphs: &[crate::text_shape::ShapedGlyph],
     components: &mut BTreeMap<u16, String>,
+    spellings: &mut indic::Spellings,
 ) -> BTreeMap<u16, String> {
     let mut clusters: BTreeMap<usize, Vec<&crate::text_shape::ShapedGlyph>> = BTreeMap::new();
     for glyph in glyphs {
@@ -7624,10 +7680,9 @@ fn shaped_glyph_unicode_map(
             // authored joiners and variation selectors in their source cluster.
             .filter(|ch| !is_pdf_direction_wrapper(*ch as u32))
             .collect();
-        if cluster.len() > 1
-            && remaining
-                .iter()
-                .any(|ch| matches!(*ch as u32, 0x0900..=0x097f))
+        if remaining
+            .iter()
+            .any(|ch| matches!(*ch as u32, 0x0900..=0x097f))
         {
             // Use source offsets rather than combining classes. A pre-base
             // vowel can have class zero and a ligature can consume multiple
@@ -7638,22 +7693,35 @@ fn shaped_glyph_unicode_map(
                 if glyph.glyph_id == 0 {
                     continue;
                 }
-                let offset = glyph.source_offset as usize;
+                // A reph can fuse with a later vowel. No glyph then
+                // starts at the original ra, so keep it on the first
+                // surviving source in this syllable.
+                let offset = if i == 0 {
+                    *start
+                } else {
+                    glyph.source_offset as usize
+                };
                 // One-to-many substitutions have a shared input offset.
                 // Do not claim any of their parts as a direct mapping.
-                if offset == end || (i > 0 && cluster[i - 1].source_offset == glyph.source_offset) {
+                if glyph.source_offset as usize == end
+                    || (i > 0 && cluster[i - 1].source_offset == glyph.source_offset)
+                {
                     components.entry(glyph.glyph_id).or_insert_with(|| {
                         char::from_u32(glyph.codepoint)
                             .unwrap_or('\u{fffd}')
                             .to_string()
                     });
                 } else if let Some(value) = text.get(offset..end) {
-                    map.entry(glyph.glyph_id).or_insert_with(|| {
-                        value
-                            .chars()
-                            .filter(|ch| !is_pdf_direction_wrapper(*ch as u32))
-                            .collect()
-                    });
+                    let value: String = value
+                        .chars()
+                        .filter(|ch| !is_pdf_direction_wrapper(*ch as u32))
+                        .collect();
+                    if spellings.glyph_count > 0 && !value.is_empty() {
+                        spellings
+                            .by_offset
+                            .insert(glyph.source_offset, value.clone());
+                    }
+                    map.entry(glyph.glyph_id).or_insert(value);
                 }
                 end = offset;
             }
@@ -7820,6 +7888,11 @@ fn shape_text_native(font_data: &[u8], text: &str) -> Option<ShapedText> {
     if shaped.glyphs.is_empty() {
         return None;
     }
+    let mut spellings = indic::Spellings::default();
+    if devanagari && face.has_true_type_outlines() {
+        indic::recompose(&face, &mut shaped.glyphs);
+        spellings.glyph_count = face.number_of_glyphs();
+    }
     let source_glyphs: Arc<[crate::text_shape::ShapedGlyph]> = shaped.glyphs.clone().into();
     let default_advances: Arc<[i32]> = shaped
         .glyphs
@@ -7829,7 +7902,8 @@ fn shape_text_native(font_data: &[u8], text: &str) -> Option<ShapedText> {
         .into();
 
     let mut components = BTreeMap::new();
-    let glyph_map = shaped_glyph_unicode_map(clean_text, &shaped.glyphs, &mut components);
+    let glyph_map =
+        shaped_glyph_unicode_map(clean_text, &shaped.glyphs, &mut components, &mut spellings);
 
     let commands = if devanagari {
         let logical: String = clean_text
@@ -7858,6 +7932,7 @@ fn shape_text_native(font_data: &[u8], text: &str) -> Option<ShapedText> {
             actual_text: Arc::from(pdf_text_string(&logical)),
             positions: positions.into(),
             components: Arc::new(components),
+            spellings: Arc::new(spellings),
         }
     } else {
         let mut parts: Vec<String> = Vec::new();
@@ -11295,7 +11370,7 @@ fn shape_text_to_tj(
     let font = registry.resolve(font_name)?;
     let shaped = shape_text_native(&font.data, text)?;
     let mut out = String::new();
-    shaped.append_commands(&mut out, font_size);
+    shaped.append_commands(&mut out, font_size, None);
     Some(out)
 }
 

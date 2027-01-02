@@ -126,4 +126,61 @@ def test_decomposed_vowel_cannot_replace_reph_in_other_records(order, mode):
     data = bytes(pdf)
     assert _extract(data) == order
     pages = PdfReader(BytesIO(data), strict=True).pages
-    assert pages[order.index("कार्यालय")].extract_text().strip() == "कार्यालय"
+    assert [page.extract_text().strip() for page in pages] == order
+
+
+# A vowel can share the mark used as a reph. A ligature can also absorb
+# the reph before the first surviving glyph of a syllable. Mix both cases
+# with words that reuse the same shapes for different text.
+SPELLINGS = [
+    "नई दिल्ली", "मुंबई", "कार्यालय", "इ", "हुईं",
+    "केंद्र", "कवियों", "किताबें", "किताबों", "ओं", "आरक्षण",
+    "छात्रों के लिए निर्देश", "देश", "विद्यार्थी", "थी", "प्रशिक्षणार्थी",
+    "कक्षा में विद्यार्थियों के लिए निर्देश", "क्\u200dषि", "क्\u200cषि",
+]
+
+
+@pytest.mark.parametrize("mode", ["direct", "fixed", "reflow", "compact"])
+def test_hindi_spelling_is_independent_of_record_order(mode):
+    engine = _engine()
+    template = engine.compile_pdf("<p>{{word}}</p>", CSS)
+    for order in (SPELLINGS, SPELLINGS[::-1], SPELLINGS):
+        if mode == "direct":
+            html = "".join(f"<p>{word}</p>" for word in order)
+            pdf = engine.render_pdf(html, CSS + "p + p { break-before: page }")
+        elif mode == "fixed":
+            pdf = template.render_pdf_bindings({"word": order})
+        else:
+            pdf = template.render_pdf_reflow_bindings(
+                {"word": order}, compression="compact" if mode == "compact" else "throughput"
+            )
+        data = bytes(pdf)
+        assert _extract(data) == order
+        pages = PdfReader(BytesIO(data), strict=True).pages
+        assert [p.extract_text().strip() for p in pages] == order
+
+
+def test_spelling_aliases_share_glyphs_and_preserve_advances():
+    # The two vowel signs share a glyph in this font. Compare the actual
+    # glyph IDs and widths against each word printed independently.
+    engine = _engine()
+    words = ["खेलें", "खेलों", "खेलें", "खेलों"]
+    data = bytes(engine.render_pdf("".join(f"<p>{w}</p>" for w in words),
+                                  CSS + "p + p { break-before: page }"))
+    pages = PdfReader(BytesIO(data), strict=True).pages
+    font = pages[0]["/Resources"]["/Font"]["/F1"]["/DescendantFonts"][0].get_object()
+    mapping = font["/CIDToGIDMap"].get_data()
+    assert len(mapping) % 2 == 0
+    for word, page in zip(words, pages):
+        [ref] = PdfReader(BytesIO(bytes(engine.render_pdf(f"<p>{word}</p>", CSS))), strict=True).pages
+        assert page.extract_text().strip() == word
+        assert ref.extract_text().strip() == word
+        ref_font = ref["/Resources"]["/Font"]["/F1"]["/DescendantFonts"][0].get_object()
+        assert ref_font["/CIDToGIDMap"] == "/Identity"
+        positions = [
+            (int.from_bytes(mapping[2 * cid:2 * cid + 2], "big"), origin, width)
+            for cid, origin, width in _painted_x(page)
+        ]
+        assert positions == list(_painted_x(ref))
+    assert list(_painted_x(pages[0])) == list(_painted_x(pages[2]))
+    assert list(_painted_x(pages[1])) == list(_painted_x(pages[3]))
