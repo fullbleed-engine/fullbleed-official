@@ -112,7 +112,7 @@ On 2.5.63 or earlier, give each worker its own engine.
 With Node.js 22 or newer, run this in a fresh folder.
 
 ```sh
-npx fullbleed@0.25.0 demo
+npx fullbleed@0.28.0 demo
 ```
 
 Open `fullbleed-demo/invoice.pdf` or `fullbleed-demo/page-1.png`. In
@@ -126,12 +126,30 @@ npm install --ignore-scripts
 npm start
 ```
 
+### Rebuild on save
+
+[Download the invoice project](https://docs.fullbleed.dev/assets/node/project.zip)
+or [edit your order in the browser](https://docs.fullbleed.dev/assets/json-invoice/index.html)
+and choose **Node.js ZIP**. Extract the ZIP, open a terminal in the extracted
+folder and run
+
+```sh
+npm ci --ignore-scripts
+npm run watch
+```
+
+Change `customer` in `invoice.json` or a color in `invoice.css`. Save the file
+and refresh `output/invoice/invoice.pdf`. Press Ctrl+C to stop.
+[See the project files and commands](https://docs.fullbleed.dev/getting-started/node/#rebuild-the-invoice-on-save).
+
+### Other formats
+
 For Tiptap, [edit a draft, save the JSON and print it in Node.js](https://docs.fullbleed.dev/guides/tiptap-pdf/).
 For a Word file, [open a DOCX and download the Node.js starter](https://docs.fullbleed.dev/guides/docx-to-pdf/).
 For a Markdown file, use
-`npx fullbleed@0.25.0 markdown notes.md` to create `notes.pdf`.
+`npx fullbleed@0.28.0 markdown notes.md` to create `notes.pdf`.
 
-For a spreadsheet, `npx fullbleed@0.25.0 csv orders.csv` creates
+For a spreadsheet, `npx fullbleed@0.28.0 csv orders.csv` creates
 `orders.pdf`. [Try an editable print room pick list](https://docs.fullbleed.dev/guides/csv-to-pdf/)
 or choose the columns and style the table with CSS.
 
