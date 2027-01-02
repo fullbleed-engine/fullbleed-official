@@ -88,6 +88,30 @@ def test_bad_bytes_leave_bundle_unchanged():
     assert bundle.assets_info() == []
 
 
+def test_finalized_preview_keeps_rotated_bundled_image(tmp_path):
+    css = CSS + """
+        .badge { position: absolute; top: 16pt; left: 24pt;
+                 width: 40pt; height: 32pt; transform: rotate(-12deg) }
+        .badge img { width: 100%; height: 100% }
+    """
+    html = '<div class="badge"><img src="badge.png"></div>'
+
+    def preview(stem, image):
+        bundle = fullbleed.AssetBundle()
+        bundle.add_bytes("badge.png", image, "image")
+        engine = _engine()
+        engine.register_bundle(bundle)
+        path = tmp_path / f"{stem}.pdf"
+        path.write_bytes(engine.render_pdf_bundled_assets(html, css))
+        (png,) = engine.render_finalized_pdf_image_pages(str(path), 72)
+        assert png.startswith(b"\x89PNG")
+        return png
+
+    # Same geometry, only the pixels change. Dropping the image during
+    # finalized PDF replay used to produce two identical blank PNGs.
+    assert preview("teal", TEAL) != preview("gold", GOLD)
+
+
 @pytest.mark.parametrize("kind", ["img", "background", "table"])
 def test_supplied_image_matches_inline_in_pdf_and_preview(kind, tmp_path):
     engine = _engine()
