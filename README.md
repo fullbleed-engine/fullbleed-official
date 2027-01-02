@@ -37,12 +37,12 @@ One render produces a portrait summary with a footnote and two landscape
 sheets with repeated table headers. [Generate a PDF with a timeout](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.69/examples/isolated_worker)
 for a service that needs separate images and byte limits for each request.
 
-[Print delivery slips](https://github.com/fullbleed-engine/fullbleed-official/blob/v2.5.71/examples/route_sheet/north-loop.pdf)
-or [edit one HTML file](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.71/examples/route_sheet).
+[Print delivery slips](https://github.com/fullbleed-engine/fullbleed-official/blob/v2.5.72/examples/route_sheet/north-loop.pdf)
+or [edit one HTML file](https://github.com/fullbleed-engine/fullbleed-official/tree/v2.5.72/examples/route_sheet).
 Each time label floats beside a stop name. Change one time and reprint
 three 6 × 4 inch slips with the bundled Inter font.
 
-Use the [2.5.71 wheels](#install) for these examples. The PyPI examples below
+Use the [2.5.72 wheels](#install) for these examples. The PyPI examples below
 still use 2.5.66.
 
 ## Generate an editable invoice in one command
@@ -421,11 +421,12 @@ observed hot-median speedup over the ordinary path was 43.8x.
 
 New to Python or setting up on a fresh machine? Start with `docs/install-non-technical.md`.
 
-For deeply nested HTML, install Fullbleed 2.5.71 with Python 3.10 or newer.
-This release fixes a slowdown when many blocks wrap the same content.
+For searchable Hindi PDFs or deeply nested HTML, install Fullbleed 2.5.72
+with Python 3.10 or newer. This release fixes copying words such as
+विद्यार्थी and मुंबई in readers that use the PDF font's Unicode map.
 
 ```sh
-python -m pip install --index-url https://docs.fullbleed.dev/simple --only-binary=:all: fullbleed==2.5.71
+python -m pip install --index-url https://docs.fullbleed.dev/simple --only-binary=:all: fullbleed==2.5.72
 ```
 
 A plain pip install selects the latest compatible version on PyPI.
@@ -437,7 +438,7 @@ python -m pip install fullbleed
 From a local wheel:
 
 ```bash
-python -m pip install C:\path\to\fullbleed-2.5.71-cp310-abi3-win_amd64.whl
+python -m pip install C:\path\to\fullbleed-2.5.72-cp310-abi3-win_amd64.whl
 ```
 
 From a source checkout with Rust installed, no Python build package is needed:
