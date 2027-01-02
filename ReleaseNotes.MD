@@ -1,3 +1,22 @@
+# Fullbleed Release Notes - 2.5.72
+
+## Copy Hindi words from a PDF
+
+Some readers could copy विद्यार्थी as विद्याथी or add a second ई to
+मुंबई. The printed words could look right even when the copied text
+was wrong. The result could also depend on which record came first.
+
+When different spellings share a TrueType glyph, Fullbleed can now give
+each spelling its own PDF character code. Readers using the font's
+Unicode map can recover the text. The original run is still available
+through `ActualText`. Existing templates need no changes.
+
+This applies to shaped Devanagari text, tested with the bundled Noto Sans.
+Compiled reflow assigns these codes in document order, which can reduce
+parallelism for those runs.
+
+[Review the release checks](docs/release/2.5.72-runbook.md).
+
 # Fullbleed Release Notes - 2.5.71
 
 ## Render deeply nested templates

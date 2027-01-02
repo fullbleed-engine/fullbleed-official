@@ -370,6 +370,60 @@ impl<'a> Face<'a> {
         self.table(*b"glyf").is_some() && self.table(*b"loca").is_some()
     }
 
+    /// Return the plain translated pair behind a composite outline. Only
+    /// this narrow case can be compared with two positioned text glyphs.
+    pub(crate) fn translated_pair(&self, id: GlyphId) -> Option<[(u16, i16, i16); 2]> {
+        if id.0 >= self.number_of_glyphs() {
+            return None;
+        }
+        let loca = self.table(*b"loca")?;
+        let format = read_i16(self.table(*b"head")?, 50)?;
+        let offset = |i: usize| match format {
+            0 => Some(2 * usize::from(read_u16(loca, 2 * i)?)),
+            1 => usize::try_from(read_u32(loca, 4 * i)?).ok(),
+            _ => None,
+        };
+        let i = usize::from(id.0);
+        let data = self.table(*b"glyf")?.get(offset(i)?..offset(i + 1)?)?;
+        if read_i16(data, 0)? != -1 {
+            return None;
+        }
+        let mut cursor = 10;
+        let mut pair = [(0, 0, 0); 2];
+        for (index, item) in pair.iter_mut().enumerate() {
+            const WORDS: u16 = 1;
+            const XY: u16 = 2;
+            const MORE: u16 = 0x20;
+            const ROUND_XY_TO_GRID: u16 = 0x0004;
+            const USE_MY_METRICS: u16 = 0x0200;
+            const UNSCALED_COMPONENT_OFFSET: u16 = 0x1000;
+            const UNTRANSFORMED: u16 =
+                WORDS | XY | ROUND_XY_TO_GRID | MORE | USE_MY_METRICS | UNSCALED_COMPONENT_OFFSET;
+            let flags = read_u16(data, cursor)?;
+            if flags & !UNTRANSFORMED != 0 || flags & XY == 0 || (flags & MORE != 0) != (index == 0)
+            {
+                return None;
+            }
+            let gid = read_u16(data, cursor + 2)?;
+            if gid >= self.number_of_glyphs() || gid == id.0 {
+                return None;
+            }
+            cursor += 4;
+            let (x, y) = if flags & WORDS != 0 {
+                cursor += 4;
+                (read_i16(data, cursor - 4)?, read_i16(data, cursor - 2)?)
+            } else {
+                cursor += 2;
+                (
+                    i16::from(*data.get(cursor - 2)? as i8),
+                    i16::from(*data.get(cursor - 1)? as i8),
+                )
+            };
+            *item = (gid, x, y);
+        }
+        Some(pair)
+    }
+
     pub(crate) fn glyph_hor_advance(&self, glyph: GlyphId) -> Option<u16> {
         if glyph.0 >= self.number_of_glyphs() {
             return None;
