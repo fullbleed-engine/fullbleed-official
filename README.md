@@ -27,6 +27,8 @@ uvx fullbleed@2.5.66 demo
 
 Open `fullbleed-demo/output/invoice.pdf`.
 [Edit the data and print again](examples/quickstart/#make-an-editable-invoice).
+Using [Jinja2](https://docs.fullbleed.dev/guides/jinja2-pdf/)?
+[Download the invoice template, CSS and sample data](https://docs.fullbleed.dev/assets/invoice-generator/fullbleed-invoice-jinja.zip).
 
 **Node.js 22 or newer**
 

@@ -36,6 +36,12 @@ python -m fullbleed demo
 The demo always creates a new folder. For a second copy, use
 `python -m fullbleed demo second`.
 
+For a Jinja2 template, [edit an invoice in the browser](https://docs.fullbleed.dev/invoice-generator/)
+and choose **Download Python + Jinja2 project**. You can also
+[download the sample ZIP](https://docs.fullbleed.dev/assets/invoice-generator/fullbleed-invoice-jinja.zip).
+Extract it, open the `fullbleed-invoice-jinja` folder and run `uv run render.py`.
+[Edit the template or return PDF bytes in your app](https://docs.fullbleed.dev/guides/jinja2-pdf/).
+
 Using [VS Code, Codex or Claude Code](https://docs.fullbleed.dev/guides/ai-agents/#editor-setup)?
 Try the same invoice in chat. Restyle a copy, retrieve the PDF and PNG, and
 check the result for page overflow and missing glyphs.
