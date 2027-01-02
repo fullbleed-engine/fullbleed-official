@@ -31,11 +31,13 @@ Open `fullbleed-demo/output/invoice.pdf`.
 **Node.js 22 or newer**
 
 ```sh
-npx fullbleed@0.25.0 demo
+npx fullbleed@0.28.0 demo
 ```
 
 Open `fullbleed-demo/invoice.pdf`.
 [Customize the HTML and CSS](examples/quickstart/#nodejs).
+To rebuild the PDF on save, [download the invoice project](https://docs.fullbleed.dev/assets/node/project.zip)
+and [start the watcher](https://docs.fullbleed.dev/getting-started/node/#rebuild-the-invoice-on-save).
 
 [Python](#python) · [Node.js](#nodejs) · [Rust](#rust) · [Go](#go) · [Browser](#browser-javascript) · [Java and Kotlin](https://docs.fullbleed.dev/guides/java-pdf/) · [Ruby](#ruby-and-rails) · [PHP](#php-and-laravel) · [C#](#c-and-net) · [CLI](#print-from-a-terminal)
 
