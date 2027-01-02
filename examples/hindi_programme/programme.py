@@ -8,8 +8,8 @@ from fullbleed import AssetBundle, AssetKind, PdfEngine
 
 
 SESSIONS = [
-    ("10:00", "कविता पाठ", "Poetry reading", "01"),
-    ("12:30", "कहानी की कार्यशाला", "Story workshop", "02"),
+    ("10:00", "विद्यार्थी कवि सम्मेलन", "Student poetry reading", "01"),
+    ("12:30", "मुंबई की कहानियाँ", "Stories from Mumbai", "02"),
     ("15:00", "कवि से बातचीत", "Meet the poet", "03"),
 ]
 
